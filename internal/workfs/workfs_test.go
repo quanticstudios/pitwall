@@ -1,6 +1,7 @@
 package workfs
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -181,10 +182,10 @@ func TestFSNormalization(t *testing.T) {
 	if fold("caf\u00e9") != fold("cafe\u0301") || fold("\u212a") != fold("k") {
 		t.Fatalf("fold does not equate NFD and NFC spellings")
 	}
-	if _, err := r.Write("sub/.mcp.j\u017fon", "{}"); codeOf(err) != "refused" {
+	if _, err := r.Write(context.Background(), "sub/.mcp.j\u017fon", "{}"); codeOf(err) != "refused" {
 		t.Errorf("Write(.mcp.j\u017fon) = %v, want refused", err)
 	}
-	if _, err := r.Write(".CLAUDE/settings.json", "{}"); codeOf(err) != "refused" {
+	if _, err := r.Write(context.Background(), ".CLAUDE/settings.json", "{}"); codeOf(err) != "refused" {
 		t.Errorf("Write(.CLAUDE) = %v, want refused", err)
 	}
 }
@@ -298,7 +299,7 @@ func TestFSAllCommandsKeepHandle(t *testing.T) {
 	if err != nil || slices.Contains(names(l), "only-impostor") {
 		t.Fatalf("List = %v, %v", names(l), err)
 	}
-	if _, err := r.Write("new.txt", "w"); err != nil {
+	if _, err := r.Write(context.Background(), "new.txt", "w"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(moved, "new.txt")); err != nil {
@@ -353,5 +354,37 @@ func TestFSGuard(t *testing.T) {
 			t.Errorf("%s: Read(ok.txt) = %v", name, err)
 		}
 		root.Close()
+	}
+}
+
+// TestFSLinkUnlinkedAfterOpen: the repo's name of a hard-linked file
+// removed between the open and the link count leaves the outside name the
+// only one; the file is still refused.
+func TestFSLinkUnlinkedAfterOpen(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	outside := filepath.Join(t.TempDir(), "secret")
+	write(t, outside, "secret")
+	if err := os.Link(outside, filepath.Join(dir, "x.md")); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	afterOpen = func(string) { os.Remove(filepath.Join(dir, "x.md")) }
+	t.Cleanup(func() { afterOpen = nil })
+	if text, err := r.Read("x.md"); err == nil {
+		t.Fatalf("Read = %q, want a refusal", text)
+	}
+}
+
+// TestFSGitRenamed: git's folder renamed to an allowed name after the
+// trust check is still refused, by its ID.
+func TestFSGitRenamed(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, "src")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read("src/HEAD"); codeOf(err) != "refused" {
+		t.Fatalf("Read src/HEAD: %v, want refused", err)
+	}
+	if _, err := r.List("src", 0); codeOf(err) != "refused" {
+		t.Fatalf("List src: %v, want refused", err)
 	}
 }

@@ -2717,7 +2717,7 @@ its own; one whose folder is exactly a trusted tab's is served as that
 repo. "Allow web access" in a tab's menu trusts its current folder again
 after a restart dropped its trust. The phone's `/api/file` passes the same
 gate and the same rules, so a tab without trust shows no files there
-either.
+either, and on macOS and Windows it shows none.
 
 Paths are slash-separated and relative to the repo top, at most 4096
 bytes. Each element is opened through the one before it and must be

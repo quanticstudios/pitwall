@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"github.com/quanticstudios/pitwall/internal/pinned"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -177,6 +178,18 @@ func TestFSAccountFolders(t *testing.T) {
 	if readable("acct/auth.json") {
 		t.Fatal("a profile's folder inside the repo was served")
 	}
+	// TestFSAccountMovedAside: moved away while the guard resolves it and
+	// back before the walk, the folder keeps its ID, so its last ID holds.
+	if err := os.Rename(acct, acct+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	g, err := d.fsGuard()
+	if err := os.Rename(acct+".aside", acct); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !slices.Contains(g.Accounts, idOfPath(t, acct)) {
+		t.Fatalf("guard while acct was away: %v, %v", g.Accounts, err)
+	}
 	kept := startIn(t, c, map[string]any{"dir": repo, "profile": "work"})
 	setProfiles(map[string]config.Profile{"work": {ClaudeConfigDir: filepath.Join(home, "elsewhere")}})
 	if readable("acct/auth.json") {
@@ -292,4 +305,14 @@ func TestFSPolicyWebAndPhone(t *testing.T) {
 	if web["code"] != "refused" || ph["ok"] != false || web["message"] != ph["message"] {
 		t.Errorf("swapped folder: /ws %v, phone %v; want the same refusal", web, ph)
 	}
+}
+
+func idOfPath(t *testing.T, p string) pinned.ID {
+	t.Helper()
+	r, id, err := pinned.Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	return id
 }

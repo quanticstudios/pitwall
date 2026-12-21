@@ -9,6 +9,7 @@
 package workfs
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -70,9 +71,10 @@ func (g Guard) protects(id pinned.ID) bool {
 
 // Root is a trusted repo top opened for one command. Close it.
 type Root struct {
-	root  *os.Root
-	repo  pinned.Repo
-	guard Guard
+	root      *os.Root
+	repo      pinned.Repo
+	guard     Guard
+	unflushed bool // a folder Write made was not flushed into its parent
 }
 
 // New checks root, the handle of repo's top that pinned.OpenChain gave
@@ -94,7 +96,7 @@ func New(root *os.Root, repo pinned.Repo, chain []pinned.ID, g Guard) (*Root, er
 		root.Close()
 		return nil, err
 	}
-	return &Root{root, repo, g}, nil
+	return &Root{root: root, repo: repo, guard: g}, nil
 }
 
 // Close closes the root's handle.
@@ -247,7 +249,11 @@ func (r *Root) openDir(parts []string, mkdir bool) (*os.Root, error) {
 func (r *Root) openElem(dir *os.Root, part, p string, mkdir bool) (*os.Root, error) {
 	fi, err := dir.Lstat(part)
 	if mkdir && errors.Is(err, fs.ErrNotExist) {
-		if err = dir.Mkdir(part, 0o755); err == nil || errors.Is(err, fs.ErrExist) {
+		err = dir.Mkdir(part, 0o755)
+		if err == nil && flushDir(dir) != nil {
+			r.unflushed = true // the new folder's entry may not be on disk
+		}
+		if err == nil || errors.Is(err, fs.ErrExist) {
 			fi, err = dir.Lstat(part)
 		}
 	}
@@ -276,6 +282,11 @@ func (r *Root) openElem(dir *os.Root, part, p string, mkdir bool) (*os.Root, err
 	if r.guard.protects(got) {
 		next.Close()
 		return nil, errorf("refused", "pitwall does not serve an account folder or the home folder: %s", p)
+	}
+	// why: by ID, so .git renamed to an allowed name between the trust check and this walk is still refused.
+	if got == r.repo.GitDirID || got == r.repo.CommonDirID {
+		next.Close()
+		return nil, errorf("refused", "pitwall does not open git's own folder, by any name")
 	}
 	return next, nil
 }
@@ -312,6 +323,9 @@ func (r *Root) openFile(parts []string) (*os.File, error) {
 	}
 	// why: a FIFO swapped in after the Lstat would block a plain open.
 	f, err := dir.OpenFile(base, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err == nil && afterOpen != nil {
+		afterOpen(base)
+	}
 	if err != nil {
 		return nil, osErr(err, p)
 	}
@@ -328,6 +342,12 @@ func (r *Root) openFile(parts []string) (*os.File, error) {
 		var n uint64
 		if n, err = pinned.Links(f); err == nil && n != 1 {
 			err = &Error{"refused", ErrLinked.Error()}
+		}
+	}
+	if err == nil {
+		// why: the count is read after the open; an entry unlinked in between would leave an outside name the only one, so the entry must still be this file.
+		if again, err2 := idAt(dir, base); err2 != nil || again != want {
+			err = changed(p)
 		}
 	}
 	if err != nil {
@@ -357,6 +377,9 @@ var duringList, duringRead func()
 
 // afterCheck, for tests, runs between an element's check and its open.
 var afterCheck func(part string)
+
+// afterOpen runs in tests between a file's open and its link count.
+var afterOpen func(base string)
 
 // List lists folder p, at most limit entries (1000 when 0, at most 5000).
 func (r *Root) List(p string, limit int) (Listing, error) {
@@ -555,7 +578,7 @@ const FolderNotFlushed = "written; the folder was not flushed to disk"
 // Missing folders are made one at a time. An existing p must be a regular
 // file with one link; it keeps its mode. warning is set after the commit
 // point when the folder flush failed.
-func (r *Root) Write(p, text string) (warning string, err error) {
+func (r *Root) Write(ctx context.Context, p, text string) (warning string, err error) {
 	if len(text) > MaxFileBytes {
 		return "", errorf("tooLarge", "text is over %d bytes", MaxFileBytes)
 	}
@@ -563,6 +586,7 @@ func (r *Root) Write(p, text string) (warning string, err error) {
 	if err != nil {
 		return "", err
 	}
+	r.unflushed = false
 	dir, err := r.openDir(parts[:len(parts)-1], true)
 	if err != nil {
 		return "", err
@@ -593,11 +617,15 @@ func (r *Root) Write(p, text string) (warning string, err error) {
 		dir.Remove(tmp)
 		return "", osErr(err, p)
 	}
+	if err := ctx.Err(); err != nil {
+		dir.Remove(tmp) // the client left before the commit point: nothing changes
+		return "", err
+	}
 	if err := rename(dir, tmp, base); err != nil {
 		dir.Remove(tmp)
 		return "", osErr(err, p)
 	}
-	if err := flushDir(dir); err != nil {
+	if err := flushDir(dir); err != nil || r.unflushed {
 		return FolderNotFlushed, nil
 	}
 	return "", nil

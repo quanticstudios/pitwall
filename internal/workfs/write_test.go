@@ -1,6 +1,7 @@
 package workfs
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -19,8 +20,11 @@ func TestFSWriteParentSwapToGit(t *testing.T) {
 	src := filepath.Join(dir, "src")
 	t.Cleanup(func() { afterCheck = nil })
 	for name, run := range map[string]func() error{
-		"write":     func() error { _, err := r.Write("src/config", "[core]\n\thooksPath = /tmp/evil\n"); return err },
-		"write new": func() error { _, err := r.Write("src/new", "x"); return err },
+		"write": func() error {
+			_, err := r.Write(context.Background(), "src/config", "[core]\n\thooksPath = /tmp/evil\n")
+			return err
+		},
+		"write new": func() error { _, err := r.Write(context.Background(), "src/new", "x"); return err },
 		"read":      func() error { _, err := r.Read("src/config"); return err },
 		"list":      func() error { _, err := r.List("src", 0); return err },
 	} {
@@ -55,7 +59,7 @@ func TestFSWriteParentSwapToGit(t *testing.T) {
 func TestFSWriteAgentConfigRefused(t *testing.T) {
 	dir, r := repo(t, Guard{})
 	for _, p := range []string{".claude/settings.json", "sub/.mcp.json", ".ENVRC", "a/.Codex/config.toml", ".gemini/x", ".pitwall/agents/x.md"} {
-		if _, err := r.Write(p, "x"); codeOf(err) != "refused" {
+		if _, err := r.Write(context.Background(), p, "x"); codeOf(err) != "refused" {
 			t.Errorf("Write(%q) = %v, want refused", p, err)
 		}
 	}
@@ -72,29 +76,29 @@ func TestFSWriteAgentConfigRefused(t *testing.T) {
 // link at the name refused, the size limit.
 func TestFSWrite(t *testing.T) {
 	dir, r := repo(t, Guard{})
-	if w, err := r.Write("a/b/c.txt", "hi"); err != nil || w != "" {
+	if w, err := r.Write(context.Background(), "a/b/c.txt", "hi"); err != nil || w != "" {
 		t.Fatalf("Write = %q, %v", w, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "a", "b", "c.txt")); string(b) != "hi" {
 		t.Fatalf("c.txt = %q", b)
 	}
 	os.Chmod(filepath.Join(dir, "a", "b", "c.txt"), 0o640)
-	if _, err := r.Write("a/b/c.txt", "again"); err != nil {
+	if _, err := r.Write(context.Background(), "a/b/c.txt", "again"); err != nil {
 		t.Fatal(err)
 	}
 	if fi, _ := os.Stat(filepath.Join(dir, "a", "b", "c.txt")); fi.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, want 0640 kept", fi.Mode().Perm())
 	}
 	os.Symlink("a/b/c.txt", filepath.Join(dir, "link"))
-	if _, err := r.Write("link", "x"); codeOf(err) != "invalid" {
+	if _, err := r.Write(context.Background(), "link", "x"); codeOf(err) != "invalid" {
 		t.Errorf("Write over a symlink = %v, want invalid", err)
 	}
 	if err := os.Link(filepath.Join(dir, "a", "b", "c.txt"), filepath.Join(dir, "hard")); err == nil {
-		if _, err := r.Write("hard", "x"); codeOf(err) != "refused" {
+		if _, err := r.Write(context.Background(), "hard", "x"); codeOf(err) != "refused" {
 			t.Errorf("Write over a hard link = %v, want refused", err)
 		}
 	}
-	if _, err := r.Write("big", strings.Repeat("a", MaxFileBytes+1)); codeOf(err) != "tooLarge" {
+	if _, err := r.Write(context.Background(), "big", strings.Repeat("a", MaxFileBytes+1)); codeOf(err) != "tooLarge" {
 		t.Errorf("Write over the limit = %v, want tooLarge", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "big")); err == nil {
@@ -114,14 +118,14 @@ func TestFSWriteDurability(t *testing.T) {
 	syncFile = func(f *os.File) error { steps = append(steps, "file"); return f0(f) }
 	rename = func(d *os.Root, from, to string) error { steps = append(steps, "rename"); return r0(d, from, to) }
 	syncDir = func(d *os.Root) error { steps = append(steps, "folder"); return d0(d) }
-	if w, err := r.Write("f", "new"); err != nil || w != "" {
+	if w, err := r.Write(context.Background(), "f", "new"); err != nil || w != "" {
 		t.Fatalf("Write = %q, %v", w, err)
 	}
 	if !slices.Equal(steps, []string{"file", "rename", "folder"}) {
 		t.Fatalf("steps %v", steps)
 	}
 	syncFile = func(*os.File) error { return errors.New("disk on fire") }
-	if _, err := r.Write("f", "lost"); err == nil {
+	if _, err := r.Write(context.Background(), "f", "lost"); err == nil {
 		t.Fatal("a failed flush answered ok")
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "new" {
@@ -135,10 +139,54 @@ func TestFSWriteDurability(t *testing.T) {
 	}
 	syncFile = f0
 	syncDir = func(*os.Root) error { return errors.New("no flush") }
-	if w, err := r.Write("f", "newer"); err != nil || w != FolderNotFlushed {
+	if w, err := r.Write(context.Background(), "f", "newer"); err != nil || w != FolderNotFlushed {
 		t.Fatalf("Write with a failed folder flush = %q, %v; want ok with the warning", w, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "newer" {
 		t.Fatalf("f = %q", b)
+	}
+}
+
+// TestFSWriteCanceled: a client gone before the commit point changes
+// nothing and leaves no temporary file.
+func TestFSWriteCanceled(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.Write(ctx, "f", "x"); err == nil {
+		t.Fatal("a canceled write answered ok")
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() != ".git" {
+			t.Fatalf("%s left after a canceled write", e.Name())
+		}
+	}
+}
+
+// TestFSWriteNewFoldersFlushed: each folder Write makes is flushed into
+// its parent; a failed flush there answers with the warning.
+func TestFSWriteNewFoldersFlushed(t *testing.T) {
+	_, r := repo(t, Guard{})
+	d0 := syncDir
+	t.Cleanup(func() { syncDir = d0 })
+	n := 0
+	syncDir = func(d *os.Root) error { n++; return d0(d) }
+	if w, err := r.Write(context.Background(), "a/b/f", "x"); err != nil || w != "" {
+		t.Fatalf("Write = %q, %v", w, err)
+	}
+	if n != 3 { // the top for a, a for b, b for f
+		t.Fatalf("%d folder flushes, want 3", n)
+	}
+	_, r = repo(t, Guard{})
+	syncDir = func(d *os.Root) error {
+		if n++; n == 1 {
+			return errors.New("no flush")
+		}
+		return d0(d)
+	}
+	n = 0
+	if w, err := r.Write(context.Background(), "c/f", "x"); err != nil || w != FolderNotFlushed {
+		t.Fatalf("Write = %q, %v, want the warning", w, err)
 	}
 }

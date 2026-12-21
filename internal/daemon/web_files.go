@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +34,9 @@ func (h chatHub) WorkspaceRoot(id string) (*workfs.Root, error) {
 // walked with pinned.Open, matched by ID) and checks it against the home
 // folder and the account folders by ID. The caller closes it.
 func (d *Daemon) workspaceRoot(ws string) (*workfs.Root, error) {
+	if runtime.GOOS != "linux" { // the phone's /api/file comes here too, so this is the one platform gate
+		return nil, chatError{"unsupported", "pitwall serves a tab's files on Linux only in this release"}
+	}
 	root, repo, err := d.webTrust(ws)
 	if err != nil {
 		return nil, err
@@ -79,7 +83,11 @@ func (d *Daemon) fsGuard() (workfs.Guard, error) {
 		// why: following links is the safe direction here: it protects the folder the provider actually uses.
 		real, err := filepath.EvalSymlinks(p)
 		if errors.Is(err, fs.ErrNotExist) {
-			continue // no provider can use it either
+			// why: a folder moved aside while this runs and back before the walk keeps its ID, so the last one seen still protects it.
+			if id, ok := d.accounts.lastID(p); ok {
+				g.Accounts = append(g.Accounts, id)
+			}
+			continue
 		}
 		if err != nil {
 			return workfs.Guard{}, chatError{"refused", "pitwall cannot check the account folder " + p + ", so it serves no files: " + err.Error()}
@@ -92,9 +100,26 @@ func (d *Daemon) fsGuard() (workfs.Guard, error) {
 			return workfs.Guard{}, err
 		}
 		root.Close()
+		d.accounts.saw(p, id)
 		g.Accounts = append(g.Accounts, id)
 	}
 	return g, nil
+}
+
+func (a *accountSet) saw(p string, id pinned.ID) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.seen == nil {
+		a.seen = map[string]pinned.ID{}
+	}
+	a.seen[p] = id
+}
+
+func (a *accountSet) lastID(p string) (pinned.ID, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id, ok := a.seen[p]
+	return id, ok
 }
 
 func errCode(err error) string {
@@ -113,6 +138,7 @@ type accountSet struct {
 	mu     sync.Mutex
 	loaded bool
 	chats  map[string][]string
+	seen   map[string]pinned.ID // each account path's last ID
 }
 
 // noteAccount records env's account folders for chat id.

@@ -89,12 +89,12 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cmd.Close()
-		return Matches{}, err
+		return Matches{}, osErr(err, "the listing")
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedBuffer{&stderr, 4 << 10}
 	if err := cmd.Start(); err != nil {
-		return deadlineOr(ctx, lctx, out, err)
+		return deadlineOr(ctx, lctx, out, osErr(err, "git"))
 	}
 	stopped := false
 	stop := func(by string) {
@@ -139,6 +139,12 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 			continue
 		}
 		st, err := f.Stat()
+		if code(osErr(err, name)) == "busy" {
+			f.Close()
+			cancel()
+			cmd.Wait()
+			return Matches{}, osErr(err, name)
+		}
 		if err != nil || st.Size() > int64(MaxFileBytes) {
 			f.Close()
 			out.Skipped++
@@ -152,6 +158,11 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 		}
 		b, err := io.ReadAll(io.LimitReader(f, int64(left)))
 		f.Close()
+		if err != nil && code(osErr(err, name)) == "busy" {
+			cancel()
+			cmd.Wait()
+			return Matches{}, osErr(err, name) // a gap would look like no match
+		}
 		read += len(b)
 		if err != nil || bytes.IndexByte(b, 0) >= 0 {
 			out.Skipped++

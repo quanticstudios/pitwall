@@ -142,7 +142,7 @@ func fsRun(ctx context.Context, wf WorkspaceFiles, typ string, f fsRequest) (dat
 		}
 		return map[string]any{"text": text}, "", nil
 	case "fsWriteFile":
-		warning, err := root.Write(f.Path, *f.Text)
+		warning, err := root.Write(ctx, f.Path, *f.Text)
 		return nil, warning, err
 	}
 	m, err := root.Search(ctx, f.Path, f.Query, f.Limit)
