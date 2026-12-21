@@ -79,6 +79,7 @@ func TestFSWriteAgentConfigRefused(t *testing.T) {
 // link at the name refused, the size limit.
 func TestFSWrite(t *testing.T) {
 	dir, r := repo(t, Guard{})
+	writeServed(t, r)
 	if w, err := r.Write(context.Background(), "a/b/c.txt", "hi"); err != nil || w != "" {
 		t.Fatalf("Write = %q, %v", w, err)
 	}
@@ -114,6 +115,7 @@ func TestFSWrite(t *testing.T) {
 // a failed folder flush answers ok with the warning.
 func TestFSWriteDurability(t *testing.T) {
 	dir, r := repo(t, Guard{})
+	writeServed(t, r)
 	write(t, filepath.Join(dir, "f"), "old")
 	var steps []string
 	f0, r0, d0 := syncFile, rename, syncDir
@@ -174,6 +176,7 @@ func TestFSWriteCanceled(t *testing.T) {
 // its parent; a failed flush there answers with the warning.
 func TestFSWriteNewFoldersFlushed(t *testing.T) {
 	_, r := repo(t, Guard{})
+	writeServed(t, r)
 	d0 := syncDir
 	t.Cleanup(func() { syncDir = d0 })
 	n := 0
@@ -195,6 +198,26 @@ func TestFSWriteNewFoldersFlushed(t *testing.T) {
 	if w, err := r.Write(context.Background(), "c/f", "x"); err != nil || w != FolderNotFlushed {
 		t.Fatalf("Write = %q, %v, want the warning", w, err)
 	}
+}
+
+// writeServed skips off Linux, once Write has shown what it does there:
+// a new file is made, and replacing it answers the refusal and keeps its
+// bytes, since only Linux has the atomic swap.
+func writeServed(t *testing.T, r *Root) {
+	t.Helper()
+	if runtime.GOOS == "linux" {
+		return
+	}
+	if _, err := r.Write(context.Background(), "served", "old"); err != nil {
+		t.Fatalf("a new file on %s: %v", runtime.GOOS, err)
+	}
+	if _, err := r.Write(context.Background(), "served", "new"); codeOf(err) != "unsupported" {
+		t.Fatalf("a replace on %s = %v, want unsupported", runtime.GOOS, err)
+	}
+	if b, err := r.Read("served"); err != nil || b != "old" {
+		t.Fatalf("served = %q, %v after a refused replace, want old", b, err)
+	}
+	t.Skip("fsWriteFile is served on Linux only")
 }
 
 // TestFSWriteFinalSwap: the file Write checked, or its temporary file, is

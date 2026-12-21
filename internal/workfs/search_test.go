@@ -157,6 +157,10 @@ func TestFSSearchMemoryCap(t *testing.T) {
 // its context's error, git is gone, no handle is left open, and the next
 // search answers ok.
 func TestFSCancelLargeListing(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		// why: off Linux the listing has tracked files only, so these untracked ones never reach the cancel.
+		t.Skip("fsSearchContent is served on Linux only")
+	}
 	dir, r := repo(t, Guard{})
 	for i := range 200 {
 		write(t, filepath.Join(dir, "d", "f"+strings.Repeat("0", 3)+string(rune('a'+i%26))+string(rune('a'+i/26))), "x\n")
