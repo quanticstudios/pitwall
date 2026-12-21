@@ -371,7 +371,10 @@ Choose one trigger per name.
   rejects every request. While another program holds the port, the daemon
   retries every second. The body accepts up to 64 KiB of UTF-8 text without
   NUL bytes. Only accept trusted senders. Payloads reach the agent as part
-  of its prompt and can appear in tab history.
+  of its prompt and can appear in tab history. The prompt is a command-line
+  argument, which other local users can read in the process list. On
+  Windows a command line holds about 32,000 characters, so a longer prompt
+  gets `413` and no worker.
 - `event` accepts `pr_failed` when an open PR's checks turn red or a new
   head fails, and `tab_done` when the last running agent finishes a turn.
   A shell or server beside the agent does not hold the tab open.
@@ -380,7 +383,8 @@ Choose one trigger per name.
   Events match the repository and use the source session. Automation tabs
   never trigger more automations. Other triggers use the most recent session.
 
-Set an absolute checkout path with `repo` or `dir`. Use `preset` instead
+Set an absolute checkout path with `repo` or `dir`. Pitwall resolves
+symlinks in it, as git does for a tab's root. Use `preset` instead
 of `agent` to run an existing agent preset. An optional `role` precedes
 the prompt. Pitwall replaces the four placeholders above once, without a
 shell. Missing branch and payload values expand to empty strings.
@@ -388,9 +392,10 @@ The branch prefix defaults to the automation name.
 
 Workers default to enabled and guarded. Preset guards still apply when
 `guarded = false`. Each automation allows one running worker by default.
-A parked worker holds no slot. Starts during the cooldown or above the
-limit are skipped. Cooldown
-defaults to zero and resets on daemon restart.
+A parked or finished worker holds no slot. A worker waiting for an answer
+does. Starts during the cooldown or above the limit are skipped; the daemon
+log notes a skipped schedule or event start once an hour per automation.
+Cooldown defaults to zero and resets on daemon restart.
 
 `pitwall automations ls` lists the file's entries.
 `pitwall automations trigger checks --dry-run` shows the configured target

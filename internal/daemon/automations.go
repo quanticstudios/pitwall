@@ -11,10 +11,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/config"
@@ -34,6 +37,8 @@ type automationRunner struct {
 	turns map[string]bool
 	// polled holds the tabs GitHub answered for since the daemon started.
 	polled map[string]bool
+	// limitLogged holds when a cron or event start last logged errLimited.
+	limitLogged map[string]time.Time
 }
 
 func (r *automationRunner) sawTurns(acts []model.Activity) {
@@ -57,6 +62,22 @@ func (r *automationRunner) dropTurns(active map[string]string) {
 
 var errLimited = errors.New("automation is cooling down or at its concurrency limit")
 
+var errLongArgv = errors.New("automation prompt is too long for a Windows command line")
+
+// argvLimit bounds the command line: Windows CreateProcess takes 32,767
+// UTF-16 units. Tests set it on every platform.
+var argvLimit = map[bool]int{true: 32000}[runtime.GOOS == "windows"]
+
+// windowsArgv is an upper bound on cmd's length as one Windows command
+// line: quotes around each argument, a backslash before each quote or backslash.
+func windowsArgv(cmd []string) int {
+	n := 0
+	for _, s := range cmd {
+		n += len(utf16.Encode([]rune(s))) + strings.Count(s, `"`) + strings.Count(s, `\`) + 3
+	}
+	return n
+}
+
 func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event, branch, payload, session string) error {
 	ctx, cancel := context.WithTimeout(ctx, queuedTimeout)
 	defer cancel()
@@ -78,6 +99,9 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 	cmd, vars, err := control.Launch(r.settings, a.Preset, a.Guarded, args)
 	if err != nil {
 		return err
+	}
+	if argvLimit > 0 && windowsArgv(cmd) > argvLimit {
+		return errLongArgv
 	}
 	for _, hook := range r.settings.Automations {
 		if hook.SecretEnv != "" {
@@ -166,6 +190,8 @@ func (d *Daemon) automationHooks(ctx context.Context) http.Handler {
 				w.WriteHeader(http.StatusAccepted)
 			case errLimited:
 				w.WriteHeader(http.StatusTooManyRequests)
+			case errLongArgv:
+				http.Error(w, errLongArgv.Error(), http.StatusRequestEntityTooLarge)
 			default:
 				w.WriteHeader(http.StatusInternalServerError)
 			}
@@ -198,8 +224,12 @@ func (d *Daemon) automationEvent(event string, w model.Workspace) {
 	if w.Automation != "" || d.served == nil {
 		return
 	}
+	root := cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path)
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real // config repos are resolved too
+	}
 	for _, a := range d.automations.settings.Automations {
-		if a.Enabled && a.Event == event && a.Repo == cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path) {
+		if a.Enabled && a.Event == event && a.Repo == root {
 			d.runAutomation(d.served, a, event, w.Branch, w.SessionID)
 		}
 	}
@@ -207,7 +237,24 @@ func (d *Daemon) automationEvent(event string, w model.Workspace) {
 
 func (d *Daemon) runAutomation(ctx context.Context, a config.Automation, event, branch, session string) {
 	d.worktreeJobs.Go(func() {
-		if err := d.startAutomation(ctx, a, event, branch, "", session); err != nil && err != errLimited {
+		err := d.startAutomation(ctx, a, event, branch, "", session)
+		if err == errLimited {
+			// A worker that never reports again holds its slot: say so, hourly.
+			d.mu.Lock()
+			r := &d.automations
+			quiet := time.Since(r.limitLogged[a.Name]) < time.Hour
+			if !quiet {
+				if r.limitLogged == nil {
+					r.limitLogged = map[string]time.Time{}
+				}
+				r.limitLogged[a.Name] = time.Now()
+			}
+			d.mu.Unlock()
+			if quiet {
+				return
+			}
+		}
+		if err != nil {
 			log.Printf("automation %s: %q", a.Name, logs.Redact(err.Error()))
 		}
 	})

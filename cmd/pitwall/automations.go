@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -18,8 +19,11 @@ func automationsCommand(args []string, out io.Writer) error {
 	}
 	if list || dry {
 		s, problems := config.Load()
-		if len(problems) > 0 {
-			return fmt.Errorf("check config: %v", problems[0])
+		for _, p := range problems {
+			if strings.HasPrefix(p.Msg, "automations") {
+				return fmt.Errorf("check config: %v", p)
+			}
+			fmt.Fprintf(out, "warning: %v\n", p) // another section's problem
 		}
 		for _, a := range s.Automations {
 			if list || a.Name == args[1] {

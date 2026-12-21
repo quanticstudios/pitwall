@@ -397,6 +397,7 @@ const Version = 18
 // Level 152 added TriggerAutomation and model.Workspace.Automation.
 const Level = 152
 
+// AutomationLevel added TriggerAutomation.
 const AutomationLevel = 152
 
 // TrustLevel added AllowWebAccess.

@@ -20,6 +20,7 @@ import (
 	_ "time/tzdata" // Windows CI has no zoneinfo
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
@@ -426,4 +427,118 @@ func TestAutomationHookPortRetry(t *testing.T) {
 		resp.Body.Close()
 		return resp.StatusCode == http.StatusAccepted
 	})
+}
+
+// A worker that never reports again holds the slot; cron and event starts
+// say so once an hour instead of never.
+func TestAutomationLimitedLogged(t *testing.T) {
+	d := automationDaemon(t, "event='tab_done'")
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+	must(t, d.handle(t.Context(), proto.TriggerAutomation{Name: "review"}))
+	a := d.automations.settings.Automations[0]
+	for range 3 {
+		d.runAutomation(t.Context(), a, "tab_done", "", "")
+		d.worktreeJobs.Wait()
+	}
+	if n := strings.Count(buf.String(), errLimited.Error()); n != 1 {
+		t.Fatalf("logged %d times: %s", n, buf.String())
+	}
+	d.mu.Lock()
+	d.automations.limitLogged[a.Name] = time.Now().Add(-time.Hour)
+	d.mu.Unlock()
+	d.runAutomation(t.Context(), a, "tab_done", "", "")
+	d.worktreeJobs.Wait()
+	if n := strings.Count(buf.String(), errLimited.Error()); n != 2 {
+		t.Fatalf("after an hour logged %d times", n)
+	}
+}
+
+// Windows refuses a command line past 32,767 UTF-16 units; the webhook
+// says so before it makes a worktree.
+func TestAutomationLongPayload(t *testing.T) {
+	d := automationDaemon(t, "webhook='build'\nsecret_env='TEST_BUILD_KEY'")
+	t.Setenv("TEST_BUILD_KEY", "token")
+	prev := argvLimit
+	argvLimit = 200
+	t.Cleanup(func() { argvLimit = prev })
+	post := func(body string) int {
+		r := httptest.NewRequest("POST", "/api/hooks/build", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		d.automationHooks(t.Context()).ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := post(strings.Repeat(`"`, 100)); code != 413 || len(d.state().Panes) != 0 {
+		t.Fatalf("got %d, %d panes", code, len(d.state().Panes))
+	}
+	if code := post("short"); code != 202 {
+		t.Fatalf("short payload: %d", code)
+	}
+}
+
+// Git resolves symlinks in a tab's root; the config's repo may name a link.
+func TestAutomationSymlinkRepo(t *testing.T) {
+	d := automationDaemon(t, "event='tab_done'")
+	real := d.automations.settings.Automations[0].Repo
+	for _, configLink := range []bool{true, false} {
+		t.Run(fmt.Sprint("config link ", configLink), func(t *testing.T) {
+			link := filepath.Join(t.TempDir(), "link")
+			if err := os.Symlink(real, link); err != nil {
+				t.Skip("no symlinks:", err)
+			}
+			path := filepath.Join(t.TempDir(), "config.toml")
+			must(t, os.WriteFile(path, []byte(fmt.Sprintf("[[automations]]\nname='review'\nrepo='%s'\nagent='codex'\nguarded=false\nprompt='x'\nevent='tab_done'\n", map[bool]string{true: link, false: real}[configLink])), 0600))
+			s, p := config.LoadFile(path)
+			if len(p) != 0 {
+				t.Fatal(p)
+			}
+			d := automationDaemon(t, "event='tab_done'")
+			d.automations.settings = s
+			cwd := map[bool]string{true: real, false: link}[configLink]
+			must(t, d.handle(t.Context(), proto.NewSession{Cwd: cwd, Cmd: []string{"claude", "work"}}))
+			id := d.state().Panes[0].ID
+			for _, st := range []model.AgentState{model.StateWorking, model.StateCompleted} {
+				must(t, d.handle(t.Context(), proto.AgentEvent{Pane: id, Provider: model.ProviderClaude, Payload: []byte(st)}))
+			}
+			d.worktreeJobs.Wait()
+			if len(d.state().Panes) != 2 {
+				t.Fatal("no worker for a symlinked repo")
+			}
+		})
+	}
+}
+
+// A restart keeps a resumed worker's finished turn, so a finished Claude or
+// Codex worker frees its slot; one restarted mid-turn still holds it.
+func TestAutomationResumedWorkerSlot(t *testing.T) {
+	for _, tc := range []struct {
+		provider model.Provider
+		state    model.AgentState
+		want     error
+	}{
+		{model.ProviderClaude, model.StateCompleted, nil},
+		{model.ProviderCodex, model.StateCompleted, nil},
+		{model.ProviderCodex, model.StateError, nil},
+		{model.ProviderClaude, model.StateWorking, errLimited},
+	} {
+		t.Run(string(tc.provider)+" "+string(tc.state), func(t *testing.T) {
+			settings := automationDaemon(t, "event='tab_done'").automations.settings
+			dir := t.TempDir()
+			f := &fakes{statsCalls: map[string]int{}, saved: model.State{
+				Sessions:   []model.Session{{ID: "s"}},
+				Workspaces: []model.Workspace{{ID: "w", SessionID: "s", Path: dir, Automation: "review", Tabs: []model.Tab{{ID: "w", Layout: layout.Leaf("p")}}, ActiveTab: "w"}},
+				Panes:      []model.Pane{{ID: "p", WorkspaceID: "w", Cwd: dir, Provider: tc.provider, SessionID: "agent-session"}},
+				Activities: []model.Activity{{PaneID: "p", State: tc.state}},
+			}}
+			d := newDaemon(t, f.options())
+			d.automations.settings = settings
+			d.served = t.Context()
+			if err := d.handle(t.Context(), proto.TriggerAutomation{Name: "review"}); err != tc.want {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
 }
