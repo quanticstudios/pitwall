@@ -2756,6 +2756,22 @@ when unavailable.
 {"type": "machineLoadChanged", "load": {"cpu": 22, "mem": 54, "diskFree": 38, "cpuPegged": false, "seq": 25}}
 ```
 
+A client that also sends `"refsChanged"` in `hello.capabilities`, and finds
+`refsChanged` in `welcome.capabilities`, gets a `refsChanged` push during a
+`subscribeSessions` subscription when a local or remote branch in a live
+chat's repo is made, deleted or moved, or a checkout in the repo switches.
+The push names the chat, not the change: re-read with [`listRefs`](#git).
+Every chat on the repo gets one, a worktree's chats included. The daemon's
+first read of a repo also pushes, so a change made between a chat's start
+and that read is not lost. When a checkout switches, the chat's
+`sessionsChanged` with its new `branch` comes before the push. The daemon
+reads each repo's refs every 2 seconds, one read per repo however many chats
+and worktrees share it, and stops when the repo's last chat closes.
+
+```json
+{"type": "refsChanged", "sessionId": "chat-1", "workspaceId": "workspace-1"}
+```
+
 <a id="diagnostics"></a>
 ## Diagnostics and config
 

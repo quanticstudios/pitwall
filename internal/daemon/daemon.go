@@ -356,8 +356,10 @@ type Daemon struct {
 	doctoring     atomic.Bool                   // a doctor runs; one at a time on every transport
 	prs           prPoll                        // see pr.go
 	routing       fleetRouting
-	radar         radar     // see radar.go
-	queue         taskQueue // see task.go
+	radar         radar             // see radar.go
+	chatRefs      map[string]uint64 // chat: bumps when a ref in its repo changes, see refs.go
+	refRepos      []string          // the git common dirs refsLoop watches, for tests
+	queue         taskQueue         // see task.go
 	phoneSettings map[string]phoneSettings
 	statuslines   map[string]statuslineRec // pane: its Claude Code statusline's last report
 	// paneChats are the pane chats a window read, by pane id (panechat.go).
@@ -803,6 +805,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	d.radar.mu.Unlock()
 	var wg sync.WaitGroup
 	wg.Go(func() { d.statsLoop(ctx) })
+	wg.Go(func() { d.refsLoop(ctx, refsEvery) })
 	wg.Go(func() { d.prLoop(ctx) })
 	wg.Go(func() { d.groupPRLoop(ctx) })
 	wg.Go(func() { d.fleetLimitsLoop(ctx) })
