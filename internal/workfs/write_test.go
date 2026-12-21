@@ -1,0 +1,144 @@
+package workfs
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// TestFSWriteParentSwapToGit: src swapped for a relative symlink to .git
+// between its check and its open; every command answers conflict and
+// .git is untouched (kept from bf0525bc).
+func TestFSWriteParentSwapToGit(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	write(t, filepath.Join(dir, "src", "config"), "mine\n")
+	gitConfig, _ := os.ReadFile(filepath.Join(dir, ".git", "config"))
+	src := filepath.Join(dir, "src")
+	t.Cleanup(func() { afterCheck = nil })
+	for name, run := range map[string]func() error{
+		"write":     func() error { _, err := r.Write("src/config", "[core]\n\thooksPath = /tmp/evil\n"); return err },
+		"write new": func() error { _, err := r.Write("src/new", "x"); return err },
+		"read":      func() error { _, err := r.Read("src/config"); return err },
+		"list":      func() error { _, err := r.List("src", 0); return err },
+	} {
+		swapped := false
+		afterCheck = func(part string) {
+			if part == "src" && !swapped {
+				swapped = true
+				os.Rename(src, src+".away")
+				os.Symlink(".git", src)
+			}
+		}
+		err := run()
+		afterCheck = nil
+		if !swapped {
+			t.Fatalf("%s: the swap did not run", name)
+		}
+		os.Remove(src)
+		os.Rename(src+".away", src)
+		if codeOf(err) != "conflict" {
+			t.Errorf("%s after the swap: %v, want conflict", name, err)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".git", "config")); string(b) != string(gitConfig) {
+		t.Errorf(".git/config is %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "new")); err == nil {
+		t.Error("a write landed in .git")
+	}
+}
+
+// TestFSWriteAgentConfigRefused: agent config is never written.
+func TestFSWriteAgentConfigRefused(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	for _, p := range []string{".claude/settings.json", "sub/.mcp.json", ".ENVRC", "a/.Codex/config.toml", ".gemini/x", ".pitwall/agents/x.md"} {
+		if _, err := r.Write(p, "x"); codeOf(err) != "refused" {
+			t.Errorf("Write(%q) = %v, want refused", p, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sub")); err == nil {
+		t.Error("a refused write made its folder")
+	}
+	write(t, filepath.Join(dir, ".claude", "notes.md"), "read me")
+	if text, err := r.Read(".claude/notes.md"); err != nil || text != "read me" {
+		t.Errorf("Read(.claude/notes.md) = %q, %v: reads are not refused", text, err)
+	}
+}
+
+// TestFSWrite: new files and folders, a kept mode, a symlink and a hard
+// link at the name refused, the size limit.
+func TestFSWrite(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	if w, err := r.Write("a/b/c.txt", "hi"); err != nil || w != "" {
+		t.Fatalf("Write = %q, %v", w, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "a", "b", "c.txt")); string(b) != "hi" {
+		t.Fatalf("c.txt = %q", b)
+	}
+	os.Chmod(filepath.Join(dir, "a", "b", "c.txt"), 0o640)
+	if _, err := r.Write("a/b/c.txt", "again"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(filepath.Join(dir, "a", "b", "c.txt")); fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, want 0640 kept", fi.Mode().Perm())
+	}
+	os.Symlink("a/b/c.txt", filepath.Join(dir, "link"))
+	if _, err := r.Write("link", "x"); codeOf(err) != "invalid" {
+		t.Errorf("Write over a symlink = %v, want invalid", err)
+	}
+	if err := os.Link(filepath.Join(dir, "a", "b", "c.txt"), filepath.Join(dir, "hard")); err == nil {
+		if _, err := r.Write("hard", "x"); codeOf(err) != "refused" {
+			t.Errorf("Write over a hard link = %v, want refused", err)
+		}
+	}
+	if _, err := r.Write("big", strings.Repeat("a", MaxFileBytes+1)); codeOf(err) != "tooLarge" {
+		t.Errorf("Write over the limit = %v, want tooLarge", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "big")); err == nil {
+		t.Error("a write over the limit wrote")
+	}
+}
+
+// TestFSWriteDurability: file flush, rename, folder flush, in that order;
+// a failure before the rename leaves the old bytes and no temporary file;
+// a failed folder flush answers ok with the warning.
+func TestFSWriteDurability(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	write(t, filepath.Join(dir, "f"), "old")
+	var steps []string
+	f0, r0, d0 := syncFile, rename, syncDir
+	t.Cleanup(func() { syncFile, rename, syncDir = f0, r0, d0 })
+	syncFile = func(f *os.File) error { steps = append(steps, "file"); return f0(f) }
+	rename = func(d *os.Root, from, to string) error { steps = append(steps, "rename"); return r0(d, from, to) }
+	syncDir = func(d *os.Root) error { steps = append(steps, "folder"); return d0(d) }
+	if w, err := r.Write("f", "new"); err != nil || w != "" {
+		t.Fatalf("Write = %q, %v", w, err)
+	}
+	if !slices.Equal(steps, []string{"file", "rename", "folder"}) {
+		t.Fatalf("steps %v", steps)
+	}
+	syncFile = func(*os.File) error { return errors.New("disk on fire") }
+	if _, err := r.Write("f", "lost"); err == nil {
+		t.Fatal("a failed flush answered ok")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "new" {
+		t.Fatalf("f = %q after a failed write, want new", b)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".pitwall-") {
+			t.Fatalf("temporary file %s left", e.Name())
+		}
+	}
+	syncFile = f0
+	syncDir = func(*os.Root) error { return errors.New("no flush") }
+	if w, err := r.Write("f", "newer"); err != nil || w != FolderNotFlushed {
+		t.Fatalf("Write with a failed folder flush = %q, %v; want ok with the warning", w, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f")); string(b) != "newer" {
+		t.Fatalf("f = %q", b)
+	}
+}

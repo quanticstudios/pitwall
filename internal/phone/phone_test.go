@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,8 +19,10 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/pinned"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/web"
+	"github.com/quanticstudios/pitwall/internal/workfs"
 )
 
 func TestParseInvite(t *testing.T) {
@@ -139,9 +142,28 @@ func newServer(t *testing.T) (*server, *httptest.Server) {
 				Limits: []flow.Limit{{Provider: model.ProviderClaude, Seen: time.Now(), Windows: []flow.Window{{Minutes: 300, Used: 42}}}}}
 		},
 	}
-	dir := t.TempDir()
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	os.WriteFile(filepath.Join(dir, "a.md"), []byte("# A"), 0o600)
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	trust, err := pinned.Trust(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.Folder = func(tab string) (string, string, bool) { return dir, dir, tab == "w1" }
+	s.Files = func(string) (*workfs.Root, error) { // the daemon's gate, for a repo top trusted once
+		h, err := trust.Open()
+		if err != nil {
+			return nil, err
+		}
+		_, chain, err := pinned.OpenChain(trust.Path)
+		if err != nil {
+			h.Close()
+			return nil, err
+		}
+		return workfs.New(h, trust, chain, workfs.Guard{})
+	}
 	h := s.Handler()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/stream" {

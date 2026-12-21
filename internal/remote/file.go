@@ -4,17 +4,17 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 
 	"github.com/quanticstudios/pitwall/internal/repoicon"
+	"github.com/quanticstudios/pitwall/internal/workfs"
 )
 
 // MaxFileBytes is the largest file the phone reads, markdown or image.
@@ -24,12 +24,9 @@ const MaxFileBytes = 10 << 20
 var (
 	errOutside = errors.New("that file is outside the tab's folder")
 	errKind    = errors.New("only markdown files and their images open on the phone")
-	errNotFile = errors.New("not a file")
 	errLarge   = fmt.Errorf("larger than %d MiB", MaxFileBytes>>20)
 	errImage   = errors.New("not a PNG, JPEG, GIF, WebP or SVG image")
-	errLinked  = errors.New("that file has another hard link, which can be a file outside the tab's folder")
-	errChanged = errors.New("that file changed while it was opened")
-	errMoved   = errors.New("the tab's folder was moved or replaced since the phone first read from it")
+	errLinked  = workfs.ErrLinked
 )
 
 var svgStart = regexp.MustCompile(`(?s)^\s*(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg\b`)
@@ -46,14 +43,15 @@ func kind(name string) string {
 }
 
 // ReadFile reads name for the phone: a markdown file, or an image one
-// shows, in the folder r, opened at root. A relative name is cwd's, and
-// ~/ is the home folder. The file opens through r, so neither a symlink
-// nor .. leaves it. A symlink is followed one link at a time, and the
-// file it ends at must be the same kind by its name, so alias.md ->
-// secret.txt is refused. That file must be a regular file with one link
-// and at most MaxFileBytes, and an image must be one by its content. It
-// returns the bytes and their Content-Type.
-func ReadFile(r *os.Root, root, cwd, name string) ([]byte, string, error) {
+// shows, in r, the tab's trusted repo top at root. A relative name is
+// cwd's, and ~/ is the home folder. A symlink is followed one link at a
+// time, lexically and only to a relative target that stays below root,
+// and the file it ends at must be the same kind by its name, so alias.md
+// -> secret.txt is refused. That file opens through r, under workfs's
+// rules: no link on its path, a regular file with one link, at most
+// MaxFileBytes; an image must be one by its content. It returns the bytes
+// and their Content-Type.
+func ReadFile(r *workfs.Root, root, cwd, name string) ([]byte, string, error) {
 	if root == "" || name == "" {
 		return nil, "", errOutside
 	}
@@ -72,64 +70,34 @@ func ReadFile(r *os.Root, root, cwd, name string) ([]byte, string, error) {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return nil, "", errOutside
 	}
+	rel = filepath.ToSlash(rel)
 	want := kind(rel)
 	if want == "" {
 		return nil, "", errKind
 	}
-	// why: the file is checked before it is opened, as opening a FIFO
-	// waits for a writer, and again once open, in case the path changed
-	// in between.
-	var fi fs.FileInfo
 	for hops := 0; ; hops++ {
-		if fi, err = r.Lstat(rel); err != nil {
-			return nil, "", rootErr(err)
-		}
-		if fi.Mode()&fs.ModeSymlink == 0 {
-			break
-		}
-		t, err := r.Readlink(rel)
+		t, link, err := r.Readlink(rel)
 		if err != nil {
-			return nil, "", rootErr(err)
+			return nil, "", fileErr(err)
+		}
+		if !link {
+			break
 		}
 		if filepath.IsAbs(t) || hops == 40 {
 			return nil, "", errOutside
 		}
-		// why: not filepath.Join, which drops dir/.. by name; r resolves
-		// a .. after a symlinked folder as the kernel does.
-		rel = filepath.Dir(rel) + string(filepath.Separator) + t
+		// why: lexical is the kernel's answer here, since workfs refuses a link on the way to the file.
+		rel = path.Clean(path.Dir(rel) + "/" + filepath.ToSlash(t))
+		if rel == ".." || strings.HasPrefix(rel, "../") {
+			return nil, "", errOutside
+		}
 	}
 	if kind(rel) != want {
 		return nil, "", errKind
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, "", errNotFile
-	}
-	f, err := r.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	b, err := r.ReadBytes(rel, MaxFileBytes)
 	if err != nil {
-		return nil, "", rootErr(err)
-	}
-	defer f.Close()
-	got, err := f.Stat()
-	if err != nil {
-		return nil, "", err
-	}
-	if !os.SameFile(fi, got) {
-		return nil, "", errChanged
-	}
-	if n, err := links(f); err != nil {
-		return nil, "", err
-	} else if n > 1 {
-		return nil, "", errLinked
-	}
-	if got.Size() > MaxFileBytes {
-		return nil, "", errLarge
-	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
-	if err != nil {
-		return nil, "", err
-	}
-	if len(b) > MaxFileBytes {
-		return nil, "", errLarge
+		return nil, "", fileErr(err)
 	}
 	if want == "md" {
 		return b, "text/markdown; charset=utf-8", nil
@@ -137,7 +105,7 @@ func ReadFile(r *os.Root, root, cwd, name string) ([]byte, string, error) {
 	ctype := http.DetectContentType(b)
 	switch {
 	case ctype == "image/png" || ctype == "image/jpeg" || ctype == "image/gif" || ctype == "image/webp":
-	case strings.EqualFold(filepath.Ext(rel), ".svg") && svgStart.Match(b):
+	case strings.EqualFold(path.Ext(rel), ".svg") && svgStart.Match(b):
 		if err := repoicon.SVGSafe(b); err != nil {
 			return nil, "", err
 		}
@@ -148,60 +116,19 @@ func ReadFile(r *os.Root, root, cwd, name string) ([]byte, string, error) {
 	return b, ctype, nil
 }
 
-// pin is a tab's folder as the phone first read from it.
-type pin struct {
-	path string
-	id   fs.FileInfo // for os.SameFile
-}
-
-// folder opens tab's folder at path for one request. The folder the
-// first read found is kept by identity, not by an open handle, which
-// on Windows would stop the folder being deleted: when it, or a folder
-// above it, is replaced later, path now leading elsewhere, reads are
-// refused instead of following it, until the tab closes or moves to
-// another folder.
-func (s *Server) folder(tab, path string) (*os.Root, error) {
-	r, err := os.OpenRoot(path)
-	if err != nil {
-		return nil, err
-	}
-	id, err := r.Stat(".")
-	if err != nil {
-		r.Close()
-		return nil, err
-	}
-	s.pmu.Lock()
-	defer s.pmu.Unlock()
-	for t, p := range s.pins {
-		if _, root, ok := s.Folder(t); !ok || root != p.path {
-			delete(s.pins, t)
+// fileErr is workfs's err as the phone's: a missing file, one too large,
+// a hard link.
+func fileErr(err error) error {
+	var c interface{ Code() string }
+	if errors.As(err, &c) {
+		switch {
+		case c.Code() == "not-found":
+			return fs.ErrNotExist
+		case c.Code() == "tooLarge":
+			return errLarge
+		case err.Error() == errLinked.Error():
+			return errLinked
 		}
-	}
-	p, ok := s.pins[tab]
-	if !ok {
-		if s.pins == nil {
-			s.pins = map[string]pin{}
-		}
-		s.pins[tab] = pin{path, id}
-	} else if !os.SameFile(p.id, id) {
-		r.Close()
-		return nil, errMoved
-	}
-	return r, nil
-}
-
-// rootErr is err from os.Root without the path it repeats, and an escape
-// as errOutside.
-func rootErr(err error) error {
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return fs.ErrNotExist
-	}
-	if strings.Contains(err.Error(), "escapes from parent") {
-		return errOutside
 	}
 	return err
 }
@@ -216,12 +143,16 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request, d Device) {
 		http.Error(w, "that tab is not open, or has no folder", http.StatusNotFound)
 		return
 	}
-	fr, err := s.folder(tab, root)
+	if s.Files == nil {
+		http.Error(w, "this pitwall serves no files", http.StatusNotFound)
+		return
+	}
+	wr, err := s.Files(tab)
 	var b []byte
 	var ctype string
 	if err == nil {
-		b, ctype, err = ReadFile(fr, root, cwd, name)
-		fr.Close()
+		b, ctype, err = ReadFile(wr, root, cwd, name)
+		wr.Close()
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

@@ -14,7 +14,7 @@ var statx = unix.Statx
 // walk opens every element but the last with O_PATH, which needs only
 // search permission, so a repo behind a traverse-only folder is served.
 // The last element is opened for reading.
-func walk(top string, parts []string, abs string) (*os.Root, error) {
+func walk(top string, parts []string, abs string, ids *[]ID) (*os.Root, error) {
 	flags := unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC
 	if len(parts) == 0 {
 		flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
@@ -51,6 +51,9 @@ func walk(top string, parts []string, abs string) (*os.Root, error) {
 		if err != nil || got != want {
 			unix.Close(next)
 			return nil, changed(abs)
+		}
+		if ids != nil {
+			*ids = append(*ids, got)
 		}
 		fd = next
 	}

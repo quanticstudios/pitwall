@@ -20,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/web"
+	"github.com/quanticstudios/pitwall/internal/workfs"
 )
 
 // Item is one pane that needs you, as the page shows it. It holds what
@@ -230,6 +231,10 @@ type Server struct {
 	// the one it runs in, that the files the phone reads for it must be
 	// in; ok is false for no such tab. Nil serves no files.
 	Folder func(tab string) (cwd, root string, ok bool)
+	// Files opens tab's trusted repo top through the gate the web
+	// protocol's fs commands pass (docs/designs/eng-3894/fs.md, F12), or
+	// answers why not. Nil serves no files.
+	Files func(tab string) (*workfs.Root, error)
 	// Icons, when set, serves the repo icons Tab.Icon names.
 	Icons *Icons
 
@@ -258,9 +263,6 @@ type Server struct {
 
 	lmu  sync.Mutex
 	logs map[string]*paneLog // by pane, the transcripts the page reads
-
-	pmu  sync.Mutex
-	pins map[string]pin // by tab, the folder its files are read from
 
 	mu    sync.Mutex
 	fails map[string][]time.Time // failed pairings and tokens per client IP in the last failWindow

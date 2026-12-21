@@ -48,6 +48,7 @@ func (d *Daemon) restoreAccount(c *chat, w *model.Workspace) {
 	if c.cfg.Profile != "" && len(c.cfg.ProfileEnv) == 0 {
 		c.cfg.ProfileEnv, _ = d.chatProfileEnv(c.cfg.Profile)
 	}
+	d.noteAccount(c.id, c.cfg.ProfileEnv)
 	c.cfg.Env = d.chatEnv(*w, c)
 }
 
@@ -82,6 +83,7 @@ func (d *Daemon) chatAccount(c *chat) error {
 	if w != nil {
 		c.cfg.ProfileEnv = env
 		c.cfg.Env = d.chatEnv(*w, c)
+		d.noteAccount(c.id, env)
 	}
 	d.mu.Unlock()
 	if w == nil {

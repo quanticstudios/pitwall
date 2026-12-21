@@ -96,6 +96,21 @@ func idIn(root *os.Root, name string) (ID, error) {
 //
 // Open never walks a path a person typed: walk the path Trust resolved.
 func Open(abs string) (*os.Root, ID, error) {
+	return open(abs, nil)
+}
+
+// OpenChain is Open that also answers the ID of each folder it walked
+// below the volume root, abs's own last, each checked as Open checks it.
+func OpenChain(abs string) (*os.Root, []ID, error) {
+	var ids []ID
+	root, _, err := open(abs, &ids)
+	return root, ids, err
+}
+
+// Links is how many names the file f holds has.
+func Links(f *os.File) (uint64, error) { return links(f) }
+
+func open(abs string, ids *[]ID) (*os.Root, ID, error) {
 	top := filepath.VolumeName(abs) + string(filepath.Separator)
 	rest, ok := strings.CutPrefix(abs, top)
 	if !filepath.IsAbs(abs) || !ok || filepath.Clean(abs) != abs {
@@ -105,7 +120,7 @@ func Open(abs string) (*os.Root, ID, error) {
 	if rest != "" {
 		parts = strings.Split(rest, string(filepath.Separator))
 	}
-	root, err := walk(top, parts, abs)
+	root, err := walk(top, parts, abs, ids)
 	if err != nil {
 		return nil, ID{}, err
 	}

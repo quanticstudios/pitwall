@@ -281,7 +281,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},
-		"capabilities": s.withGit(c, caps),
+		"capabilities": s.withFiles(c, s.withGit(c, caps)),
 	})
 	return h.Client.Name, err
 }

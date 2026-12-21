@@ -116,3 +116,7 @@ func finalPath(h windows.Handle) (string, error) {
 	}
 	return strings.TrimPrefix(p, `\\?\`), nil
 }
+
+// LimitMemory does nothing on Windows yet.
+// shortcut: no JOB_OBJECT_LIMIT_PROCESS_MEMORY, so callers must not rely on a cap here; set it on childproc's job when a Windows caller needs one.
+func LimitMemory(*Cmd, uint64) {}

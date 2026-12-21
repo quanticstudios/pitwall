@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -27,8 +28,9 @@ import (
 )
 
 // TestWebProfileAndFiles: start takes a profile by name, whose folders the
-// chat's provider gets from config; the workspace file commands are not
-// offered and answer unsupported for any chat, whatever its folder.
+// chat's provider gets from config; the workspace file commands refuse
+// every chat a web client started, whatever its folder, and gitClone is
+// not served.
 func TestWebProfileAndFiles(t *testing.T) {
 	account := filepath.Join(t.TempDir(), "claude-other")
 	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
@@ -41,8 +43,9 @@ func TestWebProfileAndFiles(t *testing.T) {
 	c, welcome := dialWebHello(t, webOn(t, d), "files", webToken)
 	files := []string{"fsListDir", "fsReadFile", "fsSearchContent", "fsWriteFile", "gitClone"}
 	for _, typ := range files {
-		if slices.Contains(welcome["capabilities"].([]any), any(typ)) {
-			t.Errorf("welcome offers %s", typ)
+		served := runtime.GOOS == "linux" && typ != "fsWriteFile" && typ != "gitClone" // fsWriteFile needs git.write
+		if slices.Contains(welcome["capabilities"].([]any), any(typ)) != served {
+			t.Errorf("welcome offers %s: %v, want %v", typ, !served, served)
 		}
 	}
 	project := t.TempDir()
@@ -74,12 +77,17 @@ func TestWebProfileAndFiles(t *testing.T) {
 		t.Errorf("start with an unknown profile: %v", r)
 	}
 
+	os.MkdirAll(account, 0o700)
 	for _, dir := range []string{project, homeDir(), account} {
 		sid, _ := at(start(dir, ""), "data.sessionId").(string)
 		for _, typ := range files {
 			r := c.call(map[string]any{"type": typ, "sessionId": sid, "path": "notes.txt", "text": "hi", "query": "hi", "url": "https://example.com/r.git"})
-			if r["code"] != "unsupported" || !strings.Contains(fmt.Sprint(r["message"]), "not served") {
-				t.Errorf("%s for a chat in %s: %v, want unsupported with the reason", typ, dir, r)
+			want := "refused"
+			if typ == "gitClone" || runtime.GOOS != "linux" {
+				want = "unsupported"
+			}
+			if r["code"] != want {
+				t.Errorf("%s for a chat in %s: %v, want %s", typ, dir, r, want)
 			}
 		}
 	}

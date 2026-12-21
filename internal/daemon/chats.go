@@ -504,6 +504,7 @@ func (d *Daemon) chatCreate(ctx context.Context, m proto.ChatNew, seed *forkSeed
 		w.Chat, w.Profile = c.id, m.Profile
 		c.cfg = session.Config{Format: 1, ID: c.id, Provider: m.Provider, Workspace: w.ID, Cwd: w.Path, Model: m.Model, Effort: m.Effort, Mode: m.Mode, ServiceTier: m.ServiceTier, Traits: m.Traits, Created: time.Now(),
 			FakeStartFailure: m.FakeStartFailure, Profile: m.Profile, ProfileEnv: profileEnv, ImportedCwd: seed != nil && seed.importedCwd}
+		d.noteAccount(c.id, profileEnv)
 		c.cfg.Env = d.chatEnv(*w, c)
 		c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: m.Provider, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Title: c.title, State: session.StateReady, UpdatedAt: time.Now()}
 		d.chats[c.id] = c

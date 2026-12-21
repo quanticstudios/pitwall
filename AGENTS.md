@@ -27,6 +27,7 @@ agent status next to split terminal panes. Sessions survive the window closing
 | `internal/logs`        | Log files, a non-blocking log writer, a rate limiter, `Redact` |
 | `internal/update`      | Find a newer GitHub release, install it over the binary        |
 | `internal/remote`      | The phone page: pairing, device tokens, its HTTP server        |
+| `internal/workfs`      | A trusted repo top's files for /ws and the phone: rules, list, read, search, write |
 | `internal/qr`          | QR codes for pairing                                           |
 | `internal/web`         | The web protocol: listener, handshake, subscriptions           |
 | `internal/input`       | Gio events to PTY bytes                                        |
