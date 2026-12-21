@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -473,5 +474,127 @@ func TestWebDeleteChatLiveIDReuse(t *testing.T) {
 	}
 	if !liveChat(d, importedChat) {
 		t.Fatal("the second chat went")
+	}
+}
+
+// TestWebDeleteChatCancelKeepsChat: a cancel after the confirm's check
+// and before the tab closes, or after the archive and before the trash
+// rename, answers an error and leaves the chat live and listed (README
+// B9, spec 1).
+func TestWebDeleteChatCancelKeepsChat(t *testing.T) {
+	for _, at := range []string{"before close", "before trash"} {
+		t.Run(at, func(t *testing.T) {
+			d, w, _, _ := deleteWeb(t, t.TempDir())
+			id := startIn(t, w, map[string]any{"dir": t.TempDir()})
+			token, _ := previewDelete(t, w, id)
+			ctx, cancel := context.WithCancel(t.Context())
+			if at == "before close" {
+				afterDeleteCheck = cancel
+			} else {
+				beforeTrashChat = cancel
+			}
+			t.Cleanup(func() { afterDeleteCheck, beforeTrashChat = nil, nil })
+			if _, err := d.webDeleteChat(ctx, web.WorktreeRequest{SessionID: id, Confirm: token}); err == nil {
+				t.Fatal("a cancelled confirm answered ok")
+			}
+			if !liveChat(d, id) || slices.Contains(archivedIDs(d), id) {
+				t.Fatalf("live %t, archived %v", liveChat(d, id), archivedIDs(d))
+			}
+			okData(t, w.call(map[string]any{"type": "send", "sessionId": id, "text": "still here"}))
+		})
+	}
+}
+
+// TestWebDeleteChatTokenUsedOnEarlyFailure: a confirm that fails before
+// it reaches the chat still uses its token: a bad id, and a cancel while
+// it waits for an archive to finish (README B6, spec 2).
+func TestWebDeleteChatTokenUsedOnEarlyFailure(t *testing.T) {
+	d, w, _, _ := deleteWeb(t, t.TempDir())
+	okData(t, w.call(importFrame("first")))
+	token, _ := previewDelete(t, w, importedChat)
+	if r := confirmDelete(w, "../x", token, false); r["code"] != "invalid" {
+		t.Fatalf("a bad id: %v", r)
+	}
+	if r := confirmDelete(w, importedChat, token, false); r["code"] != "conflict" {
+		t.Fatalf("the token after a bad id: %v", r)
+	}
+
+	token, _ = previewDelete(t, w, importedChat)
+	d.mu.Lock()
+	if d.archiving == nil {
+		d.archiving = map[string]chan struct{}{}
+	}
+	d.archiving[importedChat] = make(chan struct{})
+	d.mu.Unlock()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := d.webDeleteChat(ctx, web.WorktreeRequest{SessionID: importedChat, Confirm: token}); err == nil {
+		t.Fatal("a cancelled wait answered ok")
+	}
+	d.mu.Lock()
+	delete(d.archiving, importedChat)
+	d.mu.Unlock()
+	if r := confirmDelete(w, importedChat, token, false); r["code"] != "conflict" {
+		t.Fatalf("the token after a cancelled wait: %v", r)
+	}
+	if !slices.Contains(archivedIDs(d), importedChat) {
+		t.Fatal("the chat went")
+	}
+}
+
+// TestWebDeleteChatPreviewThenRoundTrip: the chat is archived and
+// unarchived right after the preview read it; the token binds the chat
+// the preview showed, so confirm answers conflict (spec 6).
+func TestWebDeleteChatPreviewThenRoundTrip(t *testing.T) {
+	d, w, r, _ := deleteWeb(t, t.TempDir())
+	id := startIn(t, w, map[string]any{"dir": t.TempDir()})
+	afterPreviewRead = func() {
+		afterPreviewRead = nil
+		okData(t, r.call(map[string]any{"type": "archive", "sessionId": id}))
+		if err := d.archived(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		okData(t, r.call(map[string]any{"type": "unarchive", "sessionId": id}))
+	}
+	t.Cleanup(func() { afterPreviewRead = nil })
+	// Either answer keeps the new chat: the preview sees its chat closed,
+	// or its token binds the chat it read.
+	p := w.call(map[string]any{"type": "deleteChat", "sessionId": id})
+	if token, _ := at(p, "data.confirm.token").(string); token != "" {
+		if res := confirmDelete(w, id, token, false); res["code"] != "conflict" {
+			t.Fatalf("confirm on the unarchived chat: %v", res)
+		}
+	} else if p["code"] != "not-found" {
+		t.Fatalf("preview: %v", p)
+	}
+	if !liveChat(d, id) {
+		t.Fatal("the unarchived chat went")
+	}
+}
+
+// TestWebDeleteChatCompetingConfirm: a second confirm while the first
+// closes the chat answers conflict and leaves the first's guard alone, so
+// a send meanwhile answers conflict too, and the first deletes (spec 7).
+func TestWebDeleteChatCompetingConfirm(t *testing.T) {
+	d, w, r, _ := deleteWeb(t, t.TempDir())
+	w2, _ := dialWebToken(t, webOnGit(t, d), gitWriteToken)
+	id := startIn(t, w, map[string]any{"dir": t.TempDir()})
+	t1, _ := previewDelete(t, w, id)
+	t2, _ := previewDelete(t, w2, id)
+	var second, sent map[string]any
+	afterDeleteCheck = func() {
+		afterDeleteCheck = nil
+		second = confirmDelete(w2, id, t2, false)
+		sent = r.call(map[string]any{"type": "send", "sessionId": id, "text": "late"})
+	}
+	t.Cleanup(func() { afterDeleteCheck = nil })
+	if res := confirmDelete(w, id, t1, false); res["ok"] != true {
+		t.Fatalf("the first confirm: %v", res)
+	}
+	if second["code"] != "conflict" || sent["code"] != "conflict" {
+		t.Fatalf("second confirm %v; send %v", second, sent)
+	}
+	if liveChat(d, id) || slices.Contains(archivedIDs(d), id) {
+		t.Fatal("the chat stays")
 	}
 }

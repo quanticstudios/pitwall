@@ -2426,8 +2426,13 @@ With `confirm`:
   A message sent to it meanwhile starts no turn and answers `conflict`.
 - Anything that touched the chat since the preview (an import, an
   unarchive and a turn, a new delta) answers `conflict` and deletes
-  nothing. So does a used or expired token. Send `deleteChat` without
+  nothing. So does a used or expired token. A token is used by its first
+  confirm, whatever that confirm answers. Send `deleteChat` without
   `confirm` for a new preview.
+- A second confirm for a chat another confirm is deleting answers
+  `conflict` and leaves the first one's delete as it is.
+- A cancel, or a failure before the commit point, deletes nothing: a live
+  chat stays live, and one whose tab had closed opens again in a new tab.
 - Once deleted, `read` and `unarchive` answer `not-found` and the chat is
   in no listing. Its worktree stays for the sidebar to remove.
 
@@ -2444,7 +2449,8 @@ them", and the next start does.
 | `invalid` | `sessionId` is not a chat id |
 | `not-found` | no chat with that id, live or archived |
 | `busy` | a turn runs and `force` is not true |
-| `conflict` | the token is used, expired or for something else; the chat changed since the preview; the tab is pinned |
+| `conflict` | the token is used, expired or for something else; the chat changed since the preview; another confirm is deleting it; the tab is pinned |
+| `canceled` | the command was cancelled before the commit point; the chat is kept |
 | `unsupported` | the daemon keeps no chats on disk, or the file system cannot rename without replacing |
 
 ### worktreeSetup and cancelWorktreeSetup

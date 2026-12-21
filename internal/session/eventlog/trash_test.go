@@ -323,3 +323,30 @@ func TestReadArchivedTakesImportLock(t *testing.T) {
 		t.Fatalf("the read made a folder: %v", err)
 	}
 }
+
+// TestTrashCaseAlias: a chat ID and its other-case alias share one
+// generation, so a write through either moves the token a preview took
+// through the other. On a case-insensitive file system both name one
+// folder, and a stale token must not delete the replacement (spec 5).
+func TestTrashCaseAlias(t *testing.T) {
+	root := t.TempDir()
+	const id = "5d0e8a4c-7f3b-4b2a-9c1d-2e6f8a0b4c7d"
+	archivedChat(t, root, id)
+	alias := strings.ToUpper(id)
+	if Generation(root, alias) != Generation(root, id) {
+		t.Fatalf("generation of %s %d, of %s %d", alias, Generation(root, alias), id, Generation(root, id))
+	}
+	want := Generation(root, alias)
+	if err := Unarchive(root, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Archive(root, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := Trash(root, alias, want); !errors.Is(err, ErrChanged) {
+		t.Fatalf("trash through the alias at a stale generation: %v", err)
+	}
+	if cs := Archived(root); len(cs) != 1 {
+		t.Fatalf("archived %+v", cs)
+	}
+}

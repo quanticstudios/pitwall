@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/pinned"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -21,6 +22,10 @@ import (
 // does, then the archive goes through eventlog.Trash at the generation
 // that archive set, or the preview's for an archived chat.
 func (d *Daemon) webDeleteChat(ctx context.Context, req web.WorktreeRequest) (map[string]any, error) {
+	var claimed string // the confirm's token is used here, whatever the outcome (README B6)
+	if req.Confirm != "" {
+		claimed = d.wt.confirms.claim(req.Confirm)
+	}
 	if d.o.Chats == "" {
 		return nil, chatError{"unsupported", "this daemon keeps no chats on disk"}
 	}
@@ -29,7 +34,7 @@ func (d *Daemon) webDeleteChat(ctx context.Context, req web.WorktreeRequest) (ma
 		return nil, invalid("%q is not a chat id", id)
 	}
 	if c, err := d.chat(id); err == nil {
-		return d.deleteLiveChat(ctx, c, req)
+		return d.deleteLiveChat(ctx, c, req, claimed)
 	}
 	if err := d.archived(ctx, id); err != nil { // closed a moment ago: its folder is still moving
 		return nil, err
@@ -44,18 +49,23 @@ func (d *Daemon) webDeleteChat(ctx context.Context, req web.WorktreeRequest) (ma
 		}
 		return d.deletePreview(key, id, cfg.Cwd, cfg.Title, true, false), nil
 	}
-	if err := d.wt.confirms.take(req.Confirm, key, nil); err != nil {
-		return nil, err
+	if claimed != key {
+		return nil, chatError{"conflict", staleConfirm}
 	}
-	return d.trashChat(id, gen)
+	return d.trashChat(id, gen, nil)
 }
 
-// errDeleting answers a send to a chat a confirmed deleteChat is closing.
+// errDeleting answers a send to a chat a confirmed deleteChat is closing,
+// and a second confirm for it.
 var errDeleting = chatError{"conflict", "the chat is being deleted"}
 
 // afterDeleteCheck, when set, runs between a live delete's check on the
 // chat's loop and the tab's close, so tests can send there.
 var afterDeleteCheck func()
+
+// afterPreviewRead, when set, runs once a live preview has read the chat;
+// beforeTrashChat between a live delete's archive and its Trash.
+var afterPreviewRead, beforeTrashChat func()
 
 func (d *Daemon) deletePreview(key, id, path, title string, archived, running bool) map[string]any {
 	token, expires := d.wt.confirms.issue(key, nil)
@@ -63,53 +73,76 @@ func (d *Daemon) deletePreview(key, id, path, title string, archived, running bo
 		"sessionId": id, "path": path, "title": title, "archived": archived, "running": running}}
 }
 
-// deleteLiveChat is webDeleteChat for a live chat. The token is checked
-// and a running turn refused or interrupted on the chat's loop; then the
-// tab closes, which archives the chat, and the archive goes at the
-// generation Archive set. An import that lands between the two moves it,
-// so Trash answers conflict and the import's copy stays.
-func (d *Daemon) deleteLiveChat(ctx context.Context, c *chat, req web.WorktreeRequest) (map[string]any, error) {
-	p, err := d.chatPlace(ctx, c.id)
-	if err != nil {
-		return nil, err
+// tabOf is a copy of tab wsID, or nil.
+func (d *Daemon) tabOf(wsID string) *model.Workspace {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if w := d.workspace(wsID); w != nil {
+		ws := *w
+		return &ws
 	}
-	// The generation too: a chat deleted, imported again and unarchived
-	// under the same id can come back at the same seq.
-	key := func(seq int64, running bool) string {
-		return fmt.Sprintf("deleteChat\x00%s\x00live %d %d %t", c.id, eventlog.Generation(d.o.Chats, c.id), seq, running)
+	return nil
+}
+
+// deleteLiveChat is webDeleteChat for a live chat, whose confirm's token
+// bound claimed. The token is checked and a running turn refused or
+// interrupted on the chat's loop; then the tab closes, which archives the
+// chat, and the archive goes at the generation Archive set. An import
+// that lands between the two moves it, so Trash answers conflict and the
+// import's copy stays. A cancel or a failure before Trash's rename leaves
+// the chat live, reopened if its tab had closed (README B9).
+func (d *Daemon) deleteLiveChat(ctx context.Context, c *chat, req web.WorktreeRequest, claimed string) (map[string]any, error) {
+	// All on one loop read: the generation names the chat's incarnation,
+	// which a chat deleted, imported again and unarchived under the same
+	// id changes though it can come back at the same seq.
+	var wsID, title, key string
+	var running bool
+	read := func() {
+		running, wsID, title = c.snap.Busy(), c.cfg.Workspace, c.cfg.Title
+		key = fmt.Sprintf("deleteChat\x00%s\x00live %d %d %t", c.id, eventlog.Generation(d.o.Chats, c.id), c.seq, running)
 	}
+	closed := chatError{"not-found", "chat " + c.id + " is closed"}
 	if req.Confirm == "" {
-		var running bool
-		var seq int64
-		var title string
-		if !c.do(func() { running, seq, title = c.snap.Busy(), c.seq, c.cfg.Title }) {
-			return nil, chatError{"not-found", "chat " + c.id + " is closed"}
+		if !c.do(read) {
+			return nil, closed
 		}
-		return d.deletePreview(key(seq, running), c.id, p.path, title, false, running), nil
+		if afterPreviewRead != nil {
+			afterPreviewRead()
+		}
+		ws := d.tabOf(wsID)
+		if ws == nil {
+			return nil, chatError{"not-found", "chat " + c.id + " has no tab"}
+		}
+		return d.deletePreview(key, c.id, ws.Path, title, false, running), nil
 	}
-	if p.c != c || p.ws == nil { // archived, or another chat by now, since d.chat found it
-		d.wt.confirms.take(req.Confirm, "", nil)
+	if !c.run(func() { wsID = c.cfg.Workspace }) {
+		return nil, closed
+	}
+	ws := d.tabOf(wsID)
+	if ws == nil {
 		return nil, chatError{"conflict", "chat " + c.id + " closed since the preview: send deleteChat without confirm for a new preview"}
 	}
-	if p.ws.Pinned {
-		d.wt.confirms.take(req.Confirm, "", nil) // used, whatever the outcome
+	if ws.Pinned {
 		return nil, chatError{"conflict", "the chat's tab is pinned; unpin it first"}
 	}
 	var stop error
 	if !c.do(func() {
-		running := c.snap.Busy()
-		if stop = d.wt.confirms.take(req.Confirm, key(c.seq, running), nil); stop != nil {
-			return
-		}
-		if c.deleting = !running || req.Force; !c.deleting {
+		read()
+		switch {
+		case claimed != key || wsID != ws.ID:
+			stop = chatError{"conflict", staleConfirm}
+		case c.deleting: // another confirm's: only the one that set it clears it
+			stop = errDeleting
+		case running && !req.Force:
 			stop = chatError{"busy", "a turn runs in the chat; interrupt it first, or send force"}
-		} else if running && c.drv != nil {
-			if stop = c.drv.Interrupt(ctx); stop != nil {
-				c.deleting = false
+		default:
+			if running && c.drv != nil {
+				stop = c.drv.Interrupt(ctx)
 			}
+			c.deleting = stop == nil
 		}
 	}) {
-		return nil, chatError{"not-found", "chat " + c.id + " is closed"}
+		return nil, closed
 	}
 	if stop != nil {
 		return nil, stop
@@ -117,7 +150,11 @@ func (d *Daemon) deleteLiveChat(ctx context.Context, c *chat, req web.WorktreeRe
 	if afterDeleteCheck != nil {
 		afterDeleteCheck()
 	}
-	if err := d.killSession(proto.KillSession{WorkspaceID: p.ws.ID}); err != nil {
+	if ctx.Err() != nil {
+		c.do(func() { c.deleting = false })
+		return nil, chatError{"canceled", "deleteChat was cancelled; the chat is kept"}
+	}
+	if err := d.killSession(proto.KillSession{WorkspaceID: ws.ID}); err != nil {
 		c.do(func() { c.deleting = false })
 		return nil, chatError{"conflict", err.Error()}
 	}
@@ -127,18 +164,35 @@ func (d *Daemon) deleteLiveChat(ctx context.Context, c *chat, req web.WorktreeRe
 	if done == nil {
 		return nil, chatError{"conflict", "chat " + c.id + " closed another way since the preview"}
 	}
-	<-done // bounded by chatClose; the archive is the command's own step, so a cancel does not stop it
+	<-done // bounded by chatClose
 	if c.archiveErr != nil {
 		return nil, invalid("archive %s: %v", c.id, c.archiveErr)
 	}
-	return d.trashChat(c.id, c.archiveGen)
+	reopen := func() {
+		if r := d.chatUnarchive(context.WithoutCancel(ctx), proto.ChatUnarchive{Chat: c.id}); r.Code != "" {
+			log.Printf("chat %s: reopen after a failed delete: %s", c.id, r.Message)
+		}
+	}
+	if beforeTrashChat != nil {
+		beforeTrashChat()
+	}
+	if ctx.Err() != nil {
+		reopen()
+		return nil, chatError{"canceled", "deleteChat was cancelled; the chat is kept"}
+	}
+	return d.trashChat(c.id, c.archiveGen, reopen)
 }
 
 // trashChat deletes archived chat id at generation gen and tells the
 // listings. After the rename the answer is ok, with a warning when files
-// are left for the next start's sweep (README B9).
-func (d *Daemon) trashChat(id string, gen uint64) (map[string]any, error) {
+// are left for the next start's sweep (README B9). Before it, a failure
+// runs undo, if any, unless another writer changed the chat: then the
+// archive is that writer's and stays as it is.
+func (d *Daemon) trashChat(id string, gen uint64, undo func()) (map[string]any, error) {
 	err := eventlog.Trash(d.o.Chats, id, gen)
+	if undo != nil && err != nil && !errors.Is(err, eventlog.ErrLeft) && !errors.Is(err, eventlog.ErrChanged) {
+		undo()
+	}
 	var pe *pinned.Error
 	switch {
 	case errors.Is(err, eventlog.ErrChanged):

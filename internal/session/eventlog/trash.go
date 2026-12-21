@@ -24,7 +24,13 @@ var (
 
 // gens is each chat's generation (README B6), under importMu. It lives in
 // memory only: the tokens that bind it die with the daemon.
-var gens = map[string]uint64{}
+var gens = map[genKey]uint64{}
+
+type genKey struct{ root, id string }
+
+// keyOf is chat id's key in gens. Every case alias of an id shares it: a
+// case-insensitive file system gives them one folder.
+func keyOf(root, id string) genKey { return genKey{root, strings.ToLower(id)} }
 
 // beforeTrash and trashLocked, when set, run in Trash before it takes
 // importMu and once it holds it, so tests can race a writer there.
@@ -32,7 +38,7 @@ var beforeTrash, trashLocked func()
 
 // bump moves chat id's generation on. Callers hold importMu.
 func bump(root, id string) uint64 {
-	k := root + "\x00" + id
+	k := keyOf(root, id)
 	gens[k]++
 	return gens[k]
 }
@@ -43,7 +49,7 @@ func bump(root, id string) uint64 {
 func Generation(root, id string) uint64 {
 	importMu.Lock()
 	defer importMu.Unlock()
-	return gens[root+"\x00"+id]
+	return gens[keyOf(root, id)]
 }
 
 // Trash deletes archived chat id for good when its generation is still
@@ -78,11 +84,11 @@ func trash(root, id string, want uint64) (*os.Root, string, error) {
 	if trashLocked != nil {
 		trashLocked()
 	}
-	if gens[root+"\x00"+id] != want {
-		bump(root, id)
+	seen := gens[keyOf(root, id)]
+	bump(root, id) // a token for the chat issued before this call is dead, whatever happens next
+	if seen != want {
 		return nil, "", ErrChanged
 	}
-	bump(root, id) // a token for the chat issued before this call is dead, whatever happens next
 	ar, err := os.OpenRoot(filepath.Join(root, "archive"))
 	if err != nil {
 		return nil, "", err

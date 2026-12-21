@@ -56,6 +56,20 @@ func (c *confirmations) issue(key string, ids []pinned.ID) (token string, expire
 	return token, now.Add(confirmFor)
 }
 
+// claim uses token, as take does, and answers the key it was bound to,
+// or "" when it was not live. For a command that must use the token
+// before it knows the key to check it against.
+func (c *confirmations) claim(token string) string {
+	c.mu.Lock()
+	t, ok := c.tokens[token]
+	delete(c.tokens, token)
+	c.mu.Unlock()
+	if !ok || !c.clock().Before(t.expires) {
+		return ""
+	}
+	return t.key
+}
+
 // take uses token: it is gone after this call, whatever the answer and
 // whatever the command does next. It must be live and bound to key and
 // ids, or take answers conflict.
