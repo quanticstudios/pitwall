@@ -5,9 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/quanticstudios/pitwall/internal/pinned"
 )
 
 // TestFSWriteParentSwapToGit: src swapped for a relative symlink to .git
@@ -116,7 +119,10 @@ func TestFSWriteDurability(t *testing.T) {
 	f0, r0, d0 := syncFile, rename, syncDir
 	t.Cleanup(func() { syncFile, rename, syncDir = f0, r0, d0 })
 	syncFile = func(f *os.File) error { steps = append(steps, "file"); return f0(f) }
-	rename = func(d *os.Root, from, to string) error { steps = append(steps, "rename"); return r0(d, from, to) }
+	rename = func(d *os.File, from, to string, w, o pinned.ID) error {
+		steps = append(steps, "rename")
+		return r0(d, from, to, w, o)
+	}
 	syncDir = func(d *os.Root) error { steps = append(steps, "folder"); return d0(d) }
 	if w, err := r.Write(context.Background(), "f", "new"); err != nil || w != "" {
 		t.Fatalf("Write = %q, %v", w, err)
@@ -188,5 +194,67 @@ func TestFSWriteNewFoldersFlushed(t *testing.T) {
 	n = 0
 	if w, err := r.Write(context.Background(), "c/f", "x"); err != nil || w != FolderNotFlushed {
 		t.Fatalf("Write = %q, %v, want the warning", w, err)
+	}
+}
+
+// TestFSWriteFinalSwap: the file Write checked, or its temporary file, is
+// swapped for a symlink or another file before the commit point. The write
+// answers conflict, the swapped-in entry stays as it is, and the file
+// outside the repo keeps its bytes.
+func TestFSWriteFinalSwap(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fsWriteFile is served on Linux only")
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	write(t, outside, "outside")
+	t.Cleanup(func() { beforeCommit = nil })
+	for _, x := range []struct {
+		name string
+		swap func(dir, tmp string)
+		old  bool // the file exists before the write
+	}{
+		{"final to symlink", func(dir, _ string) { os.Remove(filepath.Join(dir, "f")); os.Symlink(outside, filepath.Join(dir, "f")) }, true},
+		{"final to another file", func(dir, _ string) {
+			os.Rename(filepath.Join(dir, "f"), filepath.Join(dir, "f.old"))
+			write(t, filepath.Join(dir, "f"), "agent")
+		}, true},
+		{"new file made meanwhile", func(dir, _ string) { write(t, filepath.Join(dir, "f"), "agent") }, false},
+		{"temporary to symlink", func(dir, tmp string) {
+			os.Remove(filepath.Join(dir, tmp))
+			os.Symlink(outside, filepath.Join(dir, tmp))
+		}, true},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			dir, r := repo(t, Guard{})
+			if x.old {
+				write(t, filepath.Join(dir, "f"), "old")
+			}
+			beforeCommit = func(tmp string) { x.swap(dir, tmp) }
+			if _, err := r.Write(context.Background(), "f", "new"); codeOf(err) != "conflict" {
+				t.Fatalf("Write = %v, want conflict", err)
+			}
+			if b, _ := os.ReadFile(outside); string(b) != "outside" {
+				t.Fatalf("outside = %q", b)
+			}
+			fi, err := os.Lstat(filepath.Join(dir, "f"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := os.ReadFile(filepath.Join(dir, "f"))
+			switch x.name {
+			case "final to symlink":
+				if fi.Mode()&os.ModeSymlink == 0 {
+					t.Fatal("the symlink was replaced")
+				}
+			case "temporary to symlink":
+				if string(b) != "old" || !fi.Mode().IsRegular() {
+					t.Fatalf("f = %q, %v; want the old bytes", b, fi.Mode())
+				}
+			default:
+				if string(b) != "agent" {
+					t.Fatalf("f = %q, want the agent's bytes", b)
+				}
+			}
+		})
 	}
 }

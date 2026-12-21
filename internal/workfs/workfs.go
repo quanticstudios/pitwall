@@ -303,13 +303,17 @@ func idAt(dir *os.Root, name string) (pinned.ID, error) {
 
 // openFile opens the regular file parts names, with one link, to read.
 func (r *Root) openFile(parts []string) (*os.File, error) {
-	p := strings.Join(parts, "/")
 	dir, err := r.openDir(parts[:len(parts)-1], false)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	base := parts[len(parts)-1]
+	return openIn(dir, parts[len(parts)-1], strings.Join(parts, "/"))
+}
+
+// openIn opens base in dir, exactly a regular file with one link, p its
+// path for errors.
+func openIn(dir *os.Root, base, p string) (*os.File, error) {
 	fi, err := dir.Lstat(base)
 	if err != nil {
 		return nil, osErr(err, p)
@@ -346,7 +350,10 @@ func (r *Root) openFile(parts []string) (*os.File, error) {
 	}
 	if err == nil {
 		// why: the count is read after the open; an entry unlinked in between would leave an outside name the only one, so the entry must still be this file.
-		if again, err2 := idAt(dir, base); err2 != nil || again != want {
+		again, err2 := idAt(dir, base)
+		if err2 != nil {
+			err = err2
+		} else if again != want {
 			err = changed(p)
 		}
 	}
@@ -380,6 +387,9 @@ var afterCheck func(part string)
 
 // afterOpen runs in tests between a file's open and its link count.
 var afterOpen func(base string)
+
+// beforeCommit runs in tests just before Write's commit point.
+var beforeCommit func(tmp string)
 
 // List lists folder p, at most limit entries (1000 when 0, at most 5000).
 func (r *Root) List(p string, limit int) (Listing, error) {
@@ -558,7 +568,7 @@ func (r *Root) Readlink(p string) (target string, link bool, err error) {
 // Durability steps, vars so a test sees their order and fails one.
 var (
 	syncFile = func(f *os.File) error { return f.Sync() }
-	rename   = func(dir *os.Root, from, to string) error { return dir.Rename(from, to) }
+	rename   = commit
 	syncDir  = func(dir *os.Root) error {
 		d, err := dir.Open(".")
 		if err != nil {
@@ -574,7 +584,7 @@ var (
 const FolderNotFlushed = "written; the folder was not flushed to disk"
 
 // Write replaces or makes file p with text, through a temporary file in
-// its folder that is flushed and then renamed over p, the commit point.
+// its folder that is flushed and then put at p by commit, the commit point.
 // Missing folders are made one at a time. An existing p must be a regular
 // file with one link; it keeps its mode. warning is set after the commit
 // point when the folder flush failed.
@@ -594,18 +604,23 @@ func (r *Root) Write(ctx context.Context, p, text string) (warning string, err e
 	defer dir.Close()
 	base := parts[len(parts)-1]
 	mode := fs.FileMode(0o644)
+	var want pinned.ID // the file checked at base; zero for a new file
 	if fi, err := dir.Lstat(base); err == nil {
-		if !fi.Mode().IsRegular() {
-			return "", errorf("invalid", "%s is not a file", p)
-		}
-		f, err := r.openFile(parts)
+		f, err := openIn(dir, base, p)
 		if err != nil {
 			return "", err
 		}
+		want, err = pinned.IDOf(f)
 		f.Close()
+		if err != nil {
+			return "", osErr(err, p)
+		}
 		mode = fi.Mode().Perm()
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", osErr(err, p)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	tmp := ".pitwall-" + nonce() + ".tmp"
 	f, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -613,7 +628,8 @@ func (r *Root) Write(ctx context.Context, p, text string) (warning string, err e
 		return "", osErr(err, p)
 	}
 	_, werr := f.WriteString(text)
-	if err := errors.Join(werr, f.Chmod(mode), syncFile(f), f.Close()); err != nil {
+	written, idErr := pinned.IDOf(f)
+	if err := errors.Join(werr, idErr, f.Chmod(mode), syncFile(f), f.Close()); err != nil {
 		dir.Remove(tmp)
 		return "", osErr(err, p)
 	}
@@ -621,14 +637,56 @@ func (r *Root) Write(ctx context.Context, p, text string) (warning string, err e
 		dir.Remove(tmp) // the client left before the commit point: nothing changes
 		return "", err
 	}
-	if err := rename(dir, tmp, base); err != nil {
+	if beforeCommit != nil {
+		beforeCommit(tmp)
+	}
+	d, err := dir.Open(".")
+	if err != nil {
 		dir.Remove(tmp)
 		return "", osErr(err, p)
+	}
+	err = rename(d, tmp, base, written, want)
+	d.Close()
+	if errors.As(err, new(stuck)) {
+		return "", err // tmp holds what was swapped in: keep it
+	}
+	if err != nil {
+		dir.Remove(tmp) // the new bytes
+		return "", osErr(err, p)
+	}
+	if !want.IsZero() {
+		dir.Remove(tmp) // the old file, swapped out
 	}
 	if err := flushDir(dir); err != nil || r.unflushed {
 		return FolderNotFlushed, nil
 	}
 	return "", nil
+}
+
+// stuck is commit's error when swapping back failed and tmp holds the
+// entry that was at base.
+type stuck struct{ error }
+
+func (s stuck) Unwrap() error { return s.error }
+
+// commit, the commit point, puts tmp, the file written, at base in the
+// folder dir holds. want is the file Write checked at base, zero when
+// there was none. The entry replaced must be want and the entry put must
+// be written, checked by ID around one atomic step, so a symlink or
+// another file swapped in meanwhile is never replaced: it answers
+// conflict and stays. After a replace, tmp holds the old file.
+func commit(dir *os.File, tmp, base string, written, want pinned.ID) error {
+	if got, err := pinned.IDAt(dir, tmp); err != nil || got != written {
+		return errorf("conflict", "the temporary file for %s changed before pitwall committed it", base)
+	}
+	if want.IsZero() {
+		err := pinned.RenameNoReplace(dir, tmp, dir, base)
+		if errors.Is(err, fs.ErrExist) {
+			return errorf("conflict", "%s was made while pitwall wrote it", base)
+		}
+		return err
+	}
+	return exchange(dir, tmp, base, written, want)
 }
 
 // flushDir flushes dir's entries. Windows has no folder flush; NTFS and
