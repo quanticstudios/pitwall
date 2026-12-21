@@ -87,9 +87,11 @@ type paneChat struct {
 	agents  map[string]*agentFile
 	scanned time.Time // when subagents last looked for transcripts it lacked
 	// queuedOpened is whether the batch of questions under Codex's queued
-	// banner was open, and queuedAt when syncQueued pressed Shift+Left.
+	// banner was open, queuedAt when syncQueued pressed Shift+Left, and
+	// queuedID the batch's card id.
 	queuedOpened bool
 	queuedAt     time.Time
+	queuedID     string
 	// lineAt is the offset of each line of the conversation read, by its
 	// uuid, and tip the last one's: a prompt whose parent is not the tip
 	// branches off, as after a rewind (branched).
@@ -300,6 +302,9 @@ type paneLive struct {
 	held   bool
 	reason string
 	key    time.Time // the user's last keystroke in the pane (tuiKeyAt)
+	// input types into the pane in the background through its input queue,
+	// after any delivery typing now; nil where nothing may type.
+	input func([]byte)
 }
 
 // paneChatOf is pane id's chat, made on first use, and its pane's state;
@@ -338,6 +343,15 @@ func (d *Daemon) paneChatOf(id string) (*paneChat, paneLive, bool) {
 	l.sl, _ = d.liveStatusline(id)
 	l.queued, l.held, l.reason = d.chatQueued(id)
 	l.key = d.live.tuiKeyAt[id]
+	l.input = func(b []byte) {
+		go func() {
+			d.sendMu.Lock()
+			defer d.sendMu.Unlock()
+			if err := d.handle(context.Background(), proto.Input{Pane: id, Data: b}); err != nil {
+				log.Printf("pane chat %s: type %q: %v", id, b, err)
+			}
+		}()
+	}
 	pc := d.paneChats[id]
 	if p.Provider != model.ProviderClaude {
 		l.conf = ""
@@ -528,9 +542,9 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 	default:
 		pc.reduce(pc.tr.Resolve())
 	}
+	pc.syncQueued(l, g, liveQ) // why: first, so syncQuestion never takes its card for the question's
 	pc.syncQuestion(l, liveQ)
 	pc.syncTrust(l, g, liveQ != nil)
-	pc.syncQueued(l, g, liveQ)
 	pc.offers(l, g)
 	// Claude Code marks a turn's end in the transcript; a hook saying the
 	// agent stopped after the turn began ends one it did not mark.

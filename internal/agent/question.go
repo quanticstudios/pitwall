@@ -116,26 +116,41 @@ func CodexQueued(g vt.Grid) (string, bool) {
 	return "", false
 }
 
+// codexQueuedPage finds the rows of the page Codex opens its queued
+// questions on: the panel's title over an "enter submit … skip" footer that
+// is the screen's last row.
+func codexQueuedPage(rows []string) (header, end int, ok bool) {
+	end = len(rows) - 1
+	for end >= 0 && blank(rows[end]) {
+		end--
+	}
+	if end < 0 {
+		return 0, 0, false
+	}
+	if t := strings.TrimSpace(rows[end]); !strings.HasPrefix(t, "enter submit") || !strings.Contains(t, "skip") {
+		return 0, 0, false
+	}
+	header = end - 1
+	for header >= 0 && !codexQueuedTitle(rows[header]) {
+		header--
+	}
+	return header, end, header >= 0
+}
+
+// CodexQueuedPage reports whether g shows a page of Codex's queued
+// questions, whether ReadQuestion can read it or not (a free-text one).
+func CodexQueuedPage(g vt.Grid) bool {
+	_, _, ok := codexQueuedPage(screenRows(g))
+	return ok
+}
+
 // readCodexQueuedQuestion reads the page Codex 0.179 opens its queued
 // questions on: "1 of 2" over all but the last one, the question, its
 // options and an Other row that takes typed text in place of its label,
 // then a footer that is the screen's last row.
 func readCodexQueuedQuestion(rows []string) *Question {
-	end := len(rows) - 1
-	for end >= 0 && blank(rows[end]) {
-		end--
-	}
-	if end < 0 {
-		return nil
-	}
-	if t := strings.TrimSpace(rows[end]); !strings.HasPrefix(t, "enter submit") || !strings.Contains(t, "skip") {
-		return nil
-	}
-	header := end - 1
-	for header >= 0 && !codexQueuedTitle(rows[header]) {
-		header--
-	}
-	if header < 0 {
+	header, end, ok := codexQueuedPage(rows)
+	if !ok {
 		return nil
 	}
 	opts := formOptions(rows[header+1 : end])

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"reflect"
 	"slices"
@@ -48,7 +47,7 @@ type liveAsk struct {
 }
 
 // queuedAsk starts the id of the card that opens Codex's queued questions;
-// the activity's time ends it.
+// the time their banner first showed ends it.
 const queuedAsk = "tui-queued-"
 
 // queuedOpenWait is how long Codex gets to open its queued questions on a
@@ -64,23 +63,27 @@ func openQueuedKey(m vt.Modes) []byte {
 // syncQueued opens the questions Codex holds under its banner on g, the
 // pane's screen, with one Shift+Left for each batch of them, while the pane
 // waits on them with an empty input box and the user has not just typed in
-// the terminal. Once a batch was open, by pitwall or by the user, a banner
-// that comes back gets a card that opens it again instead: the user went
-// back to the main prompt. q is the question on g. Callers hold pc.mu.
+// the terminal. Any other time the banner shows, the chat offers a card
+// that opens them, one card a batch: Codex flips between working and
+// waiting under it. q is the question on g. Callers hold pc.mu.
 func (pc *paneChat) syncQueued(l paneLive, g vt.Grid, q *agent.Question) {
-	n, banner := "", false
+	n, banner, page := "", false, false
 	if l.p != nil && pc.prov == model.ProviderCodex {
 		n, banner = agent.CodexQueued(g)
+		page = agent.CodexQueuedPage(g)
 	}
 	switch {
-	case q != nil && q.Inline:
+	case page || (q != nil && q.Inline): // why: a page the reader cannot parse (free text) is open too
 		pc.queuedOpened = true
 	case !banner:
-		pc.queuedOpened = false
+		pc.queuedOpened, pc.queuedID = false, ""
+	}
+	if banner && pc.queuedID == "" {
+		pc.queuedID = queuedAsk + strconv.FormatInt(time.Now().UnixNano(), 10)
 	}
 	id := ""
-	if banner && q == nil && l.act.State == model.StateAwaitingInput && !agent.Draft(pc.prov, g) {
-		id = queuedAsk + strconv.FormatInt(l.act.UpdatedAt.UnixNano(), 10)
+	if banner && q == nil {
+		id = pc.queuedID
 	}
 	for _, in := range slices.Clone(pc.snap.PendingUserInputs) {
 		if strings.HasPrefix(in.ID, queuedAsk) && in.ID != id {
@@ -90,15 +93,10 @@ func (pc *paneChat) syncQueued(l paneLive, g vt.Grid, q *agent.Question) {
 	if id == "" {
 		return
 	}
-	if !pc.queuedOpened {
-		// why: keys just typed in the terminal are the user's; the next read tries again.
-		if time.Since(l.key) < userMenuWindow.get() {
-			return
-		}
+	// why: keys just typed in the terminal are the user's; the next read tries again.
+	if !pc.queuedOpened && l.input != nil && l.act.State == model.StateAwaitingInput && !agent.Draft(pc.prov, g) && time.Since(l.key) >= userMenuWindow.get() {
 		pc.queuedOpened, pc.queuedAt = true, time.Now()
-		if _, err := l.p.Write(openQueuedKey(l.p.Modes())); err != nil {
-			log.Printf("pane chat %s: open queued questions: %v", pc.id, err)
-		}
+		l.input(openQueuedKey(l.p.Modes()))
 		return
 	}
 	if time.Since(pc.queuedAt) < queuedOpenWait.get() || slices.ContainsFunc(pc.snap.PendingUserInputs, func(in session.InputRequest) bool { return in.ID == id }) {
