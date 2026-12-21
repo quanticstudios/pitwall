@@ -472,3 +472,25 @@ func TestClaudeQuestion21339Header(t *testing.T) {
 		t.Fatalf("arrow-only header without Submit or footer matched as review: %+v", got)
 	}
 }
+
+func TestCodexQueuedQuestions(t *testing.T) {
+	const prov = model.ProviderCodex
+	g := screenFixture(t, "codex-ask-queued.txt")
+	if s := StateOf(prov, g); s != model.StateAwaitingInput || ScreenDetail(prov, s, g) != "2 questions" {
+		t.Fatalf("queued banner: %q %q", s, ScreenDetail(prov, s, g))
+	}
+	const banner = "Queued follow-up inputs\r\n? 1 question · 3s\r\nshift+<- to answer"
+	for _, tc := range []struct{ screen, want string }{
+		{banner, "1 question"},
+		{banner + "\r\nMore transcript text\r\n› ", ""},
+		{"> Queued follow-up inputs\r\n> ? 1 question · 3s\r\n> shift+← to answer", ""},
+	} {
+		e := vt.New(100, 30, nil)
+		e.Write([]byte(tc.screen))
+		g := e.Snapshot()
+		s := StateOf(prov, g)
+		if (s == model.StateAwaitingInput) != (tc.want != "") || ScreenDetail(prov, s, g) != tc.want {
+			t.Errorf("%q: %q %q", tc.screen, s, ScreenDetail(prov, s, g))
+		}
+	}
+}
