@@ -467,7 +467,8 @@ func TestConcurrentProjectCaptures(t *testing.T) {
 
 func TestManagedBrowser(t *testing.T) {
 	liveBrowser(t)
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
 	old := openFlags
 	defer func() { openFlags = old }()
 	openFlags = flags
@@ -484,13 +485,15 @@ func TestManagedBrowser(t *testing.T) {
 			writeFrame(nc, opText, []byte(`{"id":1,"method":"Browser.close"}`), true)
 			nc.Close()
 		}
-		for range 100 {
-			status, _ := Status(ctx, project)
-			if status.Endpoint == "" {
-				break
+		// Chromium writes the profile for a while after DevTools goes quiet,
+		// which fails t.TempDir's one-shot cleanup.
+		for range 250 {
+			if os.RemoveAll(state) == nil {
+				return
 			}
 			time.Sleep(20 * time.Millisecond)
 		}
+		t.Error("the browser still writes its profile after 5s")
 	}()
 	if !strings.HasPrefix(ws, "ws://127.0.0.1:") {
 		t.Fatal(ws)
@@ -506,6 +509,15 @@ func TestManagedBrowser(t *testing.T) {
 	}
 	if status, err := Status(ctx, project); err != nil || status.Endpoint != ws {
 		t.Fatal(status, err)
+	}
+}
+
+func TestCaptureRemovedFolder(t *testing.T) {
+	liveBrowser(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	gone := filepath.Join(t.TempDir(), "removed-worktree")
+	if _, err := CaptureProject(t.Context(), "about:blank", gone); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -553,6 +565,9 @@ func TestSharedTargetCleanup(t *testing.T) {
 			defer f.mu.Unlock()
 			if !slices.Contains(f.calls, `Target.createTarget {"background":true,"url":"about:blank"}`) || !slices.Contains(f.calls, `Target.closeTarget {"targetId":"T1"}`) || slices.Contains(f.calls, "Browser.close") {
 				t.Fatal(f.calls)
+			}
+			if a := slices.Index(f.calls, `Target.activateTarget {"targetId":"T1"}`); mode == "success" && (a < 0 || a > slices.Index(f.calls, `Page.captureScreenshot {"format":"png"}`)) {
+				t.Fatal("screenshot of a tab that was not brought to the front:", f.calls)
 			}
 		})
 	}
