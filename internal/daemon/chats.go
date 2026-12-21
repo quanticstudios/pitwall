@@ -2850,17 +2850,22 @@ func forLevel(s model.State, level int) model.State {
 	return s
 }
 
-// closeChats closes every chat, for shutdown.
+// closeChats closes every chat and waits for archives under way, for shutdown.
 func (d *Daemon) closeChats() {
 	d.mu.Lock()
 	chats := slices.Collect(maps.Values(d.chats))
 	d.chats = map[string]*chat{}
+	archiving := slices.Collect(maps.Values(d.archiving))
 	d.mu.Unlock()
 	var wg sync.WaitGroup
 	for _, c := range chats {
 		wg.Go(c.close)
 	}
 	wg.Wait()
+	// why: a chat archived a moment ago still closes and moves its folder; the daemon stops after it, not under it.
+	for _, done := range archiving {
+		<-done
+	}
 }
 
 // value is *s, "" for nil.

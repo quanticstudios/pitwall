@@ -97,7 +97,7 @@ func (d *Daemon) fsGuard() (workfs.Guard, error) {
 			}
 			var root *os.Root
 			var id pinned.ID
-			if root, id, err = pinned.Open(real); err == nil {
+			if root, id, err = openAccount(real); err == nil {
 				root.Close()
 				d.accounts.rememberID(p, id)
 				g.Accounts = append(g.Accounts, id)
@@ -111,6 +111,13 @@ func (d *Daemon) fsGuard() (workfs.Guard, error) {
 			}
 			continue
 		}
+		if workfs.Code(err) == "conflict" {
+			// why: moved between the open's check and its handle; with no last ID the request fails, never unguarded.
+			if id, ok := d.accounts.lastID(p); ok {
+				g.Accounts = append(g.Accounts, id)
+				continue
+			}
+		}
 		if workfs.Code(err) != "" {
 			return workfs.Guard{}, err
 		}
@@ -122,6 +129,9 @@ func (d *Daemon) fsGuard() (workfs.Guard, error) {
 // accountCheck, for tests, runs between an account folder's resolve and
 // its open.
 var accountCheck func(p string)
+
+// openAccount opens an account folder; tests swap it.
+var openAccount = pinned.Open
 
 func (a *accountSet) rememberID(p string, id pinned.ID) {
 	a.mu.Lock()

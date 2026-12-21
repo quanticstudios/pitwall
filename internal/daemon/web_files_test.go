@@ -216,6 +216,16 @@ func TestFSAccountFolders(t *testing.T) {
 	if err != nil || !slices.Contains(g.Accounts, idOfPath(t, acct)) {
 		t.Fatalf("guard while acct moved during its check: %v, %v", g.Accounts, err)
 	}
+	// TestFSAccountMovedDuringOpen: moved between the open's check and its
+	// handle, the open answers conflict; the folder's last ID still holds.
+	openAccount = func(abs string) (*os.Root, pinned.ID, error) {
+		return nil, pinned.ID{}, chatError{"conflict", abs + " changed while pitwall opened it"}
+	}
+	g, err = d.fsGuard()
+	openAccount = pinned.Open
+	if err != nil || !slices.Contains(g.Accounts, idOfPath(t, acct)) {
+		t.Fatalf("guard while acct moved during its open: %v, %v", g.Accounts, err)
+	}
 	kept := startIn(t, c, map[string]any{"dir": repo, "profile": "work"})
 	setProfiles(map[string]config.Profile{"work": {ClaudeConfigDir: filepath.Join(home, "elsewhere")}})
 	if readable("acct/auth.json") {
@@ -384,6 +394,40 @@ func (d heldDriver) Close(ctx context.Context) error {
 	}
 	<-d.h.release
 	return d.Driver.Close(ctx)
+}
+
+// TestShutdownWaitsForArchive: Serve returns only once a chat archived a
+// moment before has its folder in the archive, so nothing writes the chats
+// folder after the daemon stops (the linux-fs job's "directory not empty").
+func TestShutdownWaitsForArchive(t *testing.T) {
+	held := heldClose{fake.New(fake.Options{}), make(chan struct{}, 1), make(chan struct{})}
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(held.release) }) })
+	chats := t.TempDir()
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: held}
+		o.Chats = chats
+	})
+	r := chatDo(t, d, proto.ChatNew{Dir: t.TempDir()})
+	if r.Code != "" {
+		t.Fatalf("new: %+v", r)
+	}
+	if s := chatDo(t, d, proto.ChatSend{Chat: r.Chat, Text: "hi"}); s.Code != "" {
+		t.Fatalf("send: %+v", s) // the provider starts at the first turn
+	}
+	if a := chatDo(t, d, proto.ChatArchive{Chat: r.Chat}); a.Code != "" {
+		t.Fatalf("archive: %+v", a)
+	}
+	select {
+	case <-held.closing:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the provider's close never began")
+	}
+	time.AfterFunc(200*time.Millisecond, func() { once.Do(func() { close(held.release) }) })
+	stop()
+	if _, err := os.Stat(filepath.Join(chats, "archive", r.Chat)); err != nil {
+		t.Fatalf("the daemon stopped before the archive: %v", err)
+	}
 }
 
 // TestFSAccountArchiveWindow: a chat whose profile config dropped keeps
