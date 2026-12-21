@@ -38,29 +38,27 @@ Most commands share the schema's optional result fields. Git reads have
 specific result types. TypeScript checks frame shapes at compile time.
 The client trusts the daemon's payloads at runtime.
 
-```ts
-const stop = new AbortController();
-for await (const change of client.events({ session: "main" }, stop.signal)) {
-  if (change.event === "turn.end") stop.abort();
-}
-```
+The generated methods cover both transports. Check `client.welcome?.capabilities`
+before using a command. Pitwall serves `subscribeEvents` only on its local
+control socket. On `/ws`, reading `client.events()` raises `CommandError`
+with code `unsupported`. Use `pitwall events` for pane events.
 
-Use one event stream per connection and one delta stream per chat.
+Use one delta stream per chat.
 Breaking the loop or aborting sends the matching unsubscribe command.
 A removed chat ends its stream. Avoid mixing these streams with manual
 subscribe commands on the same connection.
 
 With `autoReconnect`, a dropped connection retries the same URL with
 backoff after a successful handshake. Active streams resubscribe.
-Chat streams resume after the last received sequence. Events during
-a disconnect are lost. Pending commands reject with `ConnectionError`
-and the SDK never replays them. If the daemon changes ports or rejects
-the token, read web.json again and call `connect` with the new values.
+Chat streams resume after the last received sequence. Pending commands reject
+with `ConnectionError`. The SDK never replays them. If the daemon changes
+ports or rejects the token, read web.json again and call `connect` with
+the new values.
 
 ## Development
 
 Run `npm run generate` after changing
 [the schema](../../docs/web-protocol.schema.json). Commit protocol.ts.
 Run `npm test` to check freshness, build, typecheck examples and run
-the mock WebSocket tests. See [the protocol](../../docs/web-protocol.md)
+the generator and mock WebSocket tests. See [the protocol](../../docs/web-protocol.md)
 for command semantics and server capabilities.

@@ -8,8 +8,8 @@
   "scripts": {
     "generate": "node ../../scripts/gen-ts-sdk.mjs",
     "build": "tsc",
-    "typecheck": "tsc --noEmit && tsc -p test",
-    "test": "npm run generate -- --check && npm run build && npm run typecheck && node --test test/*.test.mjs"
+    "typecheck": "npm run build && tsc -p test",
+    "test": "npm run generate -- --check && npm run typecheck && node --test test/*.test.mjs"
   },
   "devDependencies": { "typescript": "5.9.3" }
 }
