@@ -626,7 +626,7 @@ func NewWith(o Options) (*Daemon, error) {
 	d.restoreRepoRoots()
 	d.recheckTrust()
 	d.trees.mu.Lock()
-	d.treesLoad() // off d.mu: recordTree runs under it
+	d.treesLoad() // at start, so a file that does not parse is logged then
 	d.trees.mu.Unlock()
 	d.devProxyStop = d.serveDevProxy()
 	d.mu.Lock() // watchers of already started panes read d.panes

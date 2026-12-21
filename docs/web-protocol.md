@@ -2415,8 +2415,10 @@ pitwall moves the worktree, in one rename, into
 `<repo>/.worktrees/.trash/<name>-<random>`, writes git's admin files so
 the worktree shows locked and `git worktree prune` keeps it, closes the
 chat's tab, which archives its chat, and runs no teardown. With
-`removeBranch` the branch is deleted only at the commit the preview saw;
-one moved or switched since is kept, and `branchKept` says why.
+`removeBranch` the branch is deleted only at the commit the preview saw,
+and only while the worktree was still on it when it moved; one moved, or
+left for another branch even at the same commit, is kept, and
+`branchKept` says why.
 `recoveryRef` keeps HEAD when commits only the worktree reached, when its
 branch went, or when HEAD moved since the preview (`headMoved`). A trash
 sweeper deletes the files 7 days after the removal, `purgeAfter`;
@@ -2425,13 +2427,17 @@ recovery refs stay until the person deletes them.
 Only a worktree this pitwall made and recorded can be removed, through a
 tab trusted for web access: a worktree made by hand answers `refused`,
 whatever its admin folder says. Other answers: `conflict` when the
-worktree changed since the preview, holds a live pane, or is renamed or
-replaced in between (the token is used either way), `busy` for a running
-turn without `force`, `unsupported` in a reftable repo.
+worktree changed since the preview, holds a live pane, is renamed or
+replaced in between, or another confirm already moved it (the token is
+used either way, by any confirm that names it), `busy` for a running turn
+without `force`, `unsupported` in a reftable repo. The preview's `users`
+are the live panes whose folder, read from their process, is in the
+worktree.
 
 The rename is the commit point. A step after it that does not finish
-answers `ok: true` with a `warning`, and pitwall finishes it at its next
-start:
+answers `ok: true` with a `warning`, skips the steps after it, so no
+branch goes before its recovery ref, and pitwall finishes them at its
+next start:
 
 ```json
 {"type": "result", "id": "w5", "ok": true, "warning": "the worktree is in the trash, but pitwall did not finish: step 4: the moved tree's .git does not lead to its admin folder; it finishes at its next start", "data": {"removal": {"removed": true, "trash": "/home/me/src/app/.worktrees/.trash/feat-3a7c9e1f", "purgeAfter": "2026-12-28T10:00:05.000Z", "movedFrom": [], "notice": "processes pitwall cannot see, such as an agent's tool, an editor or a dev server, keep running in the moved tree; their writes land in the trash and are purged with it"}}}

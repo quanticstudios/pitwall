@@ -70,6 +70,13 @@ func (c *confirmations) claim(token string) string {
 	return t.key
 }
 
+// drop uses token without checking it.
+func (c *confirmations) drop(token string) {
+	c.mu.Lock()
+	delete(c.tokens, token)
+	c.mu.Unlock()
+}
+
 // take uses token: it is gone after this call, whatever the answer and
 // whatever the command does next. It must be live and bound to key and
 // ids, or take answers conflict.

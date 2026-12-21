@@ -16,7 +16,9 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session/fake"
+	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
@@ -24,6 +26,7 @@ import (
 // started in a worktree the daemon made there, with a git.write client.
 type removeFixture struct {
 	d     *Daemon
+	fk    *fakes
 	gui   *testClient
 	g     *wsClient // git.write
 	plain *wsClient
@@ -43,7 +46,8 @@ func newRemoveFixture(t *testing.T, cfg string) *removeFixture {
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	d, sock, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+	fk := &fakes{statsCalls: map[string]int{}}
+	d, sock, stop := runDaemon(t, fk, func(o *Options) {
 		chatProvider(fake.Options{})(o)
 		o.Chats = t.TempDir()
 		o.Trees = filepath.Join(t.TempDir(), "worktree-records.json")
@@ -54,7 +58,7 @@ func newRemoveFixture(t *testing.T, cfg string) *removeFixture {
 		}
 	})
 	t.Cleanup(stop)
-	f := &removeFixture{d: d, cfg: cfgPath}
+	f := &removeFixture{d: d, fk: fk, cfg: cfgPath}
 	f.gui = dial(t, sock, "gui")
 	f.gui.waitState("first session", func(s model.State) bool { return len(s.Workspaces) == 1 })
 	ws := &web.Server{Token: func() (string, error) { return webToken, nil }, GitWrite: func() (string, error) { return gitWriteToken, nil }, Chats: webHub{chatHub{d}, model.OriginWeb}}
@@ -244,11 +248,11 @@ func TestWebRemoveForceKeepsContent(t *testing.T) {
 		t.Fatalf("dirty file not in the trash: %q", b)
 	}
 	rec := f.record(t, "wt")
-	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashDays*24*time.Hour-time.Second))
+	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashFor-time.Second))
 	if !exists(trash) {
 		t.Fatal("purged before trashDays")
 	}
-	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashDays*24*time.Hour))
+	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashFor))
 	if exists(trash) || exists(rec.Admin) {
 		t.Fatalf("not purged at trashDays: trash %v admin %v", exists(trash), exists(rec.Admin))
 	}
@@ -270,7 +274,7 @@ func TestWebRemoveDetachedKeepsCommit(t *testing.T) {
 		t.Fatalf("recovery ref %q", ref)
 	}
 	rec := f.record(t, "wt")
-	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashDays*24*time.Hour))
+	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashFor))
 	if gitIn(t, f.repo, "rev-parse", ref) != head {
 		t.Fatal("the recovery ref went with the purge")
 	}
@@ -405,9 +409,9 @@ func TestWebRemoveGitfileRedirect(t *testing.T) {
 }
 
 // TestWebRemoveRestartAt: the removal stops after the record turns
-// removing, and after steps 3 to 6; the next start reaches trashed, or
-// owned when the rename had not run, and a second start changes nothing
-// (Sol wt-s2, wt-s4).
+// removing, and after steps 3 to 6; a new daemon, from the saved state and
+// the records file, reaches trashed, or owned when the rename had not run,
+// and a second one changes nothing (Sol wt-s2, wt-s4).
 func TestWebRemoveRestartAt(t *testing.T) {
 	for _, stop := range []int{3, 4, 5, 6, 7} {
 		t.Run(strings.Repeat("s", stop), func(t *testing.T) {
@@ -423,6 +427,7 @@ func TestWebRemoveRestartAt(t *testing.T) {
 			if got := f.record(t, "wt").State; got != treeRemoving {
 				t.Fatalf("stopped at %d: record %s", stop, got)
 			}
+			f.restart(t)
 			f.d.recoverRemovals(t.Context())
 			rec := f.record(t, "wt")
 			want := treeTrashed
@@ -439,6 +444,7 @@ func TestWebRemoveRestartAt(t *testing.T) {
 			} else if !exists(f.tree) {
 				t.Fatal("the tree moved")
 			}
+			f.restart(t)
 			f.d.recoverRemovals(t.Context())
 			if again := f.record(t, "wt"); again.State != rec.State || again.RecoveryRef != rec.RecoveryRef {
 				t.Fatalf("a second start changed %+v to %+v", rec, again)
@@ -506,6 +512,8 @@ func TestWebRemoveSameTreeTwice(t *testing.T) {
 	for _, err := range errs {
 		if err == nil {
 			okN++
+		} else if codeOfErr(err) != "conflict" {
+			t.Errorf("a losing confirm answered %v, want conflict", err)
 		}
 	}
 	trash, _ := os.ReadDir(filepath.Join(f.repo, ".worktrees", ".trash"))
@@ -533,15 +541,24 @@ func TestWebRemoveTwoTrees(t *testing.T) {
 	}
 }
 
-// TestWebRemoveLivePaneCwd: a live pane in the tree answers conflict and
-// the tree stays (W7).
+// TestWebRemoveLivePaneCwd: after the preview a shell in another tab cds
+// into the tree while its cached folder still says elsewhere; the preview
+// lists it, the confirm answers conflict and the tree stays (W7).
 func TestWebRemoveLivePaneCwd(t *testing.T) {
 	f := newRemoveFixture(t, "")
-	localTab(t, f.gui, f.d, f.tree)
+	elsewhere := localTab(t, f.gui, f.d, t.TempDir())
 	req := web.WorktreeRequest{SessionID: f.chat}
 	req.Confirm = f.preview(t, req)
+	f.fk.moveTo(f.tree)
+	if st := snapshot(f.d); slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.WorkspaceID == elsewhere.ID && within(f.tree, p.Cwd) }) {
+		t.Fatal("the cached folder already moved: the test shows nothing")
+	}
 	if _, err := f.remove(req); codeOfErr(err) != "conflict" || !strings.Contains(err.Error(), "panes") || !exists(f.tree) {
 		t.Fatalf("confirm with a pane inside: %v", err)
+	}
+	pv, err := f.remove(web.WorktreeRequest{SessionID: f.chat})
+	if users, _ := at(pv, "confirm.users").([]string); err != nil || len(users) != 1 {
+		t.Fatalf("preview users %v %v", at(pv, "confirm.users"), err)
 	}
 }
 
@@ -633,7 +650,10 @@ func TestTrashPurgeRetry(t *testing.T) {
 		t.Fatalf("after a failed purge: %+v", rec)
 	}
 	rec := f.record(t, "wt")
-	os.Chmod(filepath.Join(rec.trashDir(), rec.Trash, "locked"), 0o755)
+	if rec.PurgeTrash == "" {
+		t.Fatal("the purge did not record the name it moved the entry to")
+	}
+	os.Chmod(filepath.Join(rec.trashDir(), rec.PurgeTrash, "locked"), 0o755)
 	f.d.sweepTrash(t.Context(), later)
 	if exists(trash) || len(f.d.treeRecords()) != 0 {
 		t.Fatal("the retry did not purge")
@@ -694,11 +714,354 @@ func TestTrashPurgeKeepsLaterCommit(t *testing.T) {
 	gitIn(t, trash, "commit", "--allow-empty", "-m", "late")
 	late := gitIn(t, trash, "rev-parse", "HEAD")
 	rec := f.record(t, "wt")
-	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashDays*24*time.Hour))
+	f.d.sweepTrash(t.Context(), rec.RemovedAt.Add(trashFor))
 	if exists(trash) {
 		t.Fatal("not purged")
 	}
 	if gitIn(t, f.repo, "rev-parse", rec.RecoveryRef) != late {
 		t.Fatal("the late commit has no ref")
+	}
+}
+
+// restart replaces the fixture's daemon with a new one, from its saved
+// state and the same records file, as a daemon killed and started again.
+func (f *removeFixture) restart(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "state.json")
+	must(t, store.Save(path, snapshot(f.d)))
+	o := f.d.o
+	o.Load = func() (model.State, error) { return store.Load(path) }
+	d, err := NewWith(o)
+	must(t, err)
+	t.Cleanup(func() {
+		d.mu.Lock()
+		var panes []Pane
+		for _, p := range d.panes {
+			panes = append(panes, p)
+		}
+		d.mu.Unlock()
+		closeAll(panes)
+	})
+	f.d = d
+}
+
+// editTab changes the tab in dir.
+func (f *removeFixture) editTab(t *testing.T, dir string, edit func(*model.Workspace)) {
+	t.Helper()
+	f.d.mu.Lock()
+	defer f.d.mu.Unlock()
+	i := slices.IndexFunc(f.d.st.Workspaces, func(w model.Workspace) bool { return w.Path == dir })
+	if i < 0 {
+		t.Fatalf("no tab in %s", dir)
+	}
+	edit(&f.d.st.Workspaces[i])
+}
+
+// TestWebRemoveLateSwitchSameCommit: after the last check, before step 4
+// detaches HEAD, the moved tree switches to another branch at the same
+// commit; removeBranch keeps the previewed branch (W4).
+func TestWebRemoveLateSwitchSameCommit(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	removeAt = func(step int) bool {
+		if step == 4 {
+			moved, _ := filepath.Glob(filepath.Join(f.repo, ".worktrees", ".trash", "wt-*"))
+			gitIn(t, moved[0], "switch", "-c", "other")
+		}
+		return false
+	}
+	t.Cleanup(func() { removeAt = nil })
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat, RemoveBranch: true})
+	if at(out, "removal.branchKept") == nil || at(out, "removal.headMoved") != nil {
+		t.Fatalf("%v", out)
+	}
+	gitIn(t, f.repo, "rev-parse", "--verify", "refs/heads/wt")
+	gitIn(t, f.repo, "rev-parse", "--verify", "refs/heads/other")
+}
+
+// TestWebRemoveRecoveryRefFails: step 5 cannot make the recovery ref; the
+// branch is not deleted, the answer warns, and the next start, with the
+// ref possible again, makes it and then deletes the branch.
+func TestWebRemoveRecoveryRefFails(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	head := gitIn(t, f.tree, "rev-parse", "HEAD")
+	gitIn(t, f.repo, "update-ref", "refs/pitwall/removed", head) // a ref where the folder must be
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat, RemoveBranch: true})
+	if w, _ := out["warning"].(string); !strings.Contains(w, "step 5") {
+		t.Fatalf("warning %q", w)
+	}
+	gitIn(t, f.repo, "rev-parse", "--verify", "refs/heads/wt")
+	if got := f.record(t, "wt").State; got != treeRemoving {
+		t.Fatalf("record %s", got)
+	}
+	gitIn(t, f.repo, "update-ref", "-d", "refs/pitwall/removed")
+	f.d.recoverRemovals(t.Context())
+	rec := f.record(t, "wt")
+	if rec.State != treeTrashed || gitIn(t, f.repo, "rev-parse", rec.RecoveryRef) != head {
+		t.Fatalf("after a start: %+v", rec)
+	}
+	if exec.Command("git", "-C", f.repo, "rev-parse", "--verify", "--quiet", "refs/heads/wt").Run() == nil {
+		t.Fatal("the branch is still there")
+	}
+}
+
+// TestWebRemoveBaseRefFails: the client tab's base ref cannot be deleted;
+// the answer warns with step 7, the record stays removing, and the next
+// start deletes it.
+func TestWebRemoveBaseRefFails(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	ws := tabIn(t, f.d, f.tree)
+	f.editTab(t, f.tree, func(w *model.Workspace) { w.ClientID = true })
+	base := gitstat.BaseRef(ws.ID)
+	gitIn(t, f.repo, "update-ref", base, "HEAD")
+	lock := filepath.Join(f.repo, ".git", base+".lock")
+	os.MkdirAll(filepath.Dir(lock), 0o755)
+	os.WriteFile(lock, nil, 0o644)
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	if w, _ := out["warning"].(string); !strings.Contains(w, "step 7") || f.record(t, "wt").State != treeRemoving {
+		t.Fatalf("warning %q, record %s", w, f.record(t, "wt").State)
+	}
+	os.Remove(lock)
+	f.d.recoverRemovals(t.Context())
+	if f.record(t, "wt").State != treeTrashed || exec.Command("git", "-C", f.repo, "rev-parse", "--verify", "--quiet", base).Run() == nil {
+		t.Fatal("the base ref outlived the next start")
+	}
+}
+
+// TestWebRemoveNoTeardownOnClose: the chat's tab is a task run's, with a
+// teardown command; removal never runs it and queues no task cleanup
+// (W6, Opus rw-5).
+func TestWebRemoveNoTeardownOnClose(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "teardown-ran")
+	f := newRemoveFixture(t, "[worktrees]\nteardown = \"touch "+marker+"\"\n")
+	ws := tabIn(t, f.d, f.tree)
+	f.editTab(t, f.tree, func(w *model.Workspace) { w.TaskRun = &model.TaskRun{} })
+	f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	f.d.mu.Lock()
+	_, queued := f.d.queue.cleaning[ws.ID]
+	f.d.mu.Unlock()
+	if queued || exists(marker) || f.d.workspaceExists(ws.ID) {
+		t.Fatalf("task cleanup queued %v, teardown ran %v, or the tab is open", queued, exists(marker))
+	}
+}
+
+func (d *Daemon) workspaceExists(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.workspace(id) != nil
+}
+
+// TestWebRemoveTokenUsedByEarlyFailure: a confirm that fails before the
+// token is checked (the tab pinned) still uses it (README B6).
+func TestWebRemoveTokenUsedByEarlyFailure(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	req := web.WorktreeRequest{SessionID: f.chat}
+	req.Confirm = f.preview(t, req)
+	f.editTab(t, f.tree, func(w *model.Workspace) { w.Pinned = true })
+	if _, err := f.remove(req); codeOfErr(err) != "conflict" {
+		t.Fatalf("pinned: %v", err)
+	}
+	f.editTab(t, f.tree, func(w *model.Workspace) { w.Pinned = false })
+	if _, err := f.remove(req); codeOfErr(err) != "conflict" || !exists(f.tree) {
+		t.Fatalf("the token was used: %v", err)
+	}
+}
+
+// TestTreeRecordSaveFails: the records file cannot be written; the confirm
+// fails, the record stays owned in memory too, nothing moves, and once the
+// file can be written a new preview and confirm remove the tree (B9).
+func TestTreeRecordSaveFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode")
+	}
+	f := newRemoveFixture(t, "")
+	dir := filepath.Dir(f.d.o.Trees)
+	must(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	req := web.WorktreeRequest{SessionID: f.chat}
+	req.Confirm = f.preview(t, req)
+	if _, err := f.remove(req); err == nil || !exists(f.tree) {
+		t.Fatalf("confirm with an unwritable record: %v", err)
+	}
+	if got := f.record(t, "wt").State; got != treeOwned {
+		t.Fatalf("record %s in memory", got)
+	}
+	must(t, os.Chmod(dir, 0o700))
+	f.removed(t, req)
+}
+
+// TestTreeRecordsUnreadable: a records file that does not parse is never
+// overwritten: a new worktree gets no record, and its removal is refused.
+func TestTreeRecordsUnreadable(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	must(t, os.WriteFile(f.d.o.Trees, []byte("{not json"), 0o600))
+	f.d.trees.mu.Lock()
+	f.d.trees.loaded, f.d.trees.list = false, nil // read the file again
+	f.d.trees.mu.Unlock()
+	chat, _ := f.worktree(t, "wt2")
+	if b, _ := os.ReadFile(f.d.o.Trees); string(b) != "{not json" {
+		t.Fatalf("records file rewritten: %q", b)
+	}
+	if _, err := f.remove(web.WorktreeRequest{SessionID: chat}); codeOfErr(err) != "refused" {
+		t.Fatalf("removal with unreadable records: %v", err)
+	}
+}
+
+// TestTrashPurgeInterrupted: the purge moved the entry to its private name
+// and stopped; the next sweep deletes it there and drops the record.
+func TestTrashPurgeInterrupted(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	rec := f.record(t, "wt")
+	rec.State, rec.PurgeTrash = treePurging, ".pitwall-purge-test"
+	must(t, f.d.treePut(rec))
+	gone := filepath.Join(rec.trashDir(), rec.PurgeTrash)
+	must(t, os.Rename(at(out, "removal.trash").(string), gone))
+	f.d.sweepTrash(t.Context(), time.Now())
+	if exists(gone) || len(f.d.treeRecords()) != 0 {
+		t.Fatalf("left %v, records %+v", exists(gone), f.d.treeRecords())
+	}
+}
+
+// TestTrashPurgeSubstituted: after the purge recorded its private name, an
+// agent puts another folder there; the sweep deletes nothing of it and
+// keeps the record with the problem (worktrees.md, the trash sweeper).
+func TestTrashPurgeSubstituted(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	rec := f.record(t, "wt")
+	rec.State, rec.PurgeTrash = treePurging, ".pitwall-purge-test"
+	must(t, f.d.treePut(rec))
+	gone := filepath.Join(rec.trashDir(), rec.PurgeTrash)
+	must(t, os.Rename(at(out, "removal.trash").(string), gone))
+	must(t, os.Rename(gone, gone+".away"))
+	must(t, os.Mkdir(gone, 0o755))
+	must(t, os.WriteFile(filepath.Join(gone, "precious"), []byte("x"), 0o644))
+	f.d.sweepTrash(t.Context(), time.Now())
+	if !exists(filepath.Join(gone, "precious")) || !exists(filepath.Join(gone+".away", ".git")) {
+		t.Fatal("the sweep deleted a folder it did not move")
+	}
+	if r := f.record(t, "wt"); r.State != treePurging || r.Problem == "" {
+		t.Fatalf("record %+v", r)
+	}
+}
+
+// TestTrashPurgeRetryKeepsLaterCommit: a purge cut short after the record
+// turned purging, then a commit in the moved tree; the next sweep keeps
+// that commit under a recovery ref before it deletes anything.
+func TestTrashPurgeRetryKeepsLaterCommit(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	trash := at(out, "removal.trash").(string)
+	rec := f.record(t, "wt")
+	rec.State = treePurging
+	must(t, f.d.treePut(rec))
+	gitIn(t, trash, "commit", "--allow-empty", "-m", "late")
+	late := gitIn(t, trash, "rev-parse", "HEAD")
+	f.d.sweepTrash(t.Context(), time.Now())
+	if exists(trash) {
+		t.Fatal("not purged")
+	}
+	if refs := gitIn(t, f.repo, "for-each-ref", "--points-at", late, "refs/pitwall/removed/"); refs == "" {
+		t.Fatal("the late commit has no recovery ref")
+	}
+}
+
+// TestTrashPurgeRefAtEarlierCommit: the recovery ref already holds the
+// commit the removal kept, and the moved tree commits again; the purge
+// keeps both commits, each under its own ref.
+func TestTrashPurgeRefAtEarlierCommit(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	gitIn(t, f.tree, "switch", "--detach")
+	gitIn(t, f.tree, "commit", "--allow-empty", "-m", "first")
+	first := gitIn(t, f.tree, "rev-parse", "HEAD")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	ref := at(out, "removal.recoveryRef").(string)
+	trash := at(out, "removal.trash").(string)
+	gitIn(t, trash, "commit", "--allow-empty", "-m", "second")
+	second := gitIn(t, trash, "rev-parse", "HEAD")
+	f.d.sweepTrash(t.Context(), f.record(t, "wt").RemovedAt.Add(trashFor))
+	if exists(trash) || len(f.d.treeRecords()) != 0 {
+		t.Fatal("not purged")
+	}
+	if gitIn(t, f.repo, "rev-parse", ref) != first || gitIn(t, f.repo, "for-each-ref", "--points-at", second, "refs/pitwall/removed/") == "" {
+		t.Fatal("a commit lost its recovery ref")
+	}
+}
+
+// TestTrashMeasured: the sweep measures a trashed entry it keeps.
+func TestTrashMeasured(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	os.WriteFile(filepath.Join(f.tree, "big"), make([]byte, 4096), 0o644)
+	f.removed(t, web.WorktreeRequest{SessionID: f.chat, Force: true})
+	f.d.sweepTrash(t.Context(), time.Now())
+	if r := f.record(t, "wt"); r.Size < 4096 || r.Files < 2 || r.MeasuredAt.IsZero() {
+		t.Fatalf("measured %+v", r)
+	}
+}
+
+// TestWebRemoveHandlesReleased: failing, cancelled and stale requests
+// leave the daemon's open files as they were (README B8).
+func TestWebRemoveHandlesReleased(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	mainChat := startIn(t, f.g, map[string]any{"dir": f.repo})
+	fds := func() int { ents, _ := os.ReadDir("/proc/self/fd"); return len(ents) }
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	run := func() {
+		f.remove(web.WorktreeRequest{SessionID: mainChat})                       // refused
+		f.d.webRemoveWorktree(cancelled, web.WorktreeRequest{SessionID: f.chat}) // cancelled
+		f.remove(web.WorktreeRequest{SessionID: f.chat, Confirm: "stale"})       // conflict
+	}
+	run() // warm up: lazily opened files
+	before := fds()
+	for range 50 {
+		run()
+	}
+	if after := fds(); after > before {
+		t.Fatalf("open files %d, before %d", after, before)
+	}
+}
+
+// TestWebRemoveCwdAfterCheck: a pane enters the tree after the live-folder
+// check and before the rename; the tree is in the trash and the pane is in
+// movedFrom (W8, Opus rw-12).
+func TestWebRemoveCwdAfterCheck(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	localTab(t, f.gui, f.d, t.TempDir())
+	removeAt = func(step int) bool {
+		if step == 3 { // a real process's folder follows the rename; the fake's is set where it lands
+			rec := f.record(t, "wt")
+			f.fk.moveTo(filepath.Join(rec.trashDir(), rec.Trash))
+		}
+		return false
+	}
+	t.Cleanup(func() { removeAt = nil })
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	if moved, _ := at(out, "removal.movedFrom").([]string); len(moved) != 1 || exists(f.tree) {
+		t.Fatalf("movedFrom %v", at(out, "removal.movedFrom"))
+	}
+}
+
+// TestWebRemoveTabDuringRemoval: a tab asked for in the tree after the
+// rename cannot open there, since the folder is gone; nor in the trash
+// (W7, W8).
+func TestWebRemoveTabDuringRemoval(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	removeAt = func(step int) bool {
+		if step == 4 {
+			f.gui.request(proto.NewSession{Cwd: f.tree})
+		}
+		return false
+	}
+	t.Cleanup(func() { removeAt = nil })
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	trash := at(out, "removal.trash").(string)
+	for _, w := range snapshot(f.d).Workspaces {
+		if within(f.tree, w.Path) || within(trash, w.Path) {
+			t.Fatalf("a tab opened in the removed tree: %s", w.Path)
+		}
+	}
+	if exists(f.tree) {
+		t.Fatal("something was made at the tree's path")
 	}
 }

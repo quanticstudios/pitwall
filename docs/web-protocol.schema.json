@@ -7694,7 +7694,8 @@
       "type": "object",
       "required": [
         "type",
-        "id"
+        "id",
+        "sessionId"
       ],
       "properties": {
         "type": {
@@ -8068,7 +8069,7 @@
         "changed": {"type": "array", "items": {"type": "string"}, "description": "Uncommitted and untracked files: without force the confirm answers conflict."},
         "unreached": {"type": "array", "items": {"type": "string"}, "description": "\"<id> <subject>\" of commits no other ref reaches, which removal keeps under refs/pitwall/removed/."},
         "running": {"type": "boolean", "description": "A turn runs in the live chat: without force the confirm answers busy."},
-        "users": {"type": "array", "items": {"type": "string"}, "description": "Other tabs whose folder, or whose panes' folder, is in the worktree."},
+        "users": {"type": "array", "items": {"type": "string"}, "description": "Live panes whose folder, read from their process now, is in the worktree or cannot be read: the confirm answers conflict while any is."},
         "teardown": {"type": "string", "description": "Always empty: no teardown runs for a web client."},
         "teardownSkipped": {"type": "string", "description": "The teardown the sidebar would run, which this removal skips."},
         "trash": {"type": "string", "description": "The folder the worktree moves into."},
