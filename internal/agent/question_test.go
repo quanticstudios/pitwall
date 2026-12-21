@@ -500,6 +500,8 @@ func TestCodexQueuedQuestions(t *testing.T) {
 		{banner + "\r\n\r\n› ok, thanks\r\n\r\n• Done.\r\n\r\n› ", ""},
 		{banner + "\r\n\r\n» Ask Codex to do anything", "1 question"},
 		{"  ? 1 question · 3s\r\n    shift+← to answer", ""},
+		// Without the panel's title over it, the line is someone's text.
+		{"• Working (3s • esc to interrupt)\r\n  ? 1 question · 3s\r\n    shift+← to answer\r\n\r\n› ", ""},
 	} {
 		e := vt.New(100, 30, nil)
 		e.Write([]byte(tc.screen))
@@ -537,9 +539,18 @@ func TestCodexQueuedQuestionPages(t *testing.T) {
 			t.Errorf("%s: %+v", tc.file, q)
 		}
 	}
+	// A free-text question has no options to read, but is still a page.
+	e := vt.New(100, 30, nil)
+	e.Write([]byte("• Queued follow-up inputs\r\n\r\n  What should the release be called?\r\n\r\n  enter submit   ^] skip   shift+→ main prompt"))
+	if g := e.Snapshot(); ReadQuestion(model.ProviderCodex, g) != nil || !CodexQueuedPage(g) {
+		t.Errorf("free-text page: read %v, page %v", ReadQuestion(model.ProviderCodex, g), CodexQueuedPage(g))
+	}
+	if CodexQueuedPage(screenFixture(t, "codex-ask-queued.txt")) {
+		t.Error("the banner read as an open page")
+	}
 	// The same page quoted in the transcript, the input box under it.
 	g := screenFixture(t, "codex-ask-queued-last.txt")
-	e := vt.New(100, 30, nil)
+	e = vt.New(100, 30, nil)
 	e.Write([]byte(strings.ReplaceAll(ScreenText(g, 30), "\n", "\r\n") + "\r\n\r\n› Ask Codex to do anything"))
 	if q := ReadQuestion(model.ProviderCodex, e.Snapshot()); q != nil {
 		t.Errorf("transcript page read as a question: %+v", q)

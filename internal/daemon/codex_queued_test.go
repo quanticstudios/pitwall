@@ -10,7 +10,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/session"
 )
 
-const shiftLeft = "\x1b[1;2D"
+const shiftLeft, shiftRight = "\x1b[1;2D", "\x1b[1;2C"
 
 // fakeQueuedTUI draws Codex 0.179's questions asked mid-turn, as the
 // codex-ask-queued fixtures recorded them: a banner over the input box
@@ -47,6 +47,9 @@ func (f *fakeQueuedTUI) onWrite() {
 		case strings.HasPrefix(in, shiftLeft):
 			in = in[len(shiftLeft):]
 			f.open = f.open || !f.stuck
+		case strings.HasPrefix(in, shiftRight):
+			in = in[len(shiftRight):]
+			f.open = false
 		case strings.HasPrefix(in, "\x1b[B"), strings.HasPrefix(in, "\x1bOB"):
 			in = in[3:]
 			f.cursor = min(f.cursor+1, len(f.qs[0])-2)
@@ -58,15 +61,15 @@ func (f *fakeQueuedTUI) onWrite() {
 			if !f.open {
 				continue
 			}
-			ans := f.qs[0][1+f.cursor]
-			if f.cursor == len(f.qs[0])-2 {
-				ans = f.typed
+			ans := f.typed
+			if len(f.qs[0]) > 1 && f.cursor != len(f.qs[0])-2 {
+				ans = f.qs[0][1+f.cursor]
 			}
 			f.answers = append(f.answers, ans)
 			f.qs, f.cursor, f.typed = f.qs[1:], 0, ""
 			f.open = len(f.qs) > 0
 		default:
-			if f.open && f.cursor == len(f.qs[0])-2 {
+			if f.open && (len(f.qs[0]) == 1 || f.cursor == len(f.qs[0])-2) {
 				f.typed += in[:1]
 			}
 			in = in[1:]
@@ -95,6 +98,9 @@ func (f *fakeQueuedTUI) draw() []string {
 	}
 	q := f.qs[0]
 	rows = append(rows, "  "+q[0], "")
+	if len(q) == 1 { // free text: no options
+		rows = append(rows, "  "+f.typed)
+	}
 	for i, o := range q[1:] {
 		mark := "  "
 		if i == f.cursor {
@@ -132,6 +138,17 @@ func queuedChat(t *testing.T, state model.AgentState) (*Daemon, *fakes, *paneCha
 	return d, f, pc, l
 }
 
+// waitOpens waits for Shift+Left to reach the pane n times in all: it goes
+// through the pane's input queue in the background.
+func waitOpens(t *testing.T, tui *fakeQueuedTUI, n int) {
+	t.Helper()
+	waitUntil(t, "Shift+Left", func() bool { opens, _, _ := tui.state(); return opens >= n })
+	time.Sleep(20 * time.Millisecond)
+	if opens, _, _ := tui.state(); opens != n {
+		t.Fatalf("Shift+Left sent %d times, want %d", opens, n)
+	}
+}
+
 func catchUpInputs(pc *paneChat, l paneLive) []session.InputRequest {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()
@@ -146,6 +163,7 @@ func TestPaneChatOpensCodexQueuedQuestions(t *testing.T) {
 	tui := newFakeQueuedTUI(f.pane(0), []string{"Favorite color?", "Red", "Blue", "Other"}, []string{"Favorite fruit?", "Apple", "Pear", "Other"})
 
 	catchUpInputs(pc, l)
+	waitOpens(t, tui, 1)
 	in := catchUpInputs(pc, l)
 	catchUpInputs(pc, l)
 	if opens, _, open := tui.state(); opens != 1 || !open {
@@ -158,9 +176,10 @@ func TestPaneChatOpensCodexQueuedQuestions(t *testing.T) {
 	if err := d.paneAnswer("a", l, proto.ChatAnswer{Chat: "a", Request: in[0].ID, Step: "answer", Answers: map[string][]string{q.ID: {"Blue"}}}); err != nil {
 		t.Fatal(err)
 	}
+	first := in[0].ID
 	in = catchUpInputs(pc, l)
-	if len(in) != 1 || in[0].Questions[0].Prompt != "Favorite fruit?" || in[0].Done[0] {
-		t.Fatalf("card for the second page: %+v", in)
+	if len(in) != 1 || in[0].Questions[0].Prompt != "Favorite fruit?" || in[0].Done[0] || in[0].ID == first {
+		t.Fatalf("card for the second page, not %s: %+v", first, in)
 	}
 	q = in[0].Questions[0]
 	if err := d.paneAnswer("a", l, proto.ChatAnswer{Chat: "a", Request: in[0].ID, Step: "answer", Answers: map[string][]string{q.ID: {"kiwi"}}}); err != nil {
@@ -172,6 +191,14 @@ func TestPaneChatOpensCodexQueuedQuestions(t *testing.T) {
 	if opens, answers, _ := tui.state(); opens != 1 || strings.Join(answers, ",") != "Blue,kiwi" {
 		t.Fatalf("Shift+Left %d times, answers %q", opens, answers)
 	}
+
+	// A second batch, after the first was answered, opens again.
+	f.pane(0).mu.Lock()
+	tui.qs = [][]string{{"Favorite tree?", "Oak", "Other"}}
+	f.pane(0).screen = tui.draw()
+	f.pane(0).mu.Unlock()
+	catchUpInputs(pc, l)
+	waitOpens(t, tui, 2)
 }
 
 // Shift+Left goes only to a pane that waits on the banner with an empty
@@ -215,9 +242,7 @@ func TestPaneChatCodexQueuedGuards(t *testing.T) {
 		d.mu.Unlock()
 		_, l, _ = d.paneChatOf("a")
 		catchUpInputs(pc, l)
-		if opens, _, open := tui.state(); opens != 1 || !open {
-			t.Fatalf("Shift+Left sent %d times once the user stopped, open %v", opens, open)
-		}
+		waitOpens(t, tui, 1)
 	})
 
 	// The user went back to the main prompt, and Codex waits on the banner
@@ -228,6 +253,7 @@ func TestPaneChatCodexQueuedGuards(t *testing.T) {
 		d, f, pc, l := queuedChat(t, model.StateAwaitingInput)
 		tui := newFakeQueuedTUI(f.pane(0), []string{"Favorite color?", "Red", "Other"})
 		catchUpInputs(pc, l)
+		waitOpens(t, tui, 1)
 		catchUpInputs(pc, l)
 		f.pane(0).mu.Lock()
 		tui.open = false
@@ -252,10 +278,8 @@ func TestPaneChatCodexQueuedGuards(t *testing.T) {
 		tui.stuck = true
 		f.pane(0).mu.Unlock()
 		catchUpInputs(pc, l)
+		waitOpens(t, tui, 1)
 		in := catchUpInputs(pc, l)
-		if opens, _, _ := tui.state(); opens != 1 {
-			t.Fatalf("Shift+Left sent %d times, want once", opens)
-		}
 		if len(in) != 1 || !strings.HasPrefix(in[0].ID, queuedAsk) || len(in[0].Questions[0].Options) != 1 {
 			t.Fatalf("fallback card: %+v", in)
 		}
@@ -294,6 +318,103 @@ func TestPaneChatCodexQueuedGuards(t *testing.T) {
 		in = catchUpInputs(pc, l)
 		if opens, _, open := tui.state(); opens != 3 || !open || len(in) != 1 || in[0].Questions[0].Prompt != "Favorite color?" {
 			t.Fatalf("after Open questions: %d sends, open %v, %+v", opens, open, in)
+		}
+	})
+}
+
+// A batch keeps one Shift+Left and one fallback card however its pages and
+// Codex's state change under it.
+func TestPaneChatCodexQueuedBatch(t *testing.T) {
+	setScreen := func(f *fakes, tui *fakeQueuedTUI, edit func()) {
+		f.pane(0).mu.Lock()
+		edit()
+		f.pane(0).screen = tui.draw()
+		f.pane(0).mu.Unlock()
+	}
+	setState := func(d *Daemon, s model.AgentState, at time.Time) paneLive {
+		d.mu.Lock()
+		d.st.Activities[0].State, d.st.Activities[0].UpdatedAt = s, at
+		d.mu.Unlock()
+		_, l, _ := d.paneChatOf("a")
+		return l
+	}
+
+	// A page the reader cannot parse is open all the same: back on the
+	// banner, the card offers it, and Shift+Left does not come again.
+	t.Run("free text", func(t *testing.T) {
+		old := queuedOpenWait.set(0)
+		t.Cleanup(func() { queuedOpenWait.set(old) })
+		d, f, pc, l := queuedChat(t, model.StateAwaitingInput)
+		tui := newFakeQueuedTUI(f.pane(0), []string{"What should the release be called?"})
+		catchUpInputs(pc, l)
+		waitOpens(t, tui, 1)
+		if in := catchUpInputs(pc, l); len(in) != 0 {
+			t.Fatalf("cards over the free-text page: %+v", in)
+		}
+		setScreen(f, tui, func() { tui.open = false })
+		for i := range 3 {
+			l = setState(d, model.StateAwaitingInput, time.Now().Add(time.Duration(i+1)*time.Second))
+			catchUpInputs(pc, l)
+		}
+		time.Sleep(50 * time.Millisecond)
+		if opens, _, _ := tui.state(); opens != 1 {
+			t.Fatalf("Shift+Left sent %d times, want once", opens)
+		}
+		if in := catchUpInputs(pc, l); len(in) != 1 || !strings.HasPrefix(in[0].ID, queuedAsk) {
+			t.Fatalf("no Open questions card: %+v", in)
+		}
+	})
+
+	// Codex runs tools under the banner, its hooks flipping the pane
+	// between working and waiting: the card stays, under one id.
+	t.Run("state flaps", func(t *testing.T) {
+		d, f, pc, l := queuedChat(t, model.StateWorking)
+		tui := newFakeQueuedTUI(f.pane(0), []string{"Favorite color?", "Red", "Other"})
+		in := catchUpInputs(pc, l)
+		if len(in) != 1 || !strings.HasPrefix(in[0].ID, queuedAsk) {
+			t.Fatalf("no card while Codex works: %+v", in)
+		}
+		id := in[0].ID
+		d.mu.Lock()
+		d.live.tuiKeyAt = map[string]time.Time{"a": time.Now()} // the user is typing: no Shift+Left
+		d.mu.Unlock()
+		for i, s := range []model.AgentState{model.StateAwaitingInput, model.StateWorking, model.StateAwaitingInput} {
+			l = setState(d, s, time.Now().Add(time.Duration(i+1)*time.Second))
+			if in := catchUpInputs(pc, l); len(in) != 1 || in[0].ID != id {
+				t.Fatalf("%s: card %s became %+v", s, id, in)
+			}
+		}
+		if opens, _, _ := tui.state(); opens != 0 {
+			t.Fatalf("Shift+Left sent %d times", opens)
+		}
+	})
+
+	// Shift+Left waits its turn behind a delivery typing into the pane.
+	t.Run("input queue", func(t *testing.T) {
+		d, f, pc, l := queuedChat(t, model.StateAwaitingInput)
+		tui := newFakeQueuedTUI(f.pane(0), []string{"Favorite color?", "Red", "Other"})
+		d.sendMu.Lock()
+		catchUpInputs(pc, l)
+		time.Sleep(50 * time.Millisecond)
+		opens, _, _ := tui.state()
+		d.sendMu.Unlock()
+		if opens != 0 {
+			t.Fatalf("Shift+Left typed past a delivery holding the pane")
+		}
+		waitOpens(t, tui, 1)
+	})
+
+	// Opened from the terminal under the card, the page gets its own card
+	// on the same read, the Open questions card gone.
+	t.Run("opened under the card", func(t *testing.T) {
+		_, f, pc, l := queuedChat(t, model.StateWorking)
+		tui := newFakeQueuedTUI(f.pane(0), []string{"Favorite color?", "Red", "Blue", "Other"})
+		if in := catchUpInputs(pc, l); len(in) != 1 || !strings.HasPrefix(in[0].ID, queuedAsk) {
+			t.Fatalf("no card: %+v", in)
+		}
+		setScreen(f, tui, func() { tui.open = true })
+		if in := catchUpInputs(pc, l); len(in) != 1 || strings.HasPrefix(in[0].ID, queuedAsk) || in[0].Questions[0].Prompt != "Favorite color?" {
+			t.Fatalf("cards after the page opened: %+v", in)
 		}
 	})
 }
