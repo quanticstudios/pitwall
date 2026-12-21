@@ -458,11 +458,14 @@ func AntigravityTranscript(home, conv string) string {
 	return filepath.Join(home, ".gemini", "antigravity-cli", "brain", conv, ".system_generated", "logs", "transcript_full.jsonl")
 }
 
-// AgyAlwaysOffered reports whether agy's prompt on g offers to allow a
-// command for the rest of the conversation, its option 2. Its folder-trust
-// question has no such row: there, 2 is "No, exit".
+// AgyAlwaysOffered reports whether agy's prompt on g offers to allow what
+// it asks for the rest of the conversation, its option 2: a command or a
+// URL. Its file access prompt's 2 always allows files outside the
+// workspace, beyond this conversation, and its folder-trust question's 2
+// is "No, exit": neither counts.
 func AgyAlwaysOffered(g vt.Grid) bool {
-	return strings.Contains(ScreenText(g, screenLines), "2. Yes, and always allow in this conversation")
+	opts := ApprovalOptions(model.ProviderAntigravity, g)
+	return len(opts) > 1 && opts[1].Kind == "allow-session"
 }
 
 // AgySettings is agy's own settings file under home, where it records the
@@ -589,7 +592,9 @@ func AgyPromptDetail(state model.AgentState, g vt.Grid) string {
 }
 
 // agyApprovalDetail extracts the command or action from an agy permission
-// prompt on g, formatted like agy's OSC 7501 message ("Approve Bash: <cmd>").
+// prompt on g, formatted like agy's OSC 7501 message ("Approve Bash: <cmd>"),
+// or for a URL or file access prompt the lines it asks about, as
+// "Read: /etc/hostname · outside workspace".
 func agyApprovalDetail(g vt.Grid) string {
 	rows := screenRows(g)
 	reqRow := -1
@@ -604,6 +609,22 @@ func agyApprovalDetail(g vt.Grid) string {
 			reqToRow = y
 		case low == "run this command?" || low == "allow access to this file?" || low == "allow access to this url?" || low == "allow calling this tool?":
 			askRow = y
+		}
+	}
+	if askRow >= 0 && strings.HasPrefix(strings.TrimSpace(rows[askRow]), "Allow access to this ") {
+		var parts []string
+		for y := askRow - 1; y >= 0; y-- {
+			line := strings.TrimSpace(rows[y])
+			if ruleOf(line, "─") || line == "" && len(parts) > 0 {
+				break
+			}
+			if line != "" {
+				parts = append(parts, strings.TrimPrefix(line, "Reason: "))
+			}
+		}
+		if len(parts) > 0 {
+			slices.Reverse(parts)
+			return strings.Join(parts, " · ")
 		}
 	}
 	if reqRow >= 0 {

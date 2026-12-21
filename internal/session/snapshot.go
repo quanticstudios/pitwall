@@ -236,6 +236,10 @@ type Approval struct {
 	// as a TUI's prompt from a hook that asks does not, so allow-session
 	// would fail.
 	NoSession bool `json:"noSession,omitempty"`
+	// Options is pitwall's: every choice the prompt offers, in its order,
+	// for a card that shows them all. Clients without it read the
+	// allow/deny shape above.
+	Options []ApprovalOption `json:"options,omitempty"`
 	// FullAccessOverride explains why an approval appeared under bypassPermissions
 	// (e.g. "dangerous_rm", "provider_check", "ask_rule").
 	FullAccessOverride string `json:"fullAccessOverride,omitempty"`
@@ -421,4 +425,14 @@ func nonNil[T any](s []T) []T {
 func (s Snapshot) Busy() bool {
 	return s.SessionState == StateRunning || s.SessionState == StateWaiting ||
 		slices.ContainsFunc(s.Turns, func(t TurnSummary) bool { return t.State == TurnRunning })
+}
+
+// ApprovalOption is one choice on a permission prompt. ID answers it
+// (Decision.OptionID): a TUI's option number, an ACP optionId. Kind is
+// allow or deny, with -session or -always when the choice outlasts this
+// call.
+type ApprovalOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
 }
