@@ -37,6 +37,9 @@ type srvStops struct {
 func (u *ui) serverList(st *model.State, ws *model.Workspace) panel.ServerList {
 	remote := curHost() != "" || u.hostOf(ws.ID) != ""
 	l := panel.ServerList{List: st.Servers[ws.ID], Remote: remote && u.remoteDevProxyPort() == 0}
+	if !remote && u.cfg.PersistentProfile {
+		l.ProfileDir = ws.Path
+	}
 	switch {
 	case u.link().Level < proto.ServersLevel:
 		l.Note = "This tab's pitwall daemon is older than this window and does not list servers. Restart pitwall to update it."

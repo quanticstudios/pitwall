@@ -33,6 +33,7 @@ import (
 const usage = `usage:
   pitwall tmux-shim -- <cmd...>
                              run cmd with tmux calls mapped to this tab
+  pitwall browser <cmd>      status, open, import, reset (see docs/cli.md)
   pitwall --version          print the version
   pitwall                    open a window: on the most recent session no
                              window shows, else on a new session here
@@ -273,6 +274,8 @@ func main() {
 		err = runReportAgent(os.Args[2:])
 	case "statusline":
 		os.Exit(runStatusline(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	case "browser":
+		err = runBrowser(os.Args[2:], os.Stdout)
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "theme":

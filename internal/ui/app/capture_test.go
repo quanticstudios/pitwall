@@ -29,9 +29,9 @@ func pngBytes(t *testing.T) []byte {
 // and the page's errors as one terminal excerpt.
 func TestCaptureToChat(t *testing.T) {
 	shot := pngBytes(t)
-	defer func(f func(context.Context, string) (devshot.Shot, error)) { capturePage = f }(capturePage)
+	defer func(f func(context.Context, string, string) (devshot.Shot, error)) { capturePage = f }(capturePage)
 	asked := make(chan string, 1)
-	capturePage = func(ctx context.Context, url string) (devshot.Shot, error) {
+	capturePage = func(ctx context.Context, url, project string) (devshot.Shot, error) {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Error("capture without a deadline")
 		}
@@ -39,7 +39,7 @@ func TestCaptureToChat(t *testing.T) {
 		return devshot.Shot{PNG: shot, Errors: []string{"console.error: boom", "HTTP 404 Not Found: http://localhost:5173/x.js"}}, nil
 	}
 	var u ui
-	u.startCapture("c1", panel.ServerAction{Capture: "http://localhost:5173", PID: 7, Port: 5173}, "http://localhost:5173")
+	u.startCapture("c1", panel.ServerAction{Capture: "http://localhost:5173", PID: 7, Port: 5173}, "http://localhost:5173", "")
 	if got := <-asked; got != "http://localhost:5173" {
 		t.Fatalf("captured %q", got)
 	}
@@ -109,10 +109,10 @@ func TestCaptureDropsClosedChat(t *testing.T) {
 // capture and waits for it, so the browser is killed and its profile
 // removed before pitwall exits.
 func TestCaptureEndsWithWindow(t *testing.T) {
-	defer func(f func(context.Context, string) (devshot.Shot, error)) { capturePage = f }(capturePage)
+	defer func(f func(context.Context, string, string) (devshot.Shot, error)) { capturePage = f }(capturePage)
 	started := make(chan struct{})
 	var cleaned atomic.Bool
-	capturePage = func(ctx context.Context, url string) (devshot.Shot, error) {
+	capturePage = func(ctx context.Context, url, project string) (devshot.Shot, error) {
 		close(started)
 		<-ctx.Done()
 		time.Sleep(50 * time.Millisecond) // Capture's defers: kill, remove the profile
@@ -120,7 +120,7 @@ func TestCaptureEndsWithWindow(t *testing.T) {
 		return devshot.Shot{}, ctx.Err()
 	}
 	var u ui
-	u.startCapture("c1", panel.ServerAction{Capture: "http://localhost:1"}, "http://localhost:1")
+	u.startCapture("c1", panel.ServerAction{Capture: "http://localhost:1"}, "http://localhost:1", "")
 	<-started
 	start := time.Now()
 	u.captures.close(5 * time.Second)

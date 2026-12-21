@@ -62,7 +62,6 @@ var (
 // first-run work; a var so tests can add --no-sandbox.
 var flags = []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 	"--disable-extensions", "--disable-background-networking", "--disable-sync", "--hide-scrollbars", "--mute-audio",
-	"--password-store=basic", "--use-mock-keychain", // why: a keyring lookup over D-Bus held the first request 25s
 	fmt.Sprintf("--window-size=%d,%d", width, height)}
 
 // findBrowser is the browser Capture starts, "" for none; a var for tests.
@@ -108,11 +107,30 @@ func installed() []string {
 // in it, and returns its screenshot and errors. The browser, its helpers
 // and the profile are gone when it returns, ctx's end included.
 func Capture(ctx context.Context, page string) (Shot, error) {
+	return CaptureProject(ctx, page, "")
+}
+
+// CaptureProject reuses the project folder's profile. An empty folder selects a temporary profile.
+func CaptureProject(ctx context.Context, page, project string) (Shot, error) {
 	ctx, stop := context.WithTimeout(ctx, maxCapture)
 	defer stop()
 	bin := findBrowser()
 	if bin == "" {
 		return Shot{}, ErrNoBrowser
+	}
+	if project != "" {
+		dir, lock, err := lockProfile(ctx, project)
+		if err != nil {
+			return Shot{}, err
+		}
+		defer lock.Close()
+		if ws := endpoint(ctx, dir); ws != "" {
+			return withBrowser(ctx, ws, func(c *cdp) (Shot, error) { return c.run(ctx, page, true) })
+		}
+		if err = prepare(dir); err != nil {
+			return Shot{}, err
+		}
+		return headless(ctx, bin, page, dir, true)
 	}
 	dir, err := os.MkdirTemp("", "pitwall-shot-")
 	if err != nil {
@@ -126,6 +144,10 @@ func Capture(ctx context.Context, page string) (Shot, error) {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()
+	return headless(ctx, bin, page, dir, false)
+}
+
+func headless(ctx context.Context, bin, page, dir string, persistent bool) (Shot, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return Shot{}, err
@@ -133,7 +155,12 @@ func Capture(ctx context.Context, page string) (Shot, error) {
 	defer r.Close()
 	bctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := exec.CommandContext(bctx, bin, append(slices.Clone(flags), "--user-data-dir="+dir, "--remote-debugging-port=0", "about:blank")...)
+	args := slices.Clone(flags)
+	if !persistent {
+		// A temporary profile needs no keyring. D-Bus can otherwise stall startup.
+		args = append(args, "--password-store=basic", "--use-mock-keychain")
+	}
+	cmd := exec.CommandContext(bctx, bin, browserArgs(args, dir, "about:blank")...)
 	childproc.Bound(cmd) // cancel takes its helpers too
 	dieWithParent(cmd)
 	cmd.Stderr = w
@@ -222,6 +249,14 @@ type message struct {
 // drive opens a page in the browser whose DevTools endpoint is ws, loads
 // page and shoots it.
 func drive(ctx context.Context, ws, page string) (Shot, error) {
+	return withBrowser(ctx, ws, func(c *cdp) (Shot, error) {
+		shot, err := c.run(ctx, page, false)
+		writeFrame(c.nc, opText, []byte(`{"id":0,"method":"Browser.close"}`), true)
+		return shot, err
+	})
+}
+
+func withBrowser(ctx context.Context, ws string, fn func(*cdp) (Shot, error)) (Shot, error) {
 	nc, br, err := dialWS(ctx, ws)
 	if err != nil {
 		return Shot{}, err
@@ -247,20 +282,25 @@ func drive(ctx context.Context, ws, page string) (Shot, error) {
 		for range c.msgs {
 		}
 	}()
-	shot, err := c.run(ctx, page)
-	writeFrame(nc, opText, []byte(`{"id":0,"method":"Browser.close"}`), true)
+	shot, err := fn(c)
 	if ctx.Err() != nil {
 		return Shot{}, ctx.Err()
 	}
 	return shot, err
 }
 
-func (c *cdp) run(ctx context.Context, page string) (Shot, error) {
+func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := c.call(ctx, "Target.createTarget", map[string]any{"url": "about:blank"}, &target); err != nil {
+	if err := c.call(ctx, "Target.createTarget", map[string]any{"url": "about:blank", "background": shared}, &target); err != nil {
 		return Shot{}, err
+	}
+	if shared {
+		defer func() {
+			c.session = ""
+			c.call(ctx, "Target.closeTarget", map[string]string{"targetId": target.TargetID}, nil)
+		}()
 	}
 	var att struct {
 		SessionID string `json:"sessionId"`

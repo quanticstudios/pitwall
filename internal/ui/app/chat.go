@@ -248,7 +248,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 					t.ServerCaptured(a.PID, a.Port, "Update the daemon to send images")
 					continue
 				}
-				u.startCapture(id, a, u.prepareRemoteURL(st, ws.ID, "", a.Capture))
+				u.startCapture(id, a, u.prepareRemoteURL(st, ws.ID, "", a.Capture), t.Servers.ProfileDir)
 				continue
 			}
 			u.send(proto.ServerStop{Workspace: ws.ID, PID: a.PID, Port: a.Port, Force: a.Force})

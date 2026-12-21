@@ -414,3 +414,92 @@ func TestCaptureLive(t *testing.T) {
 		t.Errorf("the browser's own favicon request is not the page's error:\n%s", joined)
 	}
 }
+
+func TestProjectProfile(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	dir := t.TempDir()
+	p, err := ProfilePath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same, _ := ProfilePath(dir + string(os.PathSeparator) + ".")
+	other, _ := ProfilePath(t.TempDir())
+	if p != same || p == other || filepath.Dir(p) != filepath.Join(state, "pitwall", "browser") || len(filepath.Base(p)) != 64 {
+		t.Fatal(p, same, other)
+	}
+}
+
+func TestConcurrentProjectCaptures(t *testing.T) {
+	liveBrowser(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `<!doctype html><script>console.error(localStorage.visited || "new");localStorage.visited="returning"</script>`)
+	}))
+	defer srv.Close()
+	results := make(chan string, 2)
+	capture := func(project string) {
+		shot, err := CaptureProject(t.Context(), srv.URL, project)
+		if err != nil {
+			results <- err.Error()
+			return
+		}
+		results <- strings.Join(shot.Errors, ",")
+	}
+	go capture(dir)
+	go capture(dir)
+	got := []string{<-results, <-results}
+	slices.Sort(got)
+	if !strings.Contains(got[0], "console.error: new") || !strings.Contains(got[1], "console.error: returning") {
+		t.Fatal(got)
+	}
+	capture("")
+	if s := <-results; !strings.Contains(s, "console.error: new") {
+		t.Fatal(s)
+	}
+}
+
+func TestManagedBrowser(t *testing.T) {
+	liveBrowser(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	old := openFlags
+	defer func() { openFlags = old }()
+	openFlags = flags
+	project := t.TempDir()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	ws, err := Open(ctx, project, "about:blank")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		nc, _, err := dialWS(ctx, ws)
+		if err == nil {
+			writeFrame(nc, opText, []byte(`{"id":1,"method":"Browser.close"}`), true)
+			nc.Close()
+		}
+		for range 100 {
+			_, _, live, _ := Status(ctx, project)
+			if live == "" {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	if !strings.HasPrefix(ws, "ws://127.0.0.1:") {
+		t.Fatal(ws)
+	}
+	if again, err := Open(ctx, project, "about:blank"); err != nil || again != ws {
+		t.Fatal(again, err)
+	}
+	if err := Reset(ctx, project); err == nil {
+		t.Fatal("reset live browser")
+	}
+	if _, err := CaptureProject(ctx, "about:blank", project); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, live, err := Status(ctx, project); err != nil || live != ws {
+		t.Fatal(live, err)
+	}
+}

@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
+- Capture to chat keeps a browser profile per local folder. Use `pitwall browser open` to sign in or connect an agent over CDP.
 
 ## v0.6.5
 

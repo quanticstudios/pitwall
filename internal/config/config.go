@@ -45,6 +45,7 @@ type Config struct {
 	Git       Git         `toml:"git" doc:"Branches and pull requests: how Merge PR merges, whether a merged worktree tab archives itself, and the conflict radar."`
 	Remote    Remote      `toml:"remote" doc:"Answer agents from your phone: a page served by pitwall's background service that a paired phone opens. Off until enabled; see docs/phone.md."`
 	Web       Web         `toml:"web" doc:"Local web clients such as aide: a WebSocket on 127.0.0.1 that pitwall's background service serves. Off until enabled; see docs/web-protocol.md."`
+	Browser   Browser     `toml:"browser" doc:"Browser profiles for local dev server captures."`
 	DevProxy  DevProxy    `toml:"dev_proxy" doc:"Named URLs for local worktree dev servers."`
 	Popups    []Popup     `toml:"popups" doc:"Commands that open in a popup over the tab, each a [[popups]] table with name, key and command, such as lazygit on a key. See docs/usage.md, Popups."`
 	Hosts     []Host      `toml:"hosts" doc:"Machines that pitwall --host <name> opens a window on over ssh, each a [[hosts]] table with name, ssh and window. A name not listed here goes to ssh as it is, except from a pitwall pane. The name local means this machine and is not allowed."`
@@ -54,6 +55,11 @@ type Config struct {
 	HostClipboard map[string]string `toml:"host_clipboard" doc:"Whether programs on another machine may set this machine's clipboard with OSC 52, keyed by host name: \"allow\" or \"deny\". A host with neither asks the first time it writes. See docs/remote.md."`
 
 	Profiles map[string]Profile `toml:"profiles" doc:"Named Claude Code and Codex accounts. See docs/config.md."`
+}
+
+// Browser holds the capture settings in [browser].
+type Browser struct {
+	PersistentProfile *bool `toml:"persistent_profile" doc:"Reuse a browser profile for each local tab folder. Set false for a fresh profile on each capture."`
 }
 
 // Host is one [[hosts]] entry.
@@ -425,7 +431,8 @@ type Settings struct {
 	// Remote is [remote] resolved.
 	Remote RemoteSettings
 	// Web is [web] resolved.
-	Web WebSettings
+	Web               WebSettings
+	PersistentProfile bool
 	// DevProxy is [dev_proxy] resolved.
 	DevProxy DevProxySettings
 	// Notifications is [notifications] resolved.
@@ -770,6 +777,7 @@ func load(path string, data []byte, err error) (Settings, []Problem, []string) {
 	fi = append(fi, ri...)
 	s.Web, ri = resolveWeb(c.Web)
 	fi = append(fi, ri...)
+	s.PersistentProfile = c.Browser.PersistentProfile == nil || *c.Browser.PersistentProfile
 	s.DevProxy, ri = resolveDevProxy(c.DevProxy)
 	fi = append(fi, ri...)
 	s.Notifications, ri = resolveNotifications(c.Notify)

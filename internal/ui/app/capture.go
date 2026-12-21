@@ -19,7 +19,7 @@ import (
 const captureTimeout = 15 * time.Second
 
 // capturePage shoots a page; a var for tests.
-var capturePage = devshot.Capture
+var capturePage = devshot.CaptureProject
 
 // captures are the Servers view's captures: the running ones, which
 // closing the window cancels, and those that finished, for the chats that
@@ -44,7 +44,7 @@ func (c *captures) start() context.Context {
 }
 
 // close cancels the running captures and waits up to d for them to kill
-// their browsers and remove their profiles.
+// their browsers and remove temporary profiles.
 func (c *captures) close(d time.Duration) {
 	c.mu.Lock()
 	if c.cancel != nil {
@@ -72,7 +72,7 @@ type captureDone struct {
 
 // startCapture shoots act's page at url, the address this machine
 // reaches it by, off the UI goroutine, for chat's draft.
-func (u *ui) startCapture(chat string, act panel.ServerAction, url string) {
+func (u *ui) startCapture(chat string, act panel.ServerAction, url, project string) {
 	invalidate := u.invalidateFn()
 	base := u.captures.start()
 	go func() {
@@ -80,7 +80,7 @@ func (u *ui) startCapture(chat string, act panel.ServerAction, url string) {
 		ctx, cancel := context.WithTimeout(base, captureTimeout)
 		defer cancel()
 		res := captureDone{chat: chat, act: act}
-		res.shot, res.err = capturePage(ctx, url)
+		res.shot, res.err = capturePage(ctx, url, project)
 		if errors.Is(res.err, context.DeadlineExceeded) {
 			res.err = fmt.Errorf("it took over %s", captureTimeout)
 		}
