@@ -32,6 +32,7 @@ takes `--dry-run`.
 - Web protocol: a client that sends `refsChanged` with `sidebarState` in `hello.capabilities` gets a `refsChanged` push for each live chat whose repo had a local or remote branch made, deleted or moved, or a checkout switched, so it can re-read the branch list instead of polling. The daemon reads each repo's refs every 2 seconds, once per repo however many chats and worktrees share it, and stops when the repo's last chat closes. A checkout switch also updates the chat's `branch` right away instead of at the next 30-second poll. (ENG-3976)
 - Web protocol: `exportHandoff` is back, on Linux, for the git.write token. It gives a live chat in a trusted tab, a bundle of its branch's commits since the upstream or default branch, and its uncommitted changes as a patch of the bytes `git add -A` would store. Pitwall never runs `git add`: it reads each file through handles without following a link, applies git's end-of-line rules itself and builds the patch in an index of its own, so no filter or other program of the repo's runs. An archived or imported chat, an untrusted tab, a merge or rebase in progress and a file that changes while it is read are refused. (ENG-3975)
 - At 75% context usage, pitwall prepares a recap between turns. The context meter shows when the recap is ready for a fresh thread or another provider.
+- At 75% context usage, pitwall prepares a recap between turns. The context meter shows when the recap is ready for a fresh thread or another agent.
 
 ## v0.6.5
 

@@ -46,7 +46,7 @@ func TestMeterHandoffRecap(t *testing.T) {
 		used         int64
 		status, want string
 	}{
-		{74, "ready", ""}, {75, "preparing", "Preparing handoff recap..."}, {90, "ready", "Handoff recap ready"}, {90, "", ""},
+		{74, "ready", ""}, {75, "preparing", "Preparing handoff recap…"}, {90, "ready", "Handoff recap ready"}, {90, "", ""},
 	} {
 		h := newHarness(t)
 		h.snap.Usage = &session.Usage{ContextTokens: &tc.used, MaxTokens: new(int64(100))}
