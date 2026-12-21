@@ -62,6 +62,7 @@ func TestCompletion(t *testing.T) {
 		}
 	}
 	for name, want := range map[string][]string{
+		"browser": {"status", "open", "import", "reset"},
 		"session": {"ls", "new", "attach", "rename", "kill"}, "worktree": {"ls", "new", "lanes", "rm", "prune"},
 		"fleet": {"set", "ls", "choose", "cast", "clear", "ask"}, "agents": {"ls", "why"},
 		"tab": {"new", "rename", "close"}, "hooks": {"install", "uninstall"}, "completion": {"bash", "zsh", "fish"},

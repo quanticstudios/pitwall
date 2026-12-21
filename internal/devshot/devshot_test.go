@@ -12,6 +12,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,11 +27,12 @@ import (
 // fakeCDP is a DevTools endpoint that answers the calls drive makes the
 // way Chromium does, and after Page.navigate sends events.
 type fakeCDP struct {
-	t       *testing.T
-	events  []string // sent, in order, after Page.navigate's answer
-	answers map[string]string
-	mu      sync.Mutex
-	calls   []string // method and its params
+	onNavigate func()
+	t          *testing.T
+	events     []string // sent, in order, after Page.navigate's answer
+	answers    map[string]string
+	mu         sync.Mutex
+	calls      []string // method and its params
 	// A dialog event blocks the page as Chromium does: nothing more comes
 	// until Page.handleJavaScriptDialog.
 	dialog bool
@@ -100,6 +102,9 @@ func (f *fakeCDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.send(nc, ans+`}`)
 		if m.Method == "Page.navigate" {
+			if f.onNavigate != nil {
+				f.onNavigate()
+			}
 			for _, e := range f.events {
 				f.send(nc, e)
 			}
@@ -480,8 +485,8 @@ func TestManagedBrowser(t *testing.T) {
 			nc.Close()
 		}
 		for range 100 {
-			_, _, live, _ := Status(ctx, project)
-			if live == "" {
+			status, _ := Status(ctx, project)
+			if status.Endpoint == "" {
 				break
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -499,7 +504,158 @@ func TestManagedBrowser(t *testing.T) {
 	if _, err := CaptureProject(ctx, "about:blank", project); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, live, err := Status(ctx, project); err != nil || live != ws {
-		t.Fatal(live, err)
+	if status, err := Status(ctx, project); err != nil || status.Endpoint != ws {
+		t.Fatal(status, err)
+	}
+}
+
+func TestStatusReadOnly(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	project := t.TempDir()
+	status, err := Status(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(status.Dir)); !os.IsNotExist(err) {
+		t.Fatal("status created browser directory")
+	}
+}
+
+func TestSharedTargetCleanup(t *testing.T) {
+	for _, mode := range []string{"success", "timeout", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			f := &fakeCDP{answers: map[string]string{
+				"Target.createTarget":    `"result":{"targetId":"T1"}`,
+				"Target.attachToTarget":  `"result":{"sessionId":"S1"}`,
+				"Page.captureScreenshot": `"result":{"data":"YQ=="}`,
+			}}
+			limit := 5 * time.Second
+			if mode == "timeout" {
+				limit = 200 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), limit)
+			defer cancel()
+			if mode == "success" {
+				f.events = []string{`{"method":"Page.loadEventFired","sessionId":"S1"}`}
+			}
+			if mode == "cancel" {
+				f.onNavigate = cancel
+			}
+			ws := serveCDP(t, f)
+			shot, err := withBrowser(ctx, ws, func(c *cdp) (Shot, error) { return c.run(ctx, "about:blank", true) })
+			if mode == "success" && (err != nil || string(shot.PNG) != "a") {
+				t.Fatal(shot, err)
+			}
+			if mode != "success" && (ctx.Err() == nil || !errors.Is(err, ctx.Err())) {
+				t.Fatal(err)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if !slices.Contains(f.calls, `Target.createTarget {"background":true,"url":"about:blank"}`) || !slices.Contains(f.calls, `Target.closeTarget {"targetId":"T1"}`) || slices.Contains(f.calls, "Browser.close") {
+				t.Fatal(f.calls)
+			}
+		})
+	}
+}
+
+func TestEndpointLoopback(t *testing.T) {
+	dir := t.TempDir()
+	ws := serveCDP(t, &fakeCDP{})
+	port, _, _ := strings.Cut(strings.TrimPrefix(ws, "ws://127.0.0.1:"), "/")
+	valid := port + "\n/devtools/browser/abc"
+	for _, value := range []string{"0\n/devtools/browser/abc", "65536\n/devtools/browser/abc", "host:" + valid, port + "\nws://example.org/", port + "\n/devtools/browser/", valid + "/../other", valid + " extra", valid} {
+		if err := os.WriteFile(filepath.Join(dir, "DevToolsActivePort"), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if value == valid {
+			want = ws
+		}
+		if got := endpoint(t.Context(), dir); got != want {
+			t.Errorf("%q: %q", value, got)
+		}
+	}
+}
+
+func TestLockProfile(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	project := t.TempDir()
+	dir, lock, err := lockProfile(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := lockProfile(ctx, project); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	probe, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if _, err := Status(probe, project); err != nil || probe.Err() != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
+		t.Skip(err)
+	}
+	if _, _, err := lockProfile(probe, project); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Fatal("accepted symlink")
+	}
+}
+
+func TestOpenInvalidURL(t *testing.T) {
+	old := findBrowser
+	defer func() { findBrowser = old }()
+	findBrowser = func() string { return "" }
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	for _, page := range []string{"https://", "http://:80", "file:///tmp", "javascript:alert(1)", "about:config", "--no-sandbox"} {
+		if _, err := Open(t.Context(), t.TempDir(), page); err == nil || !strings.Contains(err.Error(), "HTTP or HTTPS") {
+			t.Error(page, err)
+		}
+	}
+}
+
+func TestFirefoxBackupOutsideDownloads(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.Mkdir(downloads, 0700); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(home, "private.json")
+	if err := os.WriteFile(backup, []byte(`{"uri":"https://example.org"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(backup, filepath.Join(downloads, "bookmarks.json")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := firefoxBookmarks(); err == nil {
+		t.Fatal("read outside Downloads")
+	}
+}
+
+func TestSharedCancelBlockedWrite(t *testing.T) {
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := &cdp{nc: client}
+	result := make(chan error, 1)
+	go func() { _, err := c.run(ctx, "about:blank", true); result <- err }()
+	peer.SetReadDeadline(time.Now().Add(time.Second))
+	var header [1]byte
+	if _, err := peer.Read(header[:]); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("blocked writing to DevTools")
 	}
 }

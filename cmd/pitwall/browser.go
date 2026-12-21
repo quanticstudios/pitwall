@@ -18,14 +18,32 @@ func runBrowser(args []string, out io.Writer) error {
 	}
 	op, args := args[0], args[1:]
 	var source string
-	if op == "import" {
-		if len(args) < 2 || args[0] != "--from" {
+	var positional []string
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		if op == "import" && source == "" && (arg == "--from" || strings.HasPrefix(arg, "--from=")) {
+			if arg == "--from" && len(args) > 0 {
+				source, args = args[0], args[1:]
+			} else {
+				source = strings.TrimPrefix(arg, "--from=")
+			}
+			if source == "" || strings.HasPrefix(source, "-") {
+				return fmt.Errorf("%s", browserUsage)
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
 			return fmt.Errorf("%s", browserUsage)
 		}
-		source, args = args[1], args[2:]
+		positional = append(positional, arg)
 	}
+	if op == "import" && source == "" {
+		return fmt.Errorf("%s", browserUsage)
+	}
+	args = positional
 	project, page := ".", "about:blank"
-	if op == "open" && (len(args) == 2 || len(args) == 1 && strings.Contains(args[0], "://")) {
+	if op == "open" && (len(args) == 2 || len(args) == 1 && (strings.Contains(args[0], "://") || args[0] == "about:blank")) {
 		page, args = args[len(args)-1], args[:len(args)-1]
 	}
 	if len(args) > 1 {
@@ -45,16 +63,17 @@ func runBrowser(args []string, out io.Writer) error {
 		_, err = fmt.Fprintln(out, ws)
 		return err
 	case "status":
-		dir, size, ws, err := devshot.Status(ctx, project)
+		status, err := devshot.Status(ctx, project)
 		if err != nil {
 			return err
 		}
+		ws := status.Endpoint
 		if ws == "" {
 			ws = "stopped"
 		} else {
 			ws = "running " + ws
 		}
-		_, err = fmt.Fprintf(out, "Profile: %s\nSize: %d bytes\nCDP: %s\n", dir, size, ws)
+		_, err = fmt.Fprintf(out, "Profile: %s\nSize: %d bytes\nCDP: %s\n", status.Dir, status.Size, ws)
 		return err
 	case "import":
 		return devshot.Import(ctx, project, source)

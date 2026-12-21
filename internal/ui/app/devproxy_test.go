@@ -151,11 +151,11 @@ func TestRemoteLocalhostLinkRewrite(t *testing.T) {
 	}
 
 	// 10. Servers view enables Open on remote tabs when proxy is active, disables when off.
-	if sl := u.serverList(&st, &remoteWS); sl.Remote {
+	if sl := u.serverList(&st, &remoteWS, "rp"); sl.Remote {
 		t.Fatal("remote serverList marked Remote=true while dev proxy forwards it")
 	}
 	b.proxyPort = 0
-	if sl := u.serverList(&st, &remoteWS); !sl.Remote {
+	if sl := u.serverList(&st, &remoteWS, "rp"); !sl.Remote {
 		t.Fatal("remote serverList did not mark Remote=true when proxy is off")
 	}
 	opened = nil

@@ -82,3 +82,25 @@ func TestFirefoxImport(t *testing.T) {
 		t.Fatal(err, string(b))
 	}
 }
+
+func TestBrowserArgs(t *testing.T) {
+	home := t.TempDir()
+	t.Chdir(home)
+	t.Setenv("XDG_STATE_HOME", "relative")
+	for _, args := range [][]string{{"status", "-h"}, {"reset", "--help"}, {"open", "--unknown"}, {"import", "--from=chrome", "--bad"}, {"import", "--from", "--help"}} {
+		if err := runBrowser(args, &bytes.Buffer{}); err == nil || err.Error() != browserUsage {
+			t.Error(args, err)
+		}
+	}
+	if err := runBrowser([]string{"open", "about:blank"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "state directory") {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("HOME", home)
+	t.Setenv("LocalAppData", home)
+	for _, args := range [][]string{{"import", "--from=chrome"}, {"import", home, "--from", "chrome"}} {
+		if err := runBrowser(args, &bytes.Buffer{}); !os.IsNotExist(err) {
+			t.Error(args, err)
+		}
+	}
+}

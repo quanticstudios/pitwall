@@ -145,7 +145,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 		t.PRs, t.Open, t.Invalidate = st.PRs, func(target string) { u.openChatTarget(st, id, dir, target) }, u.invalidate
 		t.Run = func(cmd string) { u.runCode(st, id, cmd) }
 		aside := u.chatTools(st, id, t)
-		t.Servers = u.serverList(st, ws)
+		t.Servers = u.serverList(st, ws, id)
 		u.serverStops(gtx, ws.ID, t)
 		if focus {
 			for {

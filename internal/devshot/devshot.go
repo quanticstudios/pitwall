@@ -1,7 +1,5 @@
-// Package devshot loads a page in a headless Chromium-family browser over
-// the Chrome DevTools Protocol and returns a screenshot of it with the
-// errors the page logged while it loaded. Stdlib only: it finds a browser
-// already installed and never downloads one.
+// Package devshot captures pages and console errors over DevTools using an
+// installed Chromium browser. Captures can share a project browser or run headless.
 package devshot
 
 import (
@@ -156,15 +154,11 @@ func headless(ctx context.Context, bin, page, dir string, persistent bool) (Shot
 	bctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	args := slices.Clone(flags)
-	if !persistent {
-		// A temporary profile needs no keyring. D-Bus can otherwise stall startup.
-		args = append(args, "--password-store=basic", "--use-mock-keychain")
-	}
 	cmd := exec.CommandContext(bctx, bin, browserArgs(args, dir, "about:blank")...)
 	childproc.Bound(cmd) // cancel takes its helpers too
 	dieWithParent(cmd)
 	cmd.Stderr = w
-	if socketFits(dir) { // its own temp files go with the profile, even when it is killed
+	if !persistent && socketFits(dir) { // its own temp files go with the profile, even when it is killed
 		cmd.Env = append(os.Environ(), "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
 	}
 	err = cmd.Start()
@@ -185,6 +179,9 @@ func headless(ctx context.Context, bin, page, dir string, persistent bool) (Shot
 		}
 		cancel()
 		<-exited
+		if persistent {
+			clearBrowserLock(dir, cmd.Process.Pid)
+		}
 	}()
 	context.AfterFunc(bctx, func() { r.Close() }) // a helper holding stderr open can't block the read
 	br := bufio.NewReader(r)
@@ -251,7 +248,7 @@ type message struct {
 func drive(ctx context.Context, ws, page string) (Shot, error) {
 	return withBrowser(ctx, ws, func(c *cdp) (Shot, error) {
 		shot, err := c.run(ctx, page, false)
-		writeFrame(c.nc, opText, []byte(`{"id":0,"method":"Browser.close"}`), true)
+		c.write(ctx, []byte(`{"id":0,"method":"Browser.close"}`))
 		return shot, err
 	})
 }
@@ -262,9 +259,6 @@ func withBrowser(ctx context.Context, ws string, fn func(*cdp) (Shot, error)) (S
 		return Shot{}, err
 	}
 	nc.SetDeadline(time.Time{})
-	defer nc.Close()
-	stop := context.AfterFunc(ctx, func() { nc.Close() })
-	defer stop()
 	c := &cdp{nc: nc, msgs: make(chan []byte, 64)}
 	go func() {
 		for {
@@ -299,7 +293,9 @@ func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
 	if shared {
 		defer func() {
 			c.session = ""
-			c.call(ctx, "Target.closeTarget", map[string]string{"targetId": target.TargetID}, nil)
+			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			c.call(cleanup, "Target.closeTarget", map[string]string{"targetId": target.TargetID}, nil)
 		}()
 	}
 	var att struct {
@@ -346,6 +342,27 @@ func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
 	return c.shot, nil
 }
 
+// Interrupt a blocked write without closing the connection needed by Target.closeTarget.
+func (c *cdp) write(ctx context.Context, b []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		c.nc.SetWriteDeadline(time.Now())
+		close(done)
+	})
+	err := writeFrame(c.nc, opText, b, true)
+	if !stop() {
+		<-done
+		c.nc.SetWriteDeadline(time.Time{})
+		if err != nil {
+			return ctx.Err()
+		}
+	}
+	return err
+}
+
 // call sends method to the page's session, once attached, and decodes
 // its result into out, taking the events that come before the answer.
 func (c *cdp) call(ctx context.Context, method string, params, out any) error {
@@ -358,7 +375,7 @@ func (c *cdp) call(ctx context.Context, method string, params, out any) error {
 		m["sessionId"] = c.session
 	}
 	b, _ := json.Marshal(m)
-	if err := writeFrame(c.nc, opText, b, true); err != nil {
+	if err := c.write(ctx, b); err != nil {
 		return err
 	}
 	for {
@@ -374,7 +391,7 @@ func (c *cdp) call(ctx context.Context, method string, params, out any) error {
 				continue
 			}
 			if r.ID != id {
-				c.event(r)
+				c.event(ctx, r)
 				continue
 			}
 			if r.Error != nil {
@@ -406,7 +423,7 @@ func (c *cdp) events(ctx context.Context, d time.Duration, until string) error {
 			if json.Unmarshal(p, &r) != nil {
 				continue
 			}
-			c.event(r)
+			c.event(ctx, r)
 			if until != "" && r.Method == until && r.SessionID == c.session {
 				return nil
 			}
@@ -440,7 +457,7 @@ func (o remoteObject) String() string {
 
 // event notes what went wrong in the page's session, and answers its
 // dialogs.
-func (c *cdp) event(m message) {
+func (c *cdp) event(ctx context.Context, m message) {
 	if m.SessionID != c.session || c.session == "" {
 		return
 	}
@@ -482,7 +499,7 @@ func (c *cdp) event(m message) {
 		}
 		json.Unmarshal(m.Params, &p)
 		b, _ := json.Marshal(map[string]any{"id": c.id.Add(1), "method": "Page.handleJavaScriptDialog", "params": map[string]any{"accept": true}, "sessionId": c.session})
-		writeFrame(c.nc, opText, b, true)
+		c.write(ctx, b)
 		line = "dialog: " + p.Message
 	case "Network.responseReceived":
 		var p struct {

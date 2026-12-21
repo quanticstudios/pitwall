@@ -431,8 +431,9 @@ type Settings struct {
 	// Remote is [remote] resolved.
 	Remote RemoteSettings
 	// Web is [web] resolved.
-	Web               WebSettings
-	PersistentProfile bool
+	Web WebSettings
+	// BrowserPersistentProfile enables per-folder profiles for local captures.
+	BrowserPersistentProfile bool
 	// DevProxy is [dev_proxy] resolved.
 	DevProxy DevProxySettings
 	// Notifications is [notifications] resolved.
@@ -777,7 +778,7 @@ func load(path string, data []byte, err error) (Settings, []Problem, []string) {
 	fi = append(fi, ri...)
 	s.Web, ri = resolveWeb(c.Web)
 	fi = append(fi, ri...)
-	s.PersistentProfile = c.Browser.PersistentProfile == nil || *c.Browser.PersistentProfile
+	s.BrowserPersistentProfile = c.Browser.PersistentProfile == nil || *c.Browser.PersistentProfile
 	s.DevProxy, ri = resolveDevProxy(c.DevProxy)
 	fi = append(fi, ri...)
 	s.Notifications, ri = resolveNotifications(c.Notify)

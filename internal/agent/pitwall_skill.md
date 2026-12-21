@@ -45,6 +45,14 @@ Etiquette:
 - If a send is refused because too many messages went back and forth,
   stop and tell the user.
 
+## Browser profiles
+
+Run `pitwall browser status [dir]` in the local project folder to check for
+a running browser and its DevTools WebSocket URL. Use `pitwall browser open [dir] [url]`
+to open a tab for sign-in or print the URL for an agent. Local clients can
+control the browser through that URL. Use test accounts. Close only tabs
+you opened. Local captures reuse the folder's cookies by default.
+
 ## Starting workers
 
 Workers are pitwall's subagents: tabs the user can watch. When the user

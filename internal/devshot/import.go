@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -43,17 +43,23 @@ func readBookmarks(source string) ([]byte, error) {
 	if source == "firefox" {
 		return firefoxBookmarks()
 	}
-	name, ok := map[string]string{"chrome": "google-chrome", "chromium": "chromium", "edge": "microsoft-edge", "brave": "BraveSoftware/Brave-Browser"}[source]
+	paths, ok := map[string]struct{ unix, mac, windows string }{
+		"chrome":   {"google-chrome", "Google/Chrome", "Google/Chrome"},
+		"chromium": {"chromium", "Chromium", "Chromium"},
+		"edge":     {"microsoft-edge", "Microsoft Edge", "Microsoft/Edge"},
+		"brave":    {"BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser"},
+	}[source]
 	if !ok {
 		return nil, errors.New("unknown browser")
 	}
 	base, err := os.UserConfigDir()
+	name := paths.unix
 	switch runtime.GOOS {
 	case "windows":
 		base, err = os.UserCacheDir()
-		name = map[string]string{"chrome": "Google/Chrome", "chromium": "Chromium", "edge": "Microsoft/Edge", "brave": "BraveSoftware/Brave-Browser"}[source] + "/User Data"
+		name = paths.windows + "/User Data"
 	case "darwin":
-		name = map[string]string{"chrome": "Google/Chrome", "chromium": "Chromium", "edge": "Microsoft Edge", "brave": "BraveSoftware/Brave-Browser"}[source]
+		name = paths.mac
 	}
 	if err != nil {
 		return nil, err
@@ -72,9 +78,23 @@ func firefoxBookmarks() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(home, "Downloads", "bookmarks.json"))
+	downloads, err := os.OpenRoot(filepath.Join(home, "Downloads"))
+	if err != nil {
+		return nil, err
+	}
+	defer downloads.Close()
+	file, err := downloads.Open("bookmarks.json")
 	if err != nil {
 		return nil, fmt.Errorf("save a Firefox JSON bookmark backup as ~/Downloads/bookmarks.json: %w", err)
+	}
+	defer file.Close()
+	const limit = 16 << 20
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > limit {
+		return nil, errors.New("Firefox bookmark backup exceeds 16 MiB")
 	}
 	type node struct {
 		Title, URI string
@@ -87,7 +107,7 @@ func firefoxBookmarks() ([]byte, error) {
 	var links []map[string]string
 	var visit func(node)
 	visit = func(n node) {
-		if u, e := url.Parse(n.URI); e == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") {
+		if webURL(n.URI) {
 			links = append(links, map[string]string{"type": "url", "name": n.Title, "url": n.URI, "id": strconv.Itoa(len(links) + 4)})
 		}
 		for _, child := range n.Children {

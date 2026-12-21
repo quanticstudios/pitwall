@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/childproc"
 	"github.com/quanticstudios/pitwall/internal/config"
 )
 
@@ -52,17 +53,8 @@ func lockProfile(ctx context.Context, project string) (string, *os.File, error) 
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return "", nil, err
 	}
-	for _, path := range []string{root, dir, dir + ".lock"} {
-		fi, e := os.Lstat(path)
-		if os.IsNotExist(e) {
-			continue
-		}
-		if e != nil {
-			return "", nil, e
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return "", nil, fmt.Errorf("refusing symlink %s", path)
-		}
+	if err := checkProfile(dir); err != nil {
+		return "", nil, err
 	}
 	f, err := os.OpenFile(dir+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -86,6 +78,22 @@ func lockProfile(ctx context.Context, project string) (string, *os.File, error) 
 	}
 }
 
+func checkProfile(dir string) error {
+	for _, path := range []string{filepath.Dir(dir), dir, dir + ".lock"} {
+		fi, e := os.Lstat(path)
+		if os.IsNotExist(e) {
+			continue
+		}
+		if e != nil {
+			return e
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing symlink %s", path)
+		}
+	}
+	return nil
+}
+
 func prepare(dir string) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -100,7 +108,11 @@ func endpoint(ctx context.Context, dir string) string {
 		return ""
 	}
 	lines := strings.Fields(string(b))
-	if len(lines) != 2 || !strings.HasPrefix(lines[1], "/devtools/browser/") {
+	if len(lines) != 2 {
+		return ""
+	}
+	id, ok := strings.CutPrefix(lines[1], "/devtools/browser/")
+	if !ok || id == "" || strings.ContainsAny(id, "./?#%\\") {
 		return ""
 	}
 	port, err := strconv.ParseUint(lines[0], 10, 16)
@@ -118,13 +130,22 @@ func endpoint(ctx context.Context, dir string) string {
 	return ws
 }
 
+// ProfileStatus describes a folder’s browser data and live DevTools endpoint.
+type ProfileStatus struct {
+	Dir      string
+	Size     int64
+	Endpoint string
+}
+
 // Status reports the profile's path, size in bytes and live CDP endpoint.
-func Status(ctx context.Context, project string) (string, int64, string, error) {
-	dir, lock, err := lockProfile(ctx, project)
+func Status(ctx context.Context, project string) (ProfileStatus, error) {
+	dir, err := ProfilePath(project)
 	if err != nil {
-		return "", 0, "", err
+		return ProfileStatus{}, err
 	}
-	defer lock.Close()
+	if err := checkProfile(dir); err != nil {
+		return ProfileStatus{}, err
+	}
 	var size int64
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if os.IsNotExist(err) {
@@ -145,7 +166,7 @@ func Status(ctx context.Context, project string) (string, int64, string, error) 
 		}
 		return nil
 	})
-	return dir, size, endpoint(ctx, dir), err
+	return ProfileStatus{Dir: dir, Size: size, Endpoint: endpoint(ctx, dir)}, err
 }
 
 // Reset removes only the selected project's idle profile.
@@ -161,8 +182,8 @@ func Reset(ctx context.Context, project string) error {
 	if endpoint(ctx, dir) != "" {
 		return errors.New("close the project browser before resetting")
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "SingletonLock")); !os.IsNotExist(err) {
-		return errors.New("Chromium still holds the profile lock. Reopen and close the project browser before resetting")
+	if err := browserLock(dir); err != nil {
+		return err
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -173,13 +194,18 @@ func Reset(ctx context.Context, project string) error {
 var openFlags = []string{"--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-background-mode"}
 
 func browserArgs(args []string, dir, page string) []string {
-	return append(args, "--user-data-dir="+dir, "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", page)
+	// Use the same cookie store with and without a desktop keyring.
+	return append(args, "--password-store=basic", "--use-mock-keychain", "--user-data-dir="+dir, "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", page)
+}
+
+func webURL(page string) bool {
+	u, err := url.Parse(page)
+	return err == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https")
 }
 
 // Open opens a foreground tab in a project browser that outlives this command.
 func Open(ctx context.Context, project, page string) (string, error) {
-	u, err := url.Parse(page)
-	if page != "about:blank" && (err != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https") {
+	if page != "about:blank" && !webURL(page) {
 		return "", errors.New("expected an HTTP or HTTPS URL")
 	}
 	dir, lock, err := lockProfile(ctx, project)
@@ -200,24 +226,45 @@ func Open(ctx context.Context, project, page string) (string, error) {
 	if err = prepare(dir); err != nil {
 		return "", err
 	}
-	cmd := exec.Command(bin, browserArgs(slices.Clone(openFlags), dir, page)...)
-	if err = cmd.Start(); err != nil {
+	// Only startup belongs to ctx. Release the Windows job once DevTools answers.
+	cmd := exec.CommandContext(context.Background(), bin, browserArgs(slices.Clone(openFlags), dir, page)...)
+	childproc.Bound(cmd)
+	detach(cmd)
+	var stderr browserStderr
+	cmd.Stderr = &stderr
+	release, err := childproc.Start(cmd)
+	if err != nil {
 		return "", err
 	}
+	defer release()
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	for {
 		select {
 		case <-ctx.Done():
-			cmd.Process.Kill()
+			cmd.Cancel()
 			<-exited
-			return "", ctx.Err()
+			return "", fmt.Errorf("%w: %s", ctx.Err(), strings.TrimSpace(string(stderr)))
 		case err := <-exited:
-			return "", fmt.Errorf("browser exited before DevTools started (%v)", err)
+			if err == nil {
+				err = errors.New("browser exited before DevTools started")
+			}
+			return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(stderr)))
 		case <-time.After(50 * time.Millisecond):
 			if ws := endpoint(ctx, dir); ws != "" {
 				return ws, nil
 			}
 		}
 	}
+}
+
+// Keep only the tail while the browser runs. Wait joins the stderr copier.
+type browserStderr []byte
+
+func (s *browserStderr) Write(b []byte) (int, error) {
+	*s = append(*s, b...)
+	if len(*s) > maxError {
+		*s = (*s)[len(*s)-maxError:]
+	}
+	return len(b), nil
 }

@@ -14,6 +14,14 @@ messages that it answers with messages of its own. pitwall types into an
 agent only when it reports through hooks and sits at its prompt, since
 only then can it tell when the agent is ready and when its turn ends.
 
+## Browser profiles
+
+Run `pitwall browser status [dir]` in the local project folder to check for
+a running browser and its DevTools WebSocket URL. Use `pitwall browser open [dir] [url]`
+to open a tab for sign-in or print the URL for an agent. Local clients can
+control the browser through that URL. Use test accounts. Close only tabs
+you opened. Local captures reuse the folder's cookies by default.
+
 ## Naming a tab
 
 A tab is named by its number in `pitwall ls` (`3` or `#3`), its `id` from
