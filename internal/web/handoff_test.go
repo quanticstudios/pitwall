@@ -2,8 +2,11 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/quanticstudios/pitwall/internal/model"
 )
 
 // fakeHandoff is fakeGit that also serves the worktree commands, and keeps
@@ -57,5 +60,27 @@ func TestHandoffScope(t *testing.T) {
 	defer f.mu.Unlock()
 	if want := map[bool]int{true: 1, false: 0}[cleared]; f.exports != want {
 		t.Fatalf("%d exports reached the daemon, want %d", f.exports, want)
+	}
+}
+
+// TestHandoffProviders: an export of a chat of each provider pitwall runs,
+// an ACP agent's included, validates against the schema (H7).
+func TestHandoffProviders(t *testing.T) {
+	root := loadSchema(t)
+	def := root["$defs"].(schema)["handoffExport"].(schema)
+	for _, p := range append(slices.Clone(model.Agents), "acp:agent") {
+		v := map[string]any{
+			"chat": map[string]any{"sessionId": "chat-1", "dir": "/r", "provider": string(p), "model": "m", "effort": "high",
+				"permissionMode": "default", "title": "t", "pinned": false, "createdAt": "2026-12-21T00:00:00Z", "updatedAt": "2026-12-21T00:00:00Z", "snapshot": map[string]any{}},
+			"git": map[string]any{"format": 1, "objectFormat": "sha1", "capture": "per-file", "branch": "main", "head": "eb7213d2f00d5c0de1a2b3c4d5e6f708192a3b4c",
+				"base": "eb7213d2f00d5c0de1a2b3c4d5e6f708192a3b4c", "bundle": "AA==", "patch": "AA==", "skipped": []any{"x"}, "submodules": []any{"sub"}},
+		}
+		var value any
+		if err := json.Unmarshal(mustJSON(v), &value); err != nil {
+			t.Fatal(err)
+		}
+		if errs := validate(root, def, value, "handoff"); len(errs) != 0 {
+			t.Errorf("%s: %v", p, errs)
+		}
 	}
 }

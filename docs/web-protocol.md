@@ -2579,8 +2579,9 @@ answers `unsupported` and is not in `capabilities`.
   is the chat's whole snapshot (shortened here).
 - `git.bundle` is a git bundle of the commits since `base`: the merge base
   with the branch's upstream, else with origin's default branch, `main` or
-  `master`. With none of those, `base` is left out and the bundle holds the
-  whole history.
+  `master`, always a remote's ref, which the receiving side can fetch. With
+  none of those, `base` is left out and the bundle holds the whole history.
+  Its one ref is `HEAD` at `head`.
 - `git.patch` is every change not committed, untracked files included, as
   a binary diff against `head`, holding the bytes `git add -A` would store:
   pitwall applies git's end-of-line rules (`core.autocrlf`, the `text`,
@@ -2588,8 +2589,10 @@ answers `unsupported` and is not in `capabilities`.
   macOS and Windows. Ignored files stay behind. Both are base64.
 - No program of the repo's runs: pitwall never runs `git add`, reads each
   file through handles without following a link, and builds the patch's
-  tree in an index of its own. It writes nothing in the repo but blobs
-  nothing refers to, which git's gc drops.
+  tree in an index of its own. Git reads a copy of the repo's index, made
+  through the git folder's handle; an index that is not a regular file is
+  read as `head`. The export's blobs and tree go to an object folder of
+  its own, removed afterwards, so it writes nothing in the repo.
 - Submodules keep `head`'s gitlinks and are listed in `submodules`; a
   sparse checkout's absent files are not deletions. Names that are not
   valid UTF-8 keep `head`'s entry and are listed in `skipped`, and so is
@@ -2604,10 +2607,10 @@ answers `unsupported` and is not in `capabilities`.
 | --- | --- |
 | `refused` | no `git.write` scope; the chat is archived, imported, or its tab is not trusted for web access; the repo's git folder is not the one the tab was trusted with; a changed file has a second hard link |
 | `busy` | a turn is running |
-| `invalid` | the repo has no commits; its index is not a regular file |
+| `invalid` | the repo has no commits |
 | `unsupported` | not Linux; a merge, rebase, cherry-pick, revert or bisect in progress, or unmerged files; a shallow repo with no base; a repo that borrows objects through `objects/info/alternates`; a changed file whose attributes ask for a `filter`, `ident` or `working-tree-encoding`, named in the message; two names that are one file |
 | `conflict` | HEAD moved during the export; a file or folder changed while pitwall read it, named; the git folder changed while git ran |
-| `tooLarge` | the bundle and patch, or the changed files read for them, pass 8 MiB; with no base, the message says to push the branch first; git's list of names passes 64 MiB |
+| `tooLarge` | the bundle and patch, or the changed files read for them, pass 8 MiB; with no base, the message says to push the branch first; git's list of names passes 64 MiB; the index passes 1 GiB |
 
 A failing git's own output stays in the daemon's log: it can quote files
 git read.

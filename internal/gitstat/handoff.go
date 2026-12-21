@@ -67,8 +67,9 @@ func refuse(code, format string, a ...any) error {
 }
 
 // exportStep, when set, runs at each step of an export, so tests can
-// change the repo in between: "open" before a name's open, "read" after
-// each read of a file, "attributes" once they are read.
+// change the repo in between: "bundle" before bundle create, "open"
+// before a name's open, "read" after each read of a file, "attributes"
+// once they are read, "tree" once the private index is made.
 var exportStep func(step, name string)
 
 func stepped(step, name string) {
@@ -83,12 +84,26 @@ func stepped(step, name string) {
 // runs through PinnedGit, and pitwall never runs add: it reads each file
 // through handles, without following a link, applies git's end-of-line
 // rules itself, and builds the patch's tree in a private index, so no
-// filter or other program of the repo's runs. It writes nothing in the
-// repo but unreferenced blobs. Bundle and Patch together stay within
-// limit bytes.
+// filter or other program of the repo's runs. Git reads a copy of the
+// index and writes objects to a private folder, so the export writes
+// nothing in the repo. Bundle and Patch together stay within limit bytes.
 func ExportHandoff(ctx context.Context, root *os.Root, r pinned.Repo, limit int) (Handoff, error) {
 	x := &exporter{ctx: ctx, root: root, r: r, dirs: map[string]*os.Root{}}
 	defer x.close()
+	tmp, err := os.MkdirTemp("", "pitwall-handoff-")
+	if err != nil {
+		return Handoff{}, err
+	}
+	defer removeTemp(tmp)
+	if err := os.Mkdir(filepath.Join(tmp, "objects"), 0o700); err != nil {
+		return Handoff{}, err
+	}
+	// why: git writes objects through the repo's objects folder by path, which an agent can point elsewhere; reads go through it as an alternate.
+	x.tmp, x.env = tmp, []string{
+		"GIT_INDEX_FILE=" + filepath.Join(tmp, "index.real"),
+		"GIT_OBJECT_DIRECTORY=" + filepath.Join(tmp, "objects"),
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES=" + quoteAlternate(filepath.Join(r.CommonDir, "objects")),
+	}
 	h, err := x.export(limit)
 	if err != nil && ctx.Err() != nil {
 		return Handoff{}, ctx.Err()
@@ -118,6 +133,8 @@ type exporter struct {
 	root *os.Root
 	r    pinned.Repo
 	dirs map[string]*os.Root // folders opened, by slash path; nil for one that is not there
+	tmp  string              // the private folder: index copy, private index, objects
+	env  []string            // added to every git: the index copy and the private objects
 	of   string              // object format
 	room int                 // bytes of changed files still to read
 
@@ -156,6 +173,9 @@ func (x *exporter) export(limit int) (Handoff, error) {
 	if x.of = h.ObjectFormat; x.of != "sha1" && x.of != "sha256" {
 		return h, refuse("unsupported", "pitwall does not export a repo with object format %s", x.of)
 	}
+	if err := x.copyIndex(head); err != nil {
+		return h, err
+	}
 	if u, err := x.out(nil, "ls-files", "-u", "-z"); err != nil {
 		return h, err
 	} else if u != "" {
@@ -180,6 +200,7 @@ func (x *exporter) export(limit int) (Handoff, error) {
 			return h, refuse("unsupported", "the repo is shallow and its branch has no base here: push the branch first")
 		}
 	}
+	stepped("bundle", "")
 	if h.Head != h.Base {
 		args := []string{"bundle", "create", "--quiet", "-", "HEAD"}
 		if h.Base != "" {
@@ -191,6 +212,10 @@ func (x *exporter) export(limit int) (Handoff, error) {
 		}
 		if err != nil {
 			return h, err
+		}
+		// why: bundle create reads HEAD itself; a move and a move back before the last check would bundle another commit.
+		if bundleHead(h.Bundle) != head {
+			return h, refuse("conflict", "HEAD moved during the export: export again once the chat is idle")
 		}
 	}
 	x.room = limit - len(h.Bundle)
@@ -209,7 +234,9 @@ func (x *exporter) export(limit int) (Handoff, error) {
 	if err != nil {
 		return h, err
 	}
-	if h.Patch, err = x.stream(limit-len(h.Bundle), nil, "diff-tree", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", head, t); err != nil {
+	// why: with an index entry that looks clean, diff reads the work tree's file by path in place of HEAD's blob; no index, no such entry.
+	noIndex := []string{"GIT_INDEX_FILE=" + filepath.Join(x.tmp, "no-index")}
+	if h.Patch, err = x.stream(limit-len(h.Bundle), noIndex, "diff-tree", "-p", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", head, t); err != nil {
 		return h, err
 	}
 	if now, err := x.out(nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
@@ -250,21 +277,80 @@ func (x *exporter) checkState() error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	// why: git opens the index by path and waits on a FIFO; checked here so the export answers at once (a swap after this only makes git wait until the client leaves).
-	if fi, err := gd.Lstat("index"); err == nil && !fi.Mode().IsRegular() {
-		return refuse("invalid", "the repo's index is not a regular file")
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	return nil
+}
+
+// maxIndex bounds the copy of the repo's index.
+var maxIndex int64 = 1 << 30
+
+// copyIndex copies .git/index, read through the git folder's handle without
+// following a link or waiting on a FIFO, to the private folder, where every
+// git reads it: git opens the index by path. An index that is not a
+// regular file is left out and HEAD stands for it.
+func (x *exporter) copyIndex(head string) error {
+	gd, _, err := pinned.Open(x.r.GitDir)
+	if err != nil {
 		return err
+	}
+	defer gd.Close()
+	src, _, _, err := pinned.OpenFile(gd, "index")
+	var pe *pinned.Error
+	switch {
+	case errors.Is(err, fs.ErrNotExist), errors.As(err, &pe) && pe.Code() == "invalid":
+		return x.run(x.ctx, nil, nil, io.Discard, "read-tree", head)
+	case err != nil:
+		return refuse("conflict", "the repo's index changed while pitwall read it")
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(filepath.Join(x.tmp, "index.real"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(dst, io.LimitReader(src, maxIndex+1))
+	if err = errors.Join(err, dst.Close()); err != nil {
+		return err
+	}
+	if n > maxIndex {
+		return refuse("tooLarge", "the repo's index is over %d MiB", maxIndex>>20)
 	}
 	return nil
 }
 
-// base is the ref the bundle starts from: the branch's upstream, else
-// origin's default branch, then main or master, the remote's first, never
-// the branch itself. "" for none.
+// quoteAlternate quotes p as git reads an entry of
+// GIT_ALTERNATE_OBJECT_DIRECTORIES, so a colon in it splits nothing.
+func quoteAlternate(p string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(p) + `"`
+}
+
+// bundleHead is the object ID of the one ref, HEAD, a bundle of HEAD
+// names in its header; "" for any other header.
+func bundleHead(b []byte) string {
+	header, _, ok := bytes.Cut(b, []byte("\n\n"))
+	if !ok {
+		return ""
+	}
+	var refs []string
+	for _, line := range strings.Split(string(header), "\n")[1:] {
+		if !strings.HasPrefix(line, "@") && !strings.HasPrefix(line, "-") {
+			refs = append(refs, line)
+		}
+	}
+	if len(refs) != 1 {
+		return ""
+	}
+	oid, name, _ := strings.Cut(refs[0], " ")
+	if name != "HEAD" {
+		return ""
+	}
+	return oid
+}
+
+// base is the ref the bundle starts from, a remote's, which the receiving
+// side can fetch: the branch's upstream, else origin's default branch,
+// then its main or master. "" for none.
 func (x *exporter) base(branchRef string) (string, error) {
 	if branchRef != "" {
-		if up, err := x.out(nil, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}"); err == nil && up != "" {
+		if up, err := x.out(nil, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "@{upstream}"); err == nil && strings.HasPrefix(up, "refs/remotes/") {
 			return up, nil
 		}
 	}
@@ -277,15 +363,11 @@ func (x *exporter) base(branchRef string) (string, error) {
 		if name == "" {
 			continue
 		}
-		for _, ref := range []string{"refs/remotes/origin/" + name, "refs/heads/" + name} {
-			if ref == branchRef {
-				continue
-			}
-			if _, err := x.out(nil, "rev-parse", "--verify", "--quiet", ref); err == nil {
-				return ref, nil
-			} else if exitCode(err) != 1 || x.ctx.Err() != nil {
-				return "", err
-			}
+		ref := "refs/remotes/origin/" + name
+		if _, err := x.out(nil, "rev-parse", "--verify", "--quiet", ref); err == nil {
+			return ref, nil
+		} else if exitCode(err) != 1 || x.ctx.Err() != nil {
+			return "", err
 		}
 	}
 	return "", nil
@@ -392,7 +474,7 @@ func (x *exporter) changes(tree map[string]headEntry, h *Handoff) ([]change, err
 		}
 	}
 	for name := range tree {
-		if !listed[name] {
+		if !listed[name] && tree[name].mode != "160000" { // a gitlink keeps HEAD's entry, staged removal included
 			changes = append(changes, change{name: name, deleted: true, head: tree[name], inHead: true})
 		}
 	}
@@ -438,6 +520,10 @@ func (x *exporter) read(name string, he headEntry, inHead bool, ids map[pinned.I
 			return nil, refuse("conflict", "%s changed while pitwall read it", name)
 		}
 		defer f.Close()
+		// why: the file Lstat saw can be swapped before the open; mode and size are the opened file's.
+		if fi, err = f.Stat(); err != nil {
+			return nil, err
+		}
 		if other, ok := ids[id]; ok {
 			return nil, refuse("unsupported", "%s and %s are one file, which cannot carry two contents", other, name)
 		}
@@ -634,19 +720,15 @@ func (x *exporter) headHasCRLF(c change) (bool, error) {
 	return !s.binary() && s.crlf > 0, nil
 }
 
-// writeTree writes the changed blobs and builds the patch's tree in a
-// private index under the temp folder, which it removes through its
-// parent's handle.
+// writeTree writes the changed blobs to the private objects and builds
+// the patch's tree in a private index, both under the temp folder, which
+// ExportHandoff removes through its parent's handle.
 func (x *exporter) writeTree(head string, changes []change) (string, error) {
-	tmp, err := os.MkdirTemp("", "pitwall-handoff-")
-	if err != nil {
-		return "", err
-	}
-	defer removeTemp(tmp)
-	env := []string{"GIT_INDEX_FILE=" + filepath.Join(tmp, "index")}
+	env := []string{"GIT_INDEX_FILE=" + filepath.Join(x.tmp, "index")}
 	if err := x.run(x.ctx, env, nil, io.Discard, "read-tree", head); err != nil {
 		return "", err
 	}
+	stepped("tree", "")
 	zero := strings.Repeat("0", len(head))
 	var info bytes.Buffer
 	for _, c := range changes {
@@ -700,7 +782,7 @@ var exportEnv = []string{"GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1"}
 // daemon's log, not to the client: it can quote files git read.
 func (x *exporter) run(ctx context.Context, env []string, in io.Reader, out io.Writer, args ...string) error {
 	cmd := PinnedGit(ctx, x.root, x.r, args...)
-	cmd.Env = append(append(cmd.Env, exportEnv...), env...)
+	cmd.Env = append(append(append(cmd.Env, exportEnv...), x.env...), env...) // exec keeps a variable's last copy, so env overrides x.env
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &limited{w: &stderr, n: 4 << 10}
 	err := cmd.Run()
@@ -726,25 +808,24 @@ func (x *exporter) out(in io.Reader, args ...string) (string, error) {
 var maxListing = 64 << 20
 
 func (x *exporter) outBytes(env []string, in io.Reader, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithCancel(x.ctx)
-	defer cancel()
-	w := &capped{limit: maxListing, cancel: cancel}
-	err := x.run(ctx, env, in, w, args...)
-	if w.full {
-		return nil, refuse("tooLarge", "git %s lists more than %d MiB, more names than pitwall exports", args[0], maxListing>>20)
-	}
-	return w.buf, err
+	return x.capture(maxListing, refuse("tooLarge", "git %s lists more than %d MiB, more names than pitwall exports", args[0], maxListing>>20), env, in, args...)
 }
 
 // stream is git's standard output, at most limit bytes: past them it
 // stops git and answers ErrHandoffSize.
 func (x *exporter) stream(limit int, env []string, args ...string) ([]byte, error) {
+	return x.capture(limit, ErrHandoffSize, env, nil, args...)
+}
+
+// capture is git's standard output, at most limit bytes: past them it
+// stops git and answers over.
+func (x *exporter) capture(limit int, over error, env []string, in io.Reader, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithCancel(x.ctx)
 	defer cancel()
 	w := &capped{limit: limit, cancel: cancel}
-	err := x.run(ctx, env, nil, w, args...)
+	err := x.run(ctx, env, in, w, args...)
 	if w.full {
-		return nil, ErrHandoffSize
+		return nil, over
 	}
 	return w.buf, err
 }

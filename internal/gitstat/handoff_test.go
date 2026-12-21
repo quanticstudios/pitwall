@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The tests of exportHandoff (docs/designs/eng-3894/handoff.md). Each
@@ -369,6 +370,14 @@ func TestExportBasis(t *testing.T) {
 		t.Fatalf("default branch: base %s, want %s", h.Base, base)
 	}
 
+	// why: the receiving side can fetch only what a remote has, so a local main or a local upstream is no base.
+	_, local := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	mustPlain(t, local, "switch", "-q", "-c", "feature")
+	mustPlain(t, local, "branch", "--set-upstream-to=main")
+	if h := mustExport(t, local); h.Base != "" || len(h.Bundle) == 0 {
+		t.Fatalf("local-only main: base %q bundle %d, want no base and the whole history", h.Base, len(h.Bundle))
+	}
+
 	_, lone := exportRepo(t, map[string]string{"a.txt": strings.Repeat("x", 4096)})
 	mustPlain(t, lone, "branch", "-m", "dev")
 	h, err := export(t, lone, 8<<20)
@@ -473,25 +482,42 @@ func TestExportStates(t *testing.T) {
 }
 
 // TestExportIndexNotByPath: .git/index swapped for a symlink to a large
-// file, then a FIFO, answers at once and never blocks; pitwall reads no
-// index itself.
+// file, then a FIFO, before the export or during it: the export answers
+// as for an index at HEAD, never follows the link and never blocks.
 func TestExportIndexNotByPath(t *testing.T) {
 	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	put(t, dir, "a.txt", "two\n")
 	idx := filepath.Join(dir, ".git", "index")
 	big := filepath.Join(t.TempDir(), "big")
 	os.WriteFile(big, bytes.Repeat([]byte("x"), 1<<20), 0o600)
+	unaffected := func(what string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		top, r := pinnedRepo(t, dir)
+		h, err := ExportHandoff(ctx, top, r, 8<<20)
+		if err != nil || !bytes.Contains(h.Patch, []byte("+two")) || bytes.Contains(h.Patch, []byte("xxxx")) {
+			t.Fatalf("%s: %v, patch:\n%s", what, err, h.Patch)
+		}
+	}
 	os.Remove(idx)
 	os.Symlink(big, idx)
-	if _, err := export(t, dir, 8<<20); codeOf(err) != "invalid" {
-		t.Errorf("a symlinked index: %v, want invalid", err)
-	}
+	unaffected("a symlinked index")
 	os.Remove(idx)
 	if err := mkfifo(idx); err != nil {
 		t.Skip("no FIFOs here")
 	}
-	if _, err := export(t, dir, 8<<20); codeOf(err) != "invalid" {
-		t.Errorf("a FIFO index: %v, want invalid", err)
+	unaffected("a FIFO index")
+	os.Remove(idx)
+	mustPlain(t, dir, "read-tree", "HEAD")
+	exportStep = func(step, _ string) {
+		if step == "bundle" {
+			os.Remove(idx)
+			mkfifo(idx)
+		}
 	}
+	t.Cleanup(func() { exportStep = nil })
+	unaffected("a FIFO swapped in during the export")
 }
 
 // TestExportTornFile: a file rewritten during its read is read again;
@@ -537,6 +563,131 @@ func TestExportHeadMoved(t *testing.T) {
 	}
 }
 
+// TestExportBundleIsHead: HEAD moved during bundle create and moved back
+// before the last check answers conflict, never a bundle of another
+// commit than head.
+func TestExportBundleIsHead(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	put(t, dir, "a.txt", "two\n")
+	head := gitIn(t, dir, nil, nil, "rev-parse", "HEAD")
+	exportStep = func(step, _ string) {
+		switch step {
+		case "bundle":
+			mustPlain(t, dir, "commit", "-q", "--allow-empty", "-m", "moved")
+		case "attributes":
+			mustPlain(t, dir, "update-ref", "HEAD", head)
+		}
+	}
+	t.Cleanup(func() { exportStep = nil })
+	if h, err := export(t, dir, 8<<20); codeOf(err) != "conflict" || !strings.Contains(err.Error(), "HEAD moved") {
+		t.Fatalf("export = %v (head %s, bundle heads %q), want conflict: HEAD moved", err, h.Head, h.Bundle)
+	}
+}
+
+// TestExportWritesNoRepoObjects: the blobs and tree the export writes go
+// to a private object folder, so a .git/objects swapped for a link to
+// another folder during the export receives none of them.
+func TestExportWritesNoRepoObjects(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	put(t, dir, "a.txt", "two\n")
+	put(t, dir, "new.txt", "brand new\n")
+	objs := filepath.Join(dir, ".git", "objects")
+	elsewhere := filepath.Join(t.TempDir(), "objects")
+	list := func() []string {
+		var names []string
+		filepath.WalkDir(elsewhere, func(p string, _ os.DirEntry, _ error) error { names = append(names, p); return nil })
+		return names
+	}
+	var before []string
+	exportStep = func(step, _ string) {
+		if step == "attributes" {
+			if err := os.Rename(objs, elsewhere); err != nil {
+				t.Error(err)
+			}
+			os.Symlink(elsewhere, objs)
+			before = list()
+		}
+	}
+	t.Cleanup(func() { exportStep = nil })
+	h := mustExport(t, dir)
+	if after := list(); !slices.Equal(after, before) {
+		t.Fatalf("the export wrote through the redirected objects folder: %v", slices.DeleteFunc(after, func(n string) bool { return slices.Contains(before, n) }))
+	}
+	if !bytes.Contains(h.Patch, []byte("+brand new")) {
+		t.Fatalf("patch:\n%s", h.Patch)
+	}
+}
+
+// TestExportStagedSubmoduleRemoval: a gitlink removed from the index keeps
+// HEAD's entry, as every gitlink does, and stays listed.
+func TestExportStagedSubmoduleRemoval(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	head := gitIn(t, dir, nil, nil, "rev-parse", "HEAD")
+	gitIn(t, dir, nil, nil, "update-index", "--add", "--cacheinfo", "160000,"+head+",sub")
+	mustPlain(t, dir, "commit", "-q", "-m", "gitlink")
+	mustPlain(t, dir, "rm", "-q", "--cached", "sub")
+	put(t, dir, "a.txt", "two\n")
+	h := mustExport(t, dir)
+	if bytes.Contains(h.Patch, []byte("sub")) || !slices.Equal(h.Submodules, []string{"sub"}) {
+		t.Fatalf("submodules %v, patch:\n%s", h.Submodules, h.Patch)
+	}
+}
+
+// TestExportModeFromOpenedFile: the executable bit is the opened file's,
+// so a file swapped between the look and the open is sent with its own
+// mode, never the old file's mode with the new bytes.
+func TestExportModeFromOpenedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no executable bit")
+	}
+	_, dir := exportRepo(t, map[string]string{"run.sh": "old\n"})
+	put(t, dir, "run.sh", "edited\n")
+	exportStep = func(step, name string) {
+		if step == "open" && name == "run.sh" {
+			os.Remove(filepath.Join(dir, "run.sh"))
+			os.WriteFile(filepath.Join(dir, "run.sh"), []byte("#!/bin/sh\n"), 0o755)
+		}
+	}
+	t.Cleanup(func() { exportStep = nil })
+	h := mustExport(t, dir)
+	if !bytes.Contains(h.Patch, []byte("new mode 100755")) || !bytes.Contains(h.Patch, []byte("+#!/bin/sh")) {
+		t.Fatalf("patch:\n%s", h.Patch)
+	}
+}
+
+// TestExportRoundTrip: a fixed fixture gives one tree, checked in, so the
+// macOS and Windows gating jobs can show they give the same. Only kinds
+// every OS writes alike: no executable, no symlink.
+func TestExportRoundTrip(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n", "gone.txt": "bye\n", "keep/b.txt": "b\n"})
+	put(t, dir, "a.txt", "one\ntwo\n")
+	put(t, dir, "bin.dat", "\x00\x01\x02binary\x00")
+	put(t, dir, "new/deep/file.txt", "new\n")
+	os.Remove(filepath.Join(dir, "gone.txt"))
+	const want = "61d4fafa79b829561dd196a0ea848b9d532b62b9"
+	if got := appliedTree(t, dir, mustExport(t, dir)); got != want {
+		t.Fatalf("tree %s, want %s", got, want)
+	}
+}
+
+// TestExportDiffReadsNoWorkTree: the patch's old side is HEAD's blob,
+// never the work tree's file read by path, which git's diff takes in its
+// place when the index says the file is clean.
+func TestExportDiffReadsNoWorkTree(t *testing.T) {
+	_, dir := exportRepo(t, map[string]string{"a.txt": "one\n"})
+	// why: the same size, inode and old mtime, with ctime not trusted, is what an edit within the index's second looks like to git.
+	mustPlain(t, dir, "config", "core.trustctime", "false")
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	a := filepath.Join(dir, "a.txt")
+	os.Chtimes(a, old, old)
+	mustPlain(t, dir, "update-index", "--refresh")
+	put(t, dir, "a.txt", "two\n")
+	os.Chtimes(a, old, old)
+	if h := mustExport(t, dir); !bytes.Contains(h.Patch, []byte("-one")) || !bytes.Contains(h.Patch, []byte("+two")) {
+		t.Fatalf("patch:\n%s", h.Patch)
+	}
+}
+
 // TestExportLeavesCheckout: the index, HEAD, every ref and every file are
 // byte for byte the same after an export, a refused one included, and
 // the temp folder is gone.
@@ -567,7 +718,8 @@ func TestExportLeavesCheckout(t *testing.T) {
 	}
 }
 
-// TestExportCancel: a cancel during the reads ends the export with the
+// TestExportCancel: a cancel at the bundle, during the reads or with the
+// private index made ends the export with the
 // context's error, git gone, temp files gone, handles closed.
 func TestExportCancel(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -579,11 +731,12 @@ func TestExportCancel(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	top, r := pinnedRepo(t, dir)
+	step := ""
 	run := func() error {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		exportStep = func(step, _ string) {
-			if step == "read" {
+		exportStep = func(s, _ string) {
+			if s == step {
 				cancel()
 			}
 		}
@@ -594,9 +747,12 @@ func TestExportCancel(t *testing.T) {
 	run()
 	fds := func() int { e, _ := os.ReadDir("/proc/self/fd"); return len(e) }
 	start := fds()
-	for range 20 {
-		if err := run(); !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled export = %v", err)
+	// why: bundle is git's own run, read is a file's hashing, tree is after the private index is made.
+	for _, step = range []string{"bundle", "read", "tree"} {
+		for range 20 {
+			if err := run(); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled at %s: export = %v", step, err)
+			}
 		}
 	}
 	if got := fds(); got > start {
