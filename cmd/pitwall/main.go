@@ -299,7 +299,7 @@ func main() {
 	case "agents":
 		os.Exit(runAgents(os.Args[2:], os.Stdout, os.Stderr))
 	case "codemode":
-		err = runCodeMode(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		err = runCodeMode(os.Args[2:], os.Stdin, os.Stdout)
 	case "models":
 		os.Exit(runModels(os.Args[2:], os.Stdout, os.Stderr))
 	case "completion":

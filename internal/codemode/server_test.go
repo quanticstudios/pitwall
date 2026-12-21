@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +22,9 @@ func TestMain(m *testing.M) {
 		case "codemode":
 			codemode.Worker(os.Stdin, os.Stdout)
 			os.Exit(0)
+		case "stall":
+			time.Sleep(time.Minute)
+			os.Exit(1)
 		case "fake":
 			dec := json.NewDecoder(os.Stdin)
 			for {
@@ -71,7 +76,7 @@ func TestMain(m *testing.M) {
 				case "tools/call":
 					value := any([]int{1, 2, 3})
 					if q.Params.Name == "read-text" {
-						result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "sample"}}, "isError": q.Params.Arguments.N < 0}
+						result = map[string]any{"structuredContent": nil, "content": []any{map[string]any{"type": "text", "text": "sample"}}, "isError": q.Params.Arguments.N < 0}
 						break
 					}
 					if q.Params.Arguments.N == -3 || q.Params.Arguments.N == -4 {
@@ -112,7 +117,7 @@ func run(t *testing.T, code string, timeout time.Duration) string {
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 `)
 	fmt.Fprintf(&in, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute","arguments":{"code":%q}}}`+"\n", code)
-	err := codemode.Serve(context.Background(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, timeout, &in, &out)
+	err := codemode.Serve(t.Context(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, timeout, &in, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +155,7 @@ func TestLimits(t *testing.T) {
 		{"timeout", `while(true){}`, "Timeout", 200 * time.Millisecond},
 		{"output", `return "x".repeat(65537)`, "OutputLimitExceeded", 5 * time.Second},
 		{"args", `return mcp.math.numbers(null)`, "invalid arguments", 5 * time.Second},
+		{"large args", `return mcp.math.numbers({x:"x".repeat(8388608)})`, "token too long", 15 * time.Second},
 		{"script", `throw new Error("bad input")`, "ScriptError", 5 * time.Second},
 		{"globals", `return [typeof process,typeof require,typeof env,typeof fetch,typeof XMLHttpRequest, typeof readFile].every(x=>x==="undefined")`, `"text":"true"`, 5 * time.Second},
 	} {
@@ -168,7 +174,7 @@ func TestTimeoutDuringCall(t *testing.T) {
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:21}).value"}}}
 `)
 	var out bytes.Buffer
-	err := codemode.Serve(context.Background(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, 2*time.Second, in, &out)
+	err := codemode.Serve(t.Context(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, 2*time.Second, in, &out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,5 +241,22 @@ func TestReconnectAfterDisconnect(t *testing.T) {
 		if len(lines) != 2 || !strings.Contains(lines[1], tc.want) || !strings.Contains(lines[1], `"isError":true`) {
 			t.Error(out.String())
 		}
+	}
+}
+
+func TestStartupDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	servers := map[string]codemode.Server{"slow": {Command: os.Args[0], Args: []string{"stall"}}}
+	err := codemode.Serve(ctx, servers, time.Second, strings.NewReader(""), io.Discard)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected startup deadline, got %v", err)
+	}
+}
+
+func TestLongScriptError(t *testing.T) {
+	got := run(t, `throw new Error("x"+"€".repeat(2000))`, 5*time.Second)
+	if !strings.Contains(got, "ScriptError") || strings.Contains(got, "�") || strings.Contains(got, `\ufffd`) {
+		t.Fatal("expected a script error ending on a rune boundary")
 	}
 }

@@ -49,11 +49,17 @@ func start(ctx context.Context, s Server) (*process, error) {
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		in.Close()
+		cmd.Stdin.(io.Closer).Close()
 		cancel()
 		return nil, err
 	}
 	release, err := childproc.Start(cmd)
 	if err != nil {
+		// Windows can fail to create the job before cmd.Start owns the pipes.
+		in.Close()
+		out.Close()
+		cmd.Stdin.(io.Closer).Close()
+		cmd.Stdout.(io.Closer).Close()
 		cancel()
 		return nil, err
 	}

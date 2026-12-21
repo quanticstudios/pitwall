@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type proxy struct {
@@ -27,7 +28,7 @@ func (p *proxy) connect(lifetime, ctx context.Context, name string) error {
 	tools, err := child.discover(name)
 	if !stop() || err != nil {
 		child.close()
-		if err == nil {
+		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return fmt.Errorf("%s: %w", name, err)
@@ -123,7 +124,13 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 	return lines.Err()
 }
 
-func errorText(msg string) string { return msg[:min(len(msg), 4096)] }
+func errorText(msg string) string {
+	n := min(len(msg), 4096)
+	for n > 0 && n < len(msg) && !utf8.RuneStart(msg[n]) {
+		n--
+	}
+	return msg[:n]
+}
 
 func failure(kind, msg string) object {
 	b, _ := json.Marshal(object{"error": kind, "message": errorText(msg)})
@@ -140,6 +147,7 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 		return failure("InterpreterError", err.Error())
 	}
 	defer w.close()
+	defer w.cancel()
 	enc := json.NewEncoder(w.in)
 	if err = enc.Encode(job{code, p.tools}); err != nil {
 		return failure("InterpreterError", err.Error())
@@ -190,7 +198,7 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 			break
 		}
 		r := message{Text: string(result.StructuredContent)}
-		if r.Text == "" {
+		if r.Text == "" || r.Text == "null" {
 			r.Text = string(result.Content)
 		}
 		if err != nil {
@@ -208,6 +216,9 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 	}
 	if ctx.Err() != nil {
 		return failure("Timeout", "execution deadline exceeded")
+	}
+	if err := w.lines.Err(); err != nil {
+		return failure("InterpreterError", err.Error())
 	}
 	return failure("InterpreterError", "interpreter exited without a result")
 }

@@ -10,9 +10,9 @@ import (
 )
 
 func TestCodeModeHelp(t *testing.T) {
-	var out, stderr bytes.Buffer
-	if err := runCodeMode([]string{"--help"}, nil, &out, &stderr); err != nil || out.Len() != 0 || !strings.Contains(stderr.String(), "-timeout") {
-		t.Fatalf("err=%v stdout=%q stderr=%q", err, out.String(), stderr.String())
+	var out bytes.Buffer
+	if err := runCodeMode([]string{"--help"}, nil, &out); err != nil || !strings.Contains(out.String(), "--timeout") {
+		t.Fatalf("err=%v stdout=%q", err, out.String())
 	}
 }
 
@@ -33,7 +33,7 @@ func TestCodeModeConfig(t *testing.T) {
 		if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := runCodeMode(tc.args, io.NopCloser(strings.NewReader("")), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if err := runCodeMode(tc.args, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v %s: got %v, want %s", tc.args, tc.config, err, tc.want)
 		}
 	}
