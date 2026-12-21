@@ -11,7 +11,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
-func automationsCommand(args []string, out io.Writer) error {
+func automationsCommand(args []string, out, errOut io.Writer) error {
 	list := len(args) == 1 && args[0] == "ls"
 	dry := len(args) == 3 && args[2] == "--dry-run"
 	if !list && ((len(args) != 2 && !dry) || args[0] != "trigger") {
@@ -20,10 +20,12 @@ func automationsCommand(args []string, out io.Writer) error {
 	if list || dry {
 		s, problems := config.Load()
 		for _, p := range problems {
-			if strings.HasPrefix(p.Msg, "automations") {
+			// A problem without a key path is a syntax error that dropped the whole file.
+			path, _, ok := strings.Cut(p.Msg, ": ")
+			if !ok || strings.Contains(path, " ") || strings.HasPrefix(path, "automations") {
 				return fmt.Errorf("check config: %v", p)
 			}
-			fmt.Fprintf(out, "warning: %v\n", p) // another section's problem
+			fmt.Fprintf(errOut, "warning: %v\n", p) // another section's problem
 		}
 		for _, a := range s.Automations {
 			if list || a.Name == args[1] {

@@ -383,7 +383,8 @@ Choose one trigger per name.
   of its prompt and can appear in tab history. The prompt is a command-line
   argument, which other local users can read in the process list. On
   Windows a command line holds about 32,000 characters, so a longer prompt
-  gets `413` and no worker.
+  gets `413` and no worker. An agent installed as a `.cmd` shim runs
+  through `cmd.exe`, which cuts a command line off at 8,191 characters.
 - `event` accepts `pr_failed` when an open PR's checks turn red or a new
   head fails, and `tab_done` when the last running agent finishes a turn.
   A shell or server beside the agent does not hold the tab open.

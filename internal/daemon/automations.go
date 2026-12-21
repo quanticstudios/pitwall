@@ -220,16 +220,25 @@ func (d *Daemon) automationDone(id string, active map[string]string) {
 	}
 }
 
+var evalSymlinks = filepath.EvalSymlinks // swapped by tests
+
 func (d *Daemon) automationEvent(event string, w model.Workspace) {
 	if w.Automation != "" || d.served == nil {
 		return
 	}
-	root := cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path)
-	if real, err := filepath.EvalSymlinks(root); err == nil {
-		root = real // config repos are resolved too
-	}
+	root := ""
 	for _, a := range d.automations.settings.Automations {
-		if a.Enabled && a.Event == event && a.Repo == root {
+		if !a.Enabled || a.Event != event {
+			continue
+		}
+		if root == "" {
+			// Resolve only on a match: this runs under d.mu, and a stalled mount would block it.
+			root = cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path)
+			if real, err := evalSymlinks(root); err == nil {
+				root = real // config repos are resolved too
+			}
+		}
+		if a.Repo == root {
 			d.runAutomation(d.served, a, event, w.Branch, w.SessionID)
 		}
 	}

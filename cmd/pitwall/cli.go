@@ -864,7 +864,7 @@ func sessionCommand(args []string, in *os.File, out, errOut io.Writer) error {
 		return tabCommand(args[1:])
 	}
 	if command == "automations" {
-		return automationsCommand(args[1:], out)
+		return automationsCommand(args[1:], out, errOut)
 	}
 	if command == "queue" {
 		return queueCommand(args[1:], out)
