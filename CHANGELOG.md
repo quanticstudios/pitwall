@@ -37,6 +37,7 @@ takes `--dry-run`.
 - Web protocol, on Linux: `fsListDir`, `fsReadFile` and `fsSearchContent` read a chat's files, and `fsWriteFile` (with `git.write`) writes them, when the chat's tab folder is a repo top you opened on this machine. Paths cannot pass a link, git's folder under any name, the home folder or an account folder, and a hard-linked file is refused. The phone's file viewer passes the same check, so it no longer shows files of a tab a web client or the phone made, or of a folder that is not a repo top. On macOS and Windows the phone shows no files until those platforms pass their file system checks. (ENG-3972)
 - TypeScript clients can use `@pitwall/sdk` to send commands and stream events and chat deltas over WebSocket. (ENG-3986)
 - TypeScript clients can use `@pitwall/sdk` to send commands and stream chat deltas over WebSocket. (ENG-3986)
+- TypeScript clients can use `@pitwall/sdk` to send commands and stream the session list and chat deltas over WebSocket. (ENG-3986)
 
 ## v0.6.5
 

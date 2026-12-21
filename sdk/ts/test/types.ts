@@ -1,6 +1,7 @@
 import { connect, CommandError, ConnectionError } from "@pitwall/sdk";
 import type {
-  CheckpointDiffNumstatResult, Connection, ConnectOptions, Delta, Deltas, Event, Success, Tool,
+  CheckpointDiffNumstatResult, Connection, ConnectOptions, Delta, Deltas, Event, Sessions, SessionsChanged,
+  Success, Tool,
 } from "@pitwall/sdk";
 
 export function openClient(options: ConnectOptions) { return connect(options); }
@@ -8,6 +9,7 @@ declare const options: ConnectOptions;
 await using client: Connection = await openClient(options);
 const changes: AsyncIterable<Deltas> = client.deltas("chat");
 const events: AsyncIterable<Event> = client.events({ session: "main" });
+const list: AsyncIterable<Sessions | SessionsChanged> = client.sessions();
 declare const error: CommandError | ConnectionError;
 if (error instanceof CommandError) error.code.toUpperCase();
 else error.code?.toFixed();
