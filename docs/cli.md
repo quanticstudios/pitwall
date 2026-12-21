@@ -8,7 +8,6 @@ optional name act on the pane's own tab.
 | Command                               | Does                                                          |
 | ------------------------------------- | ------------------------------------------------------------- |
 | `pitwall`                             | Open a window on the most recently used session (starts the daemon if needed) |
-| `pitwall codemode --config FILE [--timeout 30s]` | [Run Code Mode](#code-mode) as an MCP server on stdio |
 | `pitwall -s <name>`                   | Open a window on a session, made if missing                   |
 | `pitwall session ls [--json]`         | List sessions: tabs, agents working and needing you, windows, last used; `*` marks the current one |
 | `pitwall session new [name] [-d] [dir]` | Make a session with a shell in dir and open a window on it; `-d` does not |
@@ -80,6 +79,7 @@ optional name act on the pane's own tab.
 | `pitwall web open`                    | Open the web client (`[web] bundle`) in the default browser, with a link that works once, within a minute (see [Web client](remote.md#web-client)) |
 | `pitwall web token --rotate`          | Give local web clients a new token in `web.json`; the old one stops working at once (see [Web protocol](web-protocol.md#connection)) |
 | `pitwall web token --grant git.write` / `--revoke git.write` | Add a second token to `web.json` that may also commit, push and open pull requests, or take it away (see [Git](web-protocol.md#git)) |
+| `pitwall codemode --config FILE [--timeout 30s]` | [Run Code Mode](#code-mode) as an MCP server on stdio |
 | `pitwall tmux-shim -- <cmd...>` | Run a command with tmux calls mapped to split panes in its tab; see [Claude Code agent teams](usage.md#claude-code-agent-teams) |
 | `pitwall --version`                   | Print the version                                             |
 
@@ -205,7 +205,6 @@ For now chats live in the daemon's memory: a daemon restart closes them and
 their tabs. An older window or CLI, from before chats, does not see chat tabs.
 [managed-sessions.md](managed-sessions.md) is the design.
 
-
 ## Code Mode
 
 Run `pitwall codemode --config /work/upstreams.json` to expose one MCP tool,
@@ -254,7 +253,16 @@ return open.slice(0, 5).map(item => mcp.issues.get({id: item.id}))
 Each script gets a fresh interpreter without filesystem, network or
 process APIs. **Only configure trusted commands.** Upstream commands inherit
 your environment and permissions. A script can use every tool they expose.
-The proxy enforces 50 calls, 65,536 bytes of JSON output and 256 MiB of
-interpreter heap per script.
-Use `--timeout 10s` to change the 30-second deadline. Failures return
-`isError: true` and JSON text with `error` and `message` fields.
+The proxy enforces 50 calls, 65,536 bytes of JSON output, 256 MiB of
+interpreter heap and 64 MiB of interpreter stack per script. On Linux and
+Windows the operating system also refuses the interpreter more than 512 MiB
+beyond its start, so one large allocation fails at once. The interpreter
+starts with an empty environment. Use `--timeout 10s` to change the
+30-second deadline.
+
+A failed script returns `isError: true` and JSON text with `error` and
+`message` fields. A `tools/call` that is not `execute` with a `code` string
+gets JSON-RPC error `-32602` instead. A tool call that fails, including a
+server that cannot be restarted after it exits, throws an error the script
+can catch. A server that fails to start is logged on stderr and left out of
+the catalog; the other servers still work.

@@ -1,12 +1,14 @@
 package codemode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -20,7 +22,7 @@ type proxy struct {
 }
 
 func (p *proxy) connect(lifetime, ctx context.Context, name string) error {
-	child, err := start(lifetime, p.servers[name])
+	child, err := start(lifetime, p.servers[name], os.Stderr, nil)
 	if err != nil {
 		return err
 	}
@@ -50,8 +52,12 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 		startup, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := p.connect(ctx, startup, name)
 		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
-			return err
+			// The other servers stay usable; this one is left out of the catalog.
+			fmt.Fprintf(os.Stderr, "pitwall codemode: %v\n", err)
 		}
 	}
 	lines := scanner(in)
@@ -66,6 +72,9 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 		if err := json.Unmarshal(lines.Bytes(), &q); err != nil && !json.Valid(lines.Bytes()) {
 			reply["error"] = rpcError{-32700, "parse error"}
 		} else if err != nil || q.JSONRPC != "2.0" || q.Method == "" {
+			if err == nil && q.ID != nil {
+				reply["id"] = q.ID
+			}
 			reply["error"] = rpcError{-32600, "invalid request"}
 		} else if q.ID == nil {
 			continue
@@ -124,6 +133,9 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 	return lines.Err()
 }
 
+// oom matches how the Go runtime (or, under -race, TSan) dies at the OS memory limit or the stack cap.
+var oom = regexp.MustCompile(`out of memory|cannot allocate memory|failed to allocate|stack exceeds`)
+
 func errorText(msg string) string {
 	n := min(len(msg), 4096)
 	for n > 0 && n < len(msg) && !utf8.RuneStart(msg[n]) {
@@ -142,7 +154,9 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 	if err != nil {
 		return failure("InterpreterError", err.Error())
 	}
-	w, err := start(ctx, Server{exe, []string{"codemode", "--interpreter"}})
+	var stderr head
+	// The interpreter gets no environment: nothing in it is a script's business.
+	w, err := start(ctx, Server{exe, []string{"codemode", "--interpreter"}}, &stderr, []string{})
 	if err != nil {
 		return failure("InterpreterError", err.Error())
 	}
@@ -164,7 +178,7 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 		}
 		if m.Tool == "" {
 			if m.MemoryLimit {
-				return failure("MemoryLimitExceeded", fmt.Sprintf("maximum %d bytes", maxMemory))
+				return failure("MemoryLimitExceeded", fmt.Sprintf("maximum %d bytes of heap and %d bytes of stack", maxMemory, maxStack))
 			}
 			if m.TooLarge {
 				return failure("OutputLimitExceeded", fmt.Sprintf("maximum %d bytes", maxOutput))
@@ -180,10 +194,10 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 		}
 		if p.children[m.Server] == nil && p.tools[m.Server] != nil {
 			if err := p.connect(lifetime, ctx, m.Server); err != nil {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || enc.Encode(message{Error: err.Error()}) != nil {
 					break
 				}
-				return failure("UpstreamError", err.Error())
+				continue
 			}
 		}
 		child := p.children[m.Server]
@@ -224,5 +238,11 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 	if err := w.lines.Err(); err != nil {
 		return failure("InterpreterError", err.Error())
 	}
-	return failure("InterpreterError", "interpreter exited without a result")
+	// Wait has copied all of stderr once close returns.
+	w.close()
+	if oom.Match(stderr) {
+		return failure("MemoryLimitExceeded", fmt.Sprintf("maximum %d bytes of heap and %d bytes of stack", maxMemory, maxStack))
+	}
+	first, _, _ := bytes.Cut(stderr, []byte("\n"))
+	return failure("InterpreterError", strings.TrimSpace("interpreter exited without a result "+string(first)))
 }

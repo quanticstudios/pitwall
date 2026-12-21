@@ -2,6 +2,7 @@ package codemode
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"runtime/debug"
@@ -16,6 +17,10 @@ import (
 const (
 	maxOutput = 65536
 	maxMemory = 256 << 20
+	maxStack  = 64 << 20
+	// maxMapped bounds what the OS lets the interpreter map past its start,
+	// for a single native allocation the 10 ms heap sampler would miss.
+	maxMapped = 512 << 20
 )
 
 type job struct {
@@ -62,6 +67,9 @@ func Worker(in io.Reader, out io.Writer) {
 	if j.Timeout > 0 {
 		time.AfterFunc(j.Timeout, func() { os.Exit(1) })
 	}
+	limitMemory()
+	// Native recursion (String, JSON.stringify) grows the Go stack, not JS frames.
+	debug.SetMaxStack(maxStack)
 	go watchMemory(send)
 	vm := goja.New()
 	vm.SetParserOptions(parser.WithDisableSourceMaps)
@@ -106,7 +114,11 @@ func Worker(in io.Reader, out io.Writer) {
 		v, err = stringify(goja.Undefined(), v)
 	}
 	if err != nil {
-		send(message{Error: errorText(err.Error())})
+		msg := err.Error()
+		if _, ok := errors.AsType[*goja.StackOverflowError](err); ok {
+			msg = "RangeError: Maximum call stack size exceeded" + msg
+		}
+		send(message{Error: errorText(msg)})
 		return
 	}
 	text := "null"
