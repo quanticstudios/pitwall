@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,30 @@ type automationRunner struct {
 	// d.mu protects reservations, including starts still preparing a worktree.
 	workers map[string]string
 	last    map[string]time.Time
+	// turns holds the panes seen working since the daemon started. A
+	// restart forgets activities, so only these can finish a tab.
+	turns map[string]bool
+	// polled holds the tabs GitHub answered for since the daemon started.
+	polled map[string]bool
+}
+
+func (r *automationRunner) sawTurns(acts []model.Activity) {
+	for _, a := range acts {
+		if a.State == model.StateWorking {
+			if r.turns == nil {
+				r.turns = map[string]bool{}
+			}
+			r.turns[a.PaneID] = true
+		}
+	}
+}
+
+func (r *automationRunner) dropTurns(active map[string]string) {
+	for id := range r.turns {
+		if active[id] == "" {
+			delete(r.turns, id)
+		}
+	}
 }
 
 var errLimited = errors.New("automation is cooling down or at its concurrency limit")
@@ -78,6 +103,9 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 	active := runningPanes(&d.st)
 	counted := map[string]bool{}
 	for _, p := range d.st.Panes {
+		if i := d.activityIndex(p.ID); i >= 0 && d.st.Activities[i].State == model.StateParked {
+			continue // parked after its turn
+		}
 		if active[p.ID] != "" && !counted[p.WorkspaceID] {
 			counted[p.WorkspaceID] = true
 			if w := d.workspace(p.WorkspaceID); w != nil && w.Automation == a.Name && r.workers[w.ID] == "" {
@@ -97,10 +125,16 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 	err = d.newWorkspace(ctx, proto.NewWorkspace{ID: id, Name: taskWorktreeName(a.BranchPrefix, now, id), Root: a.Repo, SessionID: session, Cmd: cmd, Env: vars})
 	d.mu.Lock()
 	delete(r.workers, id)
-	if err != nil && r.last[a.Name] == now {
+	started := d.workspace(id) != nil
+	if !started && r.last[a.Name] == now {
 		delete(r.last, a.Name)
 	}
 	d.mu.Unlock()
+	if started && err != nil {
+		// A warning, such as setup the tab cannot type: the worker runs.
+		log.Printf("automation %s: %q", a.Name, logs.Redact(err.Error()))
+		return nil
+	}
 	return err
 }
 
@@ -140,14 +174,15 @@ func (d *Daemon) automationHooks(ctx context.Context) http.Handler {
 	return mux
 }
 
-// Callers hold d.mu. Only the last running pane can finish a tab.
+// Callers hold d.mu. Only the last running agent, after a turn this daemon
+// saw, can finish a tab; a server or shell beside it does not count.
 func (d *Daemon) automationDone(id string, active map[string]string) {
 	w := d.paneTab(id)
-	if w == nil {
+	if w == nil || !d.automations.turns[id] {
 		return
 	}
 	for _, p := range d.st.Panes {
-		if p.WorkspaceID == w.ID && active[p.ID] != "" {
+		if p.WorkspaceID == w.ID && active[p.ID] != "" && p.Provider != "" && p.Provider != model.ProviderTerminal {
 			return
 		}
 	}
@@ -194,31 +229,71 @@ func (d *Daemon) serveAutomationHooks(ctx context.Context, ln net.Listener) func
 	}
 }
 
+var hookAddr = "127.0.0.1:7391" // tests move it
+
 func (d *Daemon) automationLoop(ctx context.Context) {
-	for _, a := range d.automations.settings.Automations {
-		if a.Enabled && a.Webhook != "" {
-			ln, err := net.Listen("tcp4", "127.0.0.1:7391")
-			if err != nil {
-				log.Printf("automation hooks: %q", logs.Redact(err.Error()))
-				break
-			}
-			stop := d.serveAutomationHooks(ctx, ln)
-			defer stop()
-			break
-		}
-	}
+	logged := false
+	hooks := slices.ContainsFunc(d.automations.settings.Automations, func(a config.Automation) bool { return a.Enabled && a.Webhook != "" })
+	var clock cronClock
+	clock.due(time.Now()) // the start minute is past
 	for {
-		timer := time.NewTimer(time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)))
+		if hooks {
+			// A daemon update hands over live: the old daemon may hold the port for a moment.
+			if ln, err := net.Listen("tcp4", hookAddr); err == nil {
+				hooks = false
+				defer d.serveAutomationHooks(ctx, ln)()
+			} else if !logged {
+				logged = true
+				log.Printf("automation hooks: %q; retrying", logs.Redact(err.Error()))
+			}
+		}
+		next := time.Until(time.Now().Truncate(time.Minute).Add(time.Minute))
+		if hooks {
+			next = min(next, time.Second)
+		}
+		timer := time.NewTimer(next)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
-		case now := <-timer.C:
+		case <-timer.C:
+			// The timer's own time can read a minute early after a clock correction.
+			due := clock.due(time.Now())
 			for _, a := range d.automations.settings.Automations {
-				if a.Enabled && a.Matches(now) {
+				if a.Enabled && slices.ContainsFunc(due, a.Matches) {
 					d.runAutomation(ctx, a, "cron", "", "")
 				}
 			}
 		}
 	}
+}
+
+// cronClock turns timer ticks into the local clock minutes cron checks.
+// Each local minute is checked once: when clocks go back, the repeated
+// hour checks nothing; when they go forward, the skipped minutes are
+// checked late, once. Minutes lost to sleep stay skipped.
+type cronClock struct {
+	last time.Time // latest local minute checked, as UTC
+	off  int       // zone offset at the last tick
+}
+
+func (c *cronClock) due(now time.Time) []time.Time {
+	y, mo, d := now.Date()
+	wall := time.Date(y, mo, d, now.Hour(), now.Minute(), 0, 0, time.UTC)
+	_, off := now.Zone()
+	from := wall
+	if gap := time.Duration(off-c.off) * time.Second; !c.last.IsZero() && gap > 0 && wall.Sub(c.last) <= gap+time.Minute {
+		from = c.last.Add(time.Minute)
+	}
+	c.off = off
+	var out []time.Time
+	for m := from; !m.After(wall); m = m.Add(time.Minute) {
+		if m.After(c.last) {
+			out = append(out, m)
+		}
+	}
+	if len(out) > 0 {
+		c.last = wall
+	}
+	return out
 }

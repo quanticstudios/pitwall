@@ -370,15 +370,22 @@ Choose one trigger per name.
 
 - `cron` uses local minutes, hours, day of month, month and weekday.
   Use numbers, `*`, lists, ranges and steps such as `*/15`. Sunday is 0 or 7.
-  If both day fields specify numbers, either can match. Missed runs stay skipped.
+  If both day fields specify numbers, either can match. Runs missed while
+  the computer sleeps or the daemon is down stay skipped. When clocks go
+  forward, a time they skip runs once at the change; when they go back, a
+  time that repeats runs once, unless the daemon restarts in that hour.
 - `webhook` accepts `POST http://127.0.0.1:7391/api/hooks/build-report`
   for the example above. Set `BUILD_HOOK_TOKEN` in the daemon's environment.
   Send its value in `Authorization: Bearer <token>`. An unset or empty token
-  rejects every request. The body accepts up to 64 KiB of UTF-8 text without
+  rejects every request. While another program holds the port, the daemon
+  retries every second. The body accepts up to 64 KiB of UTF-8 text without
   NUL bytes. Only accept trusted senders. Payloads reach the agent as part
   of its prompt and can appear in tab history.
 - `event` accepts `pr_failed` when an open PR's checks turn red or a new
-  head fails, and `tab_done` when the last running agent reports completion.
+  head fails, and `tab_done` when the last running agent finishes a turn.
+  A shell or server beside the agent does not hold the tab open.
+  A PR already red, or an agent already done, when the daemon starts does
+  not count.
   Events match the repository and use the source session. Automation tabs
   never trigger more automations. Other triggers use the most recent session.
 
@@ -390,7 +397,8 @@ The branch prefix defaults to the automation name.
 
 Workers default to enabled and guarded. Preset guards still apply when
 `guarded = false`. Each automation allows one running worker by default.
-Starts during the cooldown or above the limit are skipped. Cooldown
+A parked worker holds no slot. Starts during the cooldown or above the
+limit are skipped. Cooldown
 defaults to zero and resets on daemon restart.
 
 `pitwall automations ls` lists the file's entries.

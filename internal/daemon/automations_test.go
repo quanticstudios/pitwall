@@ -17,6 +17,7 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	_ "time/tzdata" // Windows CI has no zoneinfo
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -111,12 +112,17 @@ func TestAutomationTabDone(t *testing.T) {
 
 func TestAutomationPRFailed(t *testing.T) {
 	d := automationDaemon(t, "event='pr_failed'")
-	d.o.PR = func(context.Context, string) (*model.PR, error) {
+	red := func(context.Context, string) (*model.PR, error) {
 		return &model.PR{State: model.PROpen, Checks: []model.Check{{State: model.CheckFail}}}, nil
 	}
 	repo := d.automations.settings.Automations[0].Repo
 	must(t, d.handle(t.Context(), proto.NewSession{Cwd: repo, Cmd: []string{"claude", "work"}}))
+	d.o.PR = func(context.Context, string) (*model.PR, error) {
+		return &model.PR{State: model.PROpen, Checks: []model.Check{{State: model.CheckPending}}}, nil
+	}
 	d.pollPRs(t.Context(), time.Now())
+	d.o.PR = red
+	d.pollPRs(t.Context(), time.Now().Add(time.Hour))
 	waitUntil(t, "PR worker", func() bool { return len(d.state().Panes) == 2 })
 	if d.state().Panes[1].Cmd[1] != "pr_failed repo " {
 		t.Fatal(d.state().Panes)
@@ -181,6 +187,7 @@ func TestAutomationFailure(t *testing.T) {
 	}
 	repo := d.automations.settings.Automations[0].Repo
 	must(t, d.handle(t.Context(), proto.NewSession{Cwd: repo, Cmd: []string{"claude", "work"}}))
+	must(t, d.handle(t.Context(), proto.AgentEvent{Pane: d.state().Panes[0].ID, Provider: model.ProviderClaude, Payload: []byte(model.StateWorking)}))
 	buf.Reset()
 	must(t, d.handle(t.Context(), proto.AgentEvent{Pane: d.state().Panes[0].ID, Provider: model.ProviderClaude, Payload: []byte(model.StateCompleted)}))
 	d.worktreeJobs.Wait()
@@ -254,5 +261,169 @@ func TestAutomationCron(t *testing.T) {
 		if panes := d.state().Panes; len(panes) != 1 || panes[0].Cmd[1] != "cron  " {
 			t.Fatal(panes)
 		}
+	})
+}
+
+// A daemon restart forgets PRs, so a PR already red at the first poll is old news.
+func TestAutomationPRFailedAfterRestart(t *testing.T) {
+	d := automationDaemon(t, "event='pr_failed'")
+	d.o.PR = func(context.Context, string) (*model.PR, error) {
+		return &model.PR{State: model.PROpen, Checks: []model.Check{{State: model.CheckFail}}}, nil
+	}
+	must(t, d.handle(t.Context(), proto.NewSession{Cwd: d.automations.settings.Automations[0].Repo, Cmd: []string{"claude", "work"}}))
+	d.pollPRs(t.Context(), time.Now())
+	d.worktreeJobs.Wait()
+	if n := len(d.state().Panes); n != 1 {
+		t.Fatalf("%d panes: a PR red before the restart started a worker", n)
+	}
+}
+
+// After a restart every agent counts as running until it reports, so a
+// resumed agent reporting done without a new turn finished nothing.
+func TestAutomationTabDoneNeedsTurn(t *testing.T) {
+	d := automationDaemon(t, "event='tab_done'")
+	must(t, d.handle(t.Context(), proto.NewSession{Cwd: d.automations.settings.Automations[0].Repo, Cmd: []string{"claude", "work"}}))
+	must(t, d.handle(t.Context(), proto.AgentEvent{Pane: d.state().Panes[0].ID, Provider: model.ProviderClaude, Payload: []byte(model.StateCompleted)}))
+	d.worktreeJobs.Wait()
+	if n := len(d.state().Panes); n != 1 {
+		t.Fatalf("%d panes: a turn the daemon never saw started a worker", n)
+	}
+}
+
+func TestCronDue(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	must(t, err)
+	at := func(y int, mo time.Month, d, h, m int, zone string) time.Time {
+		t.Helper()
+		for _, off := range []time.Duration{0, -time.Hour, time.Hour} { // pick the reading in zone when the hour repeats
+			if v := time.Date(y, mo, d, h, m, 0, 0, berlin).Add(off); v.Hour() == h {
+				if name, _ := v.Zone(); name == zone {
+					return v
+				}
+			}
+		}
+		t.Fatalf("no %d:%02d %s", h, m, zone)
+		return time.Time{}
+	}
+	every := func(spec string) config.Automation {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "c.toml")
+		must(t, os.WriteFile(path, []byte("[automations]\nname='a'\nrepo='"+filepath.ToSlash(dir)+"'\nagent='codex'\nprompt='p'\ncron='"+spec+"'"), 0600))
+		s, p := config.LoadFile(path)
+		if len(p) != 0 {
+			t.Fatal(p)
+		}
+		return s.Automations[0]
+	}
+	nightly := every("30 2 * * *")
+	runs := func(ticks ...time.Time) (n int) {
+		var c cronClock
+		for _, tick := range ticks {
+			if slices.ContainsFunc(c.due(tick), nightly.Matches) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		name  string
+		ticks []time.Time
+		want  int
+	}{
+		{"plain day", []time.Time{at(2026, 6, 1, 2, 29, "CEST"), at(2026, 6, 1, 2, 30, "CEST")}, 1},
+		{"clocks go forward past it", []time.Time{at(2026, 3, 29, 1, 59, "CET"), at(2026, 3, 29, 3, 0, "CEST")}, 1},
+		{"clocks go back over it", []time.Time{at(2026, 10, 25, 2, 30, "CEST"), at(2026, 10, 25, 2, 59, "CEST"), at(2026, 10, 25, 2, 0, "CET"), at(2026, 10, 25, 2, 30, "CET"), at(2026, 10, 25, 3, 0, "CET")}, 1},
+		{"asleep through it", []time.Time{at(2026, 6, 1, 1, 0, "CEST"), at(2026, 6, 1, 4, 0, "CEST")}, 0},
+		{"asleep through the change", []time.Time{at(2026, 3, 28, 23, 0, "CET"), at(2026, 3, 29, 9, 0, "CEST")}, 0},
+		{"same minute twice", []time.Time{at(2026, 6, 1, 2, 30, "CEST"), at(2026, 6, 1, 2, 30, "CEST").Add(30 * time.Second)}, 1},
+	} {
+		if got := runs(tc.ticks...); got != tc.want {
+			t.Errorf("%s: %d runs, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A PR opened since the last poll may already be red: that is news.
+func TestAutomationPRFailedNewPR(t *testing.T) {
+	d := automationDaemon(t, "event='pr_failed'")
+	d.o.PR = func(context.Context, string) (*model.PR, error) { return nil, nil }
+	must(t, d.handle(t.Context(), proto.NewSession{Cwd: d.automations.settings.Automations[0].Repo, Cmd: []string{"claude", "work"}}))
+	d.pollPRs(t.Context(), time.Now())
+	d.o.PR = func(context.Context, string) (*model.PR, error) {
+		return &model.PR{Number: 7, State: model.PROpen, Checks: []model.Check{{State: model.CheckFail}}}, nil
+	}
+	d.pollPRs(t.Context(), time.Now().Add(time.Hour))
+	waitUntil(t, "PR worker", func() bool { return len(d.state().Panes) == 2 })
+}
+
+// A dev server beside the agent is not an agent: the agent's turn finishes the tab.
+func TestAutomationTabDoneBesideServer(t *testing.T) {
+	d := automationDaemon(t, "event='tab_done'")
+	ctx := t.Context()
+	must(t, d.handle(ctx, proto.NewSession{Cwd: d.automations.settings.Automations[0].Repo, Cmd: []string{"npm", "run", "dev"}}))
+	server := d.state().Panes[0]
+	must(t, d.handle(ctx, proto.OpenPane{WorkspaceID: server.WorkspaceID, Target: server.ID, Cmd: []string{"claude", "work"}}))
+	agent := d.state().Panes[1].ID
+	must(t, d.handle(ctx, proto.AgentEvent{Pane: agent, Provider: model.ProviderClaude, Payload: []byte(model.StateWorking)}))
+	must(t, d.handle(ctx, proto.AgentEvent{Pane: agent, Provider: model.ProviderClaude, Payload: []byte(model.StateCompleted)}))
+	d.worktreeJobs.Wait()
+	if n := len(d.state().Panes); n != 3 {
+		t.Fatalf("%d panes: the server held the tab open", n)
+	}
+}
+
+// A parked worker finished its turn; it holds no slot.
+func TestAutomationParkedFreesSlot(t *testing.T) {
+	d := automationDaemon(t, "event='tab_done'")
+	fire := proto.TriggerAutomation{Name: "review"}
+	must(t, d.handle(t.Context(), fire))
+	d.mu.Lock()
+	d.st.Activities = append(d.st.Activities, model.Activity{PaneID: d.st.Panes[0].ID, State: model.StateParked})
+	d.mu.Unlock()
+	if err := d.handle(t.Context(), fire); err != nil {
+		t.Fatalf("parked worker held its slot: %v", err)
+	}
+}
+
+// Worktree setup the tab cannot type is a warning: the worker started, so
+// the cooldown stands.
+func TestAutomationSetupWarning(t *testing.T) {
+	d := automationDaemon(t, "event='tab_done'\ncooldown='1h'\nmax_concurrent=2")
+	d.o.Worktrees = func(string) (config.WorktreeSettings, []config.Problem) {
+		return config.WorktreeSettings{Setup: "make"}, nil
+	}
+	fire := proto.TriggerAutomation{Name: "review"}
+	if err := d.handle(t.Context(), fire); err != nil {
+		t.Fatalf("started worker reported %v", err)
+	}
+	if err := d.handle(t.Context(), fire); err != errLimited || len(d.state().Panes) != 1 {
+		t.Fatalf("cooldown: %v, %d panes", err, len(d.state().Panes))
+	}
+}
+
+// During a live update the old daemon holds the port for a moment.
+func TestAutomationHookPortRetry(t *testing.T) {
+	d := automationDaemon(t, "webhook='build'\nsecret_env='TEST_BUILD_KEY'")
+	t.Setenv("TEST_BUILD_KEY", "token")
+	old, err := net.Listen("tcp4", "127.0.0.1:0")
+	must(t, err)
+	prev := hookAddr
+	hookAddr = old.Addr().String()
+	t.Cleanup(func() { hookAddr = prev })
+	ctx, cancel := context.WithCancel(t.Context())
+	loop := make(chan struct{})
+	go func() { d.automationLoop(ctx); close(loop) }()
+	t.Cleanup(func() { cancel(); <-loop })
+	time.Sleep(100 * time.Millisecond)
+	old.Close()
+	waitUntil(t, "hook listener", func() bool {
+		req, _ := http.NewRequest("POST", "http://"+hookAddr+"/api/hooks/build", nil)
+		req.Header.Set("Authorization", "Bearer token")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusAccepted
 	})
 }
