@@ -25,6 +25,8 @@ import (
 
 // Config is config.toml.
 type Config struct {
+	Automations []AutomationConfig `toml:"automations" doc:"Start workers on a schedule, webhook or daemon event. See docs/config.md."`
+
 	Keys      Keys        `toml:"keys" doc:"Keybindings: a preset, then single actions overriding it. A value is a chord (\"Ctrl+Shift+T\"), an array of chords, or [] to unbind."`
 	Theme     Theme       `toml:"theme" doc:"Colors."`
 	Appear    Appearance  `toml:"appearance" doc:"How the window moves."`
@@ -318,12 +320,13 @@ const (
 
 // Settings is a loaded config with every value filled in.
 type Settings struct {
-	Profiles  map[string]Profile
-	Path      string
-	Keys      *Bindings
-	ThemeName string
-	Theme     Theme  // every color set
-	ThemeFile string // the custom theme file, "" for a built-in
+	Automations []Automation
+	Profiles    map[string]Profile
+	Path        string
+	Keys        *Bindings
+	ThemeName   string
+	Theme       Theme  // every color set
+	ThemeFile   string // the custom theme file, "" for a built-in
 	// OmarchyTheme is the name of the Omarchy theme the omarchy theme
 	// read, such as "Tokyo Night"; "" for any other theme.
 	OmarchyTheme string
@@ -807,6 +810,8 @@ func load(path string, data []byte, err error) (Settings, []Problem, []string) {
 	fi = append(fi, ai...)
 	s.Models, ai = resolveModels(c.Models)
 	fi = append(fi, ai...)
+	s.Automations, ai = resolveAutomations(c.Automations, s)
+	fi = append(fi, ai...)
 	s.Fleet, ai = resolveFleet(c.Fleet, s.Presets)
 	fi = append(fi, ai...)
 	s.Council, ai = resolveCouncil(c.Council, s.Presets)
@@ -973,7 +978,20 @@ func parse(file string, data []byte, v any, renamed *[]issue) []Problem {
 		}
 	}
 	var issues []issue
+	if _, configFile := v.(*Config); configFile {
+		if one, ok := m["automations"].(map[string]any); ok {
+			m["automations"] = []map[string]any{one}
+		}
+	}
 	decode(m, reflect.ValueOf(v).Elem(), "", &issues)
+	// A malformed enabled flag must never default to an unattended start.
+	if c, ok := v.(*Config); ok {
+		for _, i := range issues {
+			if strings.HasPrefix(i.path, "automations.") {
+				c.Automations = nil
+			}
+		}
+	}
 	return locate(file, data, issues)
 }
 

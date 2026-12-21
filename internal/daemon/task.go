@@ -322,6 +322,9 @@ func (d *Daemon) pumpQueue(now time.Time) bool {
 	for id, s := range q.running {
 		if _, ok := active[id]; !ok {
 			q.freed[s]++
+			if len(d.automations.settings.Automations) > 0 {
+				d.automationDone(id, active)
+			}
 		}
 	}
 	q.running = active

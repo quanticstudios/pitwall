@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
+- Start guarded worktree workers on a schedule, from a local webhook, when PR checks fail or when a tab finishes. See `pitwall automations ls` and [configuration](docs/config.md#automations). (ENG-3987)
 
 ## v0.6.5
 

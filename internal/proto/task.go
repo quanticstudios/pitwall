@@ -28,8 +28,11 @@ type DropTask struct {
 	Start bool
 }
 
+type TriggerAutomation struct{ Name string }
+
 func init() {
-	Messages = append(Messages, NewTask{}, DropTask{})
+	Messages = append(Messages, NewTask{}, DropTask{}, TriggerAutomation{})
 	gob.Register(NewTask{}) // as in appearance.go
 	gob.Register(DropTask{})
+	gob.Register(TriggerAutomation{})
 }
