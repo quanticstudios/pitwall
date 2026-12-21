@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -190,7 +191,11 @@ func refsDaemon(t *testing.T, repo, wt string) *Daemon {
 // or deletes, and a worktree's checkout in a repo whose path holds glob
 // characters.
 func TestWebRefsChangedEdges(t *testing.T) {
-	repo, wt := refsRepo(t, filepath.Join(t.TempDir(), "a[b]*"))
+	name := "a[b]*"
+	if runtime.GOOS == "windows" {
+		name = "a[b]"
+	}
+	repo, wt := refsRepo(t, filepath.Join(t.TempDir(), name))
 	d := refsDaemon(t, repo, wt)
 	c, _ := dialWebHello(t, webOn(t, d), "refs", webToken, "sidebarState", "refsChanged")
 	defer checkSidebarFrames(t, c)
