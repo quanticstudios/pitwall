@@ -2717,7 +2717,8 @@ its own; one whose folder is exactly a trusted tab's is served as that
 repo. "Allow web access" in a tab's menu trusts its current folder again
 after a restart dropped its trust. The phone's `/api/file` passes the same
 gate and the same rules, so a tab without trust shows no files there
-either, and on macOS and Windows it shows none.
+either, and on macOS and Windows it shows none. Its refusal carries the
+same code in an `X-Pitwall-Code` header.
 
 Paths are slash-separated and relative to the repo top, at most 4096
 bytes. Each element is opened through the one before it and must be
@@ -2739,7 +2740,7 @@ and Windows device names (`CON`, `NUL`, `COM1`, `LPT1`, ...) with
 | `refused` | `fsWriteFile` without the `git.write` scope. |
 | `unsupported` | The file system gives no stable file identity (no birth time: NFS, many FUSE file systems), or the OS is not served. |
 | `tooLarge` | `fsReadFile` of a file over 1 MiB, or `fsWriteFile` of text over 1 MiB. |
-| `conflict` | The file changed while pitwall read it, a folder went away while it listed it, or a path changed while pitwall opened it. |
+| `conflict` | The file changed while pitwall read it, a folder went away while it listed it, a path changed while pitwall opened it, or `fsWriteFile`'s file or its temporary file was replaced before the commit point. |
 | `busy` | 8 workspace commands are running, or the daemon is out of file handles or memory. |
 
 `fsListDir` answers `entries` (name, kind `file`, `directory`, `symlink`
@@ -2767,10 +2768,11 @@ past it `truncatedBy` is `entries`, and past 100,000 names read it is
 in the files git lists below `path`: tracked files, and on Linux
 untracked files git does not ignore (`untrackedSearched` says which). Each
 listed name is opened under the rules above; one that fails is counted in
-`skipped`, and its name is never sent. A bound answers `ok` with what was
+`skipped`, and its name is never sent. If git fails, the `provider` error
+gives its exit status, never its text, which can name another tree's files. A bound answers `ok` with what was
 found, `truncated: true` and `truncatedBy`: `files` (20,000 listed),
 `bytes` (64 MiB read), `matches` (`limit`, 100 by default, at most 1000),
-`reply` (2 MiB of matches), `deadline` (10 s) or `memory` (git's listing
+`reply` (the whole reply at 2 MiB encoded), `deadline` (10 s) or `memory` (git's listing
 over 2 GiB). If the connection closes, the search stops and sends nothing.
 
 ```json
@@ -2782,9 +2784,12 @@ over 2 GiB). If the connection closes, the search stops and sends nothing.
 ```
 
 `fsWriteFile` makes missing folders and writes `text` to a temporary file
-in the file's folder, flushes it, and renames it over the file, which
-keeps its mode. The rename is the commit point: `ok` means the bytes
-survive a daemon restart. If the folder's entry could not be flushed
+in the file's folder, flushes it, and puts it at the file's name, which
+keeps its mode, in one atomic step: an exchange with the old file, or a
+rename that never replaces for a new one. That step is the commit point:
+`ok` means the bytes survive a daemon restart. Both files are checked by
+identity around it, so a symlink or another file put at `path`, or at
+the temporary name, meanwhile answers `conflict` and stays as it is. If the folder's entry could not be flushed
 after it, the result is still `ok`, with a `warning`. An existing file at
 `path` must be a regular file with one link.
 

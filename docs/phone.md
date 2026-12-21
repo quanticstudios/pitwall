@@ -729,17 +729,19 @@ then to the chat. Other links are copied, as before.
 The app asks the computer for the file with `GET /api/file?tab=&path=`
 and its device token. pitwall reads a relative path from the folder the
 tab's agent works in, `~/` from your home folder, and opens it only
-inside the tab's repo, or the tab's folder outside a repo. It serves
+inside the tab's repo. It serves
 `.md` and `.markdown` files, and PNG, JPEG, GIF, WebP and SVG images
-checked by their content, up to 10 MiB each. It opens them through
-[`os.OpenRoot`](https://pkg.go.dev/os#OpenRoot), so neither `..` nor a
-symlink, including an absolute one inside the repo, reaches a file
-outside it, and it refuses anything but a regular file. A symlink must
-end at a file of the same kind, so `notes.md -> secret.txt` is refused
-and `CLAUDE.md -> AGENTS.md` reads `AGENTS.md`. A file with a second hard
-link is refused, as that link can be outside the repo. pitwall notes which
-folder the phone's first read found; if that folder, or one above it, is
-replaced by another one after that, reads fail until the tab is closed. An SVG gets the reader's checks before it is sent: no
+checked by their content, up to 10 MiB each. It opens them through the
+gate the web protocol's [workspace files](web-protocol.md#workspace-files)
+use, on Linux only in this release: the tab must be trusted, a repo top
+you opened on the machine, and each folder on the way is opened by
+identity, so neither `..` nor a symlink on the path, git's folder, the
+home folder or an account folder is passed. A symlink at the end must be
+relative, stay inside the repo and end at a file of the same kind, so
+`notes.md -> secret.txt` is refused and `CLAUDE.md -> AGENTS.md` reads
+`AGENTS.md`. A file with a second hard link is refused, as that link can
+be outside the repo. A refusal says why, with the web protocol's code in
+an `X-Pitwall-Code` header. An SVG gets the reader's checks before it is sent: no
 `<use>`, at most 64 levels deep and 20,000 elements. Images from the
 web load on the phone, by the reader's rules. A computer running an older
 pitwall serves no files, and the app leaves paths as plain text.
