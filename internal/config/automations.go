@@ -95,6 +95,9 @@ func resolveAutomations(rows []AutomationConfig, s Settings) ([]Automation, []is
 			continue
 		}
 		a.Repo = filepath.Clean(a.Repo)
+		if real, err := filepath.EvalSymlinks(a.Repo); err == nil {
+			a.Repo = real // git roots, which events match, resolve symlinks
+		}
 		out = append(out, a)
 	}
 	return out, issues
