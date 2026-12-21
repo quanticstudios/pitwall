@@ -16,6 +16,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ports"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -285,5 +286,27 @@ func TestSuggestRetry(t *testing.T) {
 	}
 	if got := sentOf[proto.ChatSuggest](b2.FakeBackend); len(got) != 1 {
 		t.Fatalf("an answered turn asked %d times", len(got))
+	}
+}
+
+func TestServerListProfileDir(t *testing.T) {
+	host := ""
+	u := &ui{b: &remoteDevBackend{FakeBackend: NewFakeBackend(), proxyPort: 7778, hostOf: func(string) string { return host }}}
+	ws := model.Workspace{ID: "w", Path: "/start", ActiveTab: "t", Tabs: []model.Tab{{ID: "t", Layout: layout.Leaf("p")}}}
+	st := model.State{Panes: []model.Pane{{ID: "p", Cwd: "/project"}}}
+	if got := u.serverList(&st, &ws, "").ProfileDir; got != "" {
+		t.Fatal(got)
+	}
+	u.cfg.BrowserPersistentProfile = true
+	if got := u.serverList(&st, &ws, "").ProfileDir; got != "/project" {
+		t.Fatal(got)
+	}
+	st.Panes = append(st.Panes, model.Pane{ID: "other", Cwd: "/split"})
+	if got := u.serverList(&st, &ws, "other").ProfileDir; got != "/split" {
+		t.Fatal(got)
+	}
+	host = "box"
+	if got := u.serverList(&st, &ws, ""); got.Remote || got.ProfileDir != "" {
+		t.Fatal(got)
 	}
 }

@@ -145,7 +145,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 		t.PRs, t.Open, t.Invalidate = st.PRs, func(target string) { u.openChatTarget(st, id, dir, target) }, u.invalidate
 		t.Run = func(cmd string) { u.runCode(st, id, cmd) }
 		aside := u.chatTools(st, id, t)
-		t.Servers = u.serverList(st, ws)
+		t.Servers = u.serverList(st, ws, id)
 		u.serverStops(gtx, ws.ID, t)
 		if focus {
 			for {
@@ -248,7 +248,7 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 					t.ServerCaptured(a.PID, a.Port, "Update the daemon to send images")
 					continue
 				}
-				u.startCapture(id, a, u.prepareRemoteURL(st, ws.ID, "", a.Capture))
+				u.startCapture(id, a, u.prepareRemoteURL(st, ws.ID, "", a.Capture), t.Servers.ProfileDir)
 				continue
 			}
 			u.send(proto.ServerStop{Workspace: ws.ID, PID: a.PID, Port: a.Port, Force: a.Force})

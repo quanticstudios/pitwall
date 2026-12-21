@@ -6,6 +6,7 @@
 | Saved tab backups   | `state.json.prev`, `state.json.bad-<time>` and `state.json.restored-<time>` next to it |
 | Saved tab snapshots | `~/.local/state/pitwall/snapshots/state-<time>.json`, the newest 48 (`pitwall snapshots`) |
 | Saved pane history  | `~/.local/state/pitwall/history/<sha256>.gz`, shared by `state.json`, its backups and its snapshots |
+| Browser profiles    | `~/.local/state/pitwall/browser/<sha256>/` holds cookies and site data for each local folder. Use [`pitwall browser reset`](cli.md#browser-profiles) to delete a profile. |
 | Logs                | `~/.local/state/pitwall/gui.log`, `daemon.log` and `crash.log` (`pitwall logs`) |
 | Agent errors log    | `~/.local/state/pitwall/errors.jsonl` (Settings, Agent errors) |
 | Timing log          | `~/.local/state/pitwall/timing.jsonl` (Settings, Timing)      |
