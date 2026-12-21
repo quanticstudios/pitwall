@@ -116,6 +116,9 @@ func CaptureProject(ctx context.Context, page, project string) (Shot, error) {
 	if bin == "" {
 		return Shot{}, ErrNoBrowser
 	}
+	if _, err := os.Stat(project); project != "" && os.IsNotExist(err) {
+		project = "" // a removed worktree has no profile to reuse
+	}
 	if project != "" {
 		dir, lock, err := lockProfile(ctx, project)
 		if err != nil {
@@ -330,6 +333,15 @@ func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
 	}
 	var pic struct {
 		Data string `json:"data"`
+	}
+	if shared { // a visible browser draws no frames for a background tab, so the screenshot would wait forever
+		session := c.session
+		c.session = ""
+		err := c.call(ctx, "Target.activateTarget", map[string]string{"targetId": target.TargetID}, nil)
+		c.session = session
+		if err != nil {
+			return Shot{}, err
+		}
 	}
 	if err := c.call(ctx, "Page.captureScreenshot", map[string]any{"format": "png"}, &pic); err != nil {
 		return Shot{}, err
