@@ -323,3 +323,16 @@ test("sessions yields the list and its changes, resubscribes on reconnect and un
   assert.equal(replacement.sent.at(-1).type, "unsubscribeSessions");
   client.close();
 });
+
+test("a delta from another deltaVersion ends the stream and unsubscribes", async () => {
+  const client = await openClient(true);
+  const socket = Socket.current;
+  const changes = client.deltas("chat")[Symbol.asyncIterator]();
+  socket.receive({ type: "result", id: socket.sent.at(-1).id, ok: true });
+  socket.receive({ type: "deltas", sessionId: "chat", deltas: [
+    { type: "live", sessionId: "chat", seq: 7, version: 2, revision: 1, updatedAt: "2026-12-01T10:00:00Z", live: [] },
+  ] });
+  await assert.rejects(changes.next(), /delta version 2, expected 1/);
+  assert.equal(socket.sent.at(-1).type, "unsubscribe");
+  client.close();
+});
