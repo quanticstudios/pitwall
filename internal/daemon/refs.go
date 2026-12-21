@@ -51,8 +51,10 @@ func (d *Daemon) refsLoop(ctx context.Context, every time.Duration) {
 		}
 		var moved []string // chats
 		for common, chats := range repos {
+			// A repo's first read pushes too: a client may have read its
+			// branches since the chat came, before this read.
 			sum := refsPrint(common)
-			if last, ok := prints[common]; ok && last != sum {
+			if last, ok := prints[common]; !ok || last != sum {
 				moved = append(moved, chats...)
 			}
 			prints[common] = sum
@@ -132,7 +134,8 @@ func realPath(p string) string {
 }
 
 // refsPrint sums what common's branches and checkouts are now: each
-// checkout's HEAD, packed-refs, the reftable list and every loose branch.
+// checkout's HEAD, packed-refs, the reftable list and every loose local
+// and remote branch.
 func refsPrint(common string) string {
 	h := sha256.New()
 	add := func(name string) {
@@ -144,15 +147,17 @@ func refsPrint(common string) string {
 	add(filepath.Join(common, "HEAD"))
 	add(filepath.Join(common, "packed-refs"))
 	add(filepath.Join(common, "reftable", "tables.list"))
-	heads, _ := filepath.Glob(filepath.Join(common, "worktrees", "*", "HEAD"))
-	for _, head := range heads {
-		add(head)
+	wts, _ := os.ReadDir(filepath.Join(common, "worktrees")) // not Glob: common may hold [ or *
+	for _, wt := range wts {
+		add(filepath.Join(common, "worktrees", wt.Name(), "HEAD"))
 	}
-	filepath.WalkDir(filepath.Join(common, "refs", "heads"), func(p string, e fs.DirEntry, err error) error {
-		if err == nil && !e.IsDir() && !strings.HasSuffix(p, ".lock") { // a ref mid-update
-			add(p)
-		}
-		return nil
-	})
+	for _, kind := range []string{"heads", "remotes"} { // what listRefs lists
+		filepath.WalkDir(filepath.Join(common, "refs", kind), func(p string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() && !strings.HasSuffix(p, ".lock") { // a ref mid-update
+				add(p)
+			}
+			return nil
+		})
+	}
 	return string(h.Sum(nil))
 }

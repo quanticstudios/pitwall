@@ -8850,7 +8850,7 @@
       "additionalProperties": false
     },
     "refsChanged": {
-      "description": "A branch in the chat's repo was made, deleted or moved, or a checkout switched: re-read the refs. Sent to clients whose hello has sidebarState and refsChanged.",
+      "description": "A local or remote branch in the chat's repo was made, deleted or moved, a checkout switched, or the daemon read the repo for the first time: re-read the refs. Sent to clients whose hello has sidebarState and refsChanged.",
       "type": "object",
       "required": [
         "type",
