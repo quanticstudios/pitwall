@@ -511,6 +511,28 @@ func TestAutomationSymlinkRepo(t *testing.T) {
 	}
 }
 
+// A tab event no enabled automation listens for touches no filesystem: it
+// runs under d.mu, so a stalled mount would block the whole daemon.
+func TestAutomationEventNoMatchNoResolve(t *testing.T) {
+	d := automationDaemon(t, "event='pr_failed'")
+	calls := 0
+	evalSymlinks = func(p string) (string, error) { calls++; return p, nil }
+	t.Cleanup(func() { evalSymlinks = filepath.EvalSymlinks })
+	d.mu.Lock()
+	d.automationEvent("tab_done", model.Workspace{Path: t.TempDir()})
+	d.mu.Unlock()
+	if calls != 0 {
+		t.Fatalf("resolved %d times with no matching automation", calls)
+	}
+	d.mu.Lock()
+	d.automationEvent("pr_failed", model.Workspace{Path: t.TempDir()})
+	d.mu.Unlock()
+	d.worktreeJobs.Wait()
+	if calls != 1 {
+		t.Fatalf("resolved %d times for a matching event, want 1", calls)
+	}
+}
+
 // A restart keeps a resumed worker's finished turn, so a finished Claude or
 // Codex worker frees its slot; one restarted mid-turn still holds it.
 func TestAutomationResumedWorkerSlot(t *testing.T) {
