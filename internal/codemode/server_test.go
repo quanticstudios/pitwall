@@ -1,0 +1,262 @@
+package codemode_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/codemode"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "codemode":
+			codemode.Worker(os.Stdin, os.Stdout)
+			os.Exit(0)
+		case "stall":
+			time.Sleep(time.Minute)
+			os.Exit(1)
+		case "fake":
+			dec := json.NewDecoder(os.Stdin)
+			for {
+				var q struct {
+					ID     int
+					Method string
+					Params struct {
+						Cursor    string
+						Name      string
+						Arguments struct{ N int }
+					}
+				}
+				if dec.Decode(&q) != nil {
+					os.WriteFile(os.Args[2], nil, 0600)
+					os.Exit(0)
+				}
+				var result any
+				switch q.Method {
+				case "initialize":
+					if _, err := os.Stat(os.Args[2] + ".offline"); err == nil {
+						os.Exit(1)
+					}
+					result = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}}
+				case "notifications/initialized":
+					continue
+				case "tools/list":
+					if _, err := os.Stat(os.Args[2] + ".removed"); err == nil {
+						result = json.RawMessage(`{"tools":[]}`)
+						break
+					}
+					if q.Params.Cursor == "second" {
+						result = json.RawMessage(`{"tools":[{"name":"read-text","inputSchema":{"type":"object","properties":{"line-ids":{"type":"array","items":{"type":"integer"}},"n":{"type":"number"}}}}]}`)
+						break
+					}
+					fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}
+{"jsonrpc":"2.0","method":"ping","id":"ping"}
+{"jsonrpc":"2.0","method":"roots/list","id":"roots"}`)
+					for _, id := range []string{"ping", "roots"} {
+						var reply struct {
+							ID     string
+							Result json.RawMessage
+							Error  struct{ Code int }
+						}
+						if dec.Decode(&reply) != nil || reply.ID != id || (id == "ping" && string(reply.Result) != "{}") || (id == "roots" && reply.Error.Code != -32601) {
+							os.Exit(1)
+						}
+					}
+					result = json.RawMessage(`{"nextCursor":"second","tools":[{"name":"numbers","inputSchema":{"type":"object"}},{"name":"double","inputSchema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}}]}`)
+				case "tools/call":
+					value := any([]int{1, 2, 3})
+					if q.Params.Name == "read-text" {
+						result = map[string]any{"structuredContent": nil, "content": []any{map[string]any{"type": "text", "text": "sample"}}, "isError": q.Params.Arguments.N < 0}
+						break
+					}
+					if q.Params.Arguments.N == -3 || q.Params.Arguments.N == -4 {
+						suffix := ".offline"
+						if q.Params.Arguments.N == -4 {
+							suffix = ".removed"
+						}
+						if os.WriteFile(os.Args[2]+suffix, nil, 0600) != nil {
+							os.Exit(1)
+						}
+						os.Exit(0)
+					}
+					if q.Params.Arguments.N == -2 {
+						q.ID++
+					}
+					if q.Params.Name == "double" {
+						if q.Params.Arguments.N == -1 {
+							os.WriteFile(os.Args[2]+".blocked", nil, 0600)
+							time.Sleep(time.Minute)
+						}
+						value = q.Params.Arguments.N * 2
+					}
+					result = map[string]any{"structuredContent": map[string]any{"value": value}, "content": []any{}}
+				}
+				json.NewEncoder(os.Stdout).Encode(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": result})
+			}
+		}
+	}
+	os.Exit(m.Run())
+}
+
+func run(t *testing.T, code string, timeout time.Duration) string {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), "closed")
+	var in, out bytes.Buffer
+	in.WriteString(`{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+`)
+	fmt.Fprintf(&in, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"execute","arguments":{"code":%q}}}`+"\n", code)
+	err := codemode.Serve(t.Context(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, timeout, &in, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `"id":"a"`) || !strings.Contains(lines[1], "mcp.math.double") || !strings.Contains(lines[1], "n: number") {
+		t.Fatal(out.String())
+	}
+	var list struct {
+		Result struct {
+			Tools []struct{ Description string }
+		}
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &list); err != nil || len(list.Result.Tools) != 1 || !strings.Contains(list.Result.Tools[0].Description, `mcp.math["read-text"](args: {"line-ids"?: number[], n?: number}): unknown`) {
+		t.Fatal(lines[1])
+	}
+	return lines[2]
+}
+
+func TestChain(t *testing.T) {
+	got := run(t, `return mcp.math.numbers().value.filter(n=>n>1).map(n=>mcp.math.double({n}).value)`, 5*time.Second)
+	if !strings.Contains(got, `"text":"[4,6]"`) {
+		t.Fatal(got)
+	}
+}
+
+func TestLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name, code, want string
+		timeout          time.Duration
+	}{
+		{"calls", `try { for(let i=0;i<51;i++) mcp.math.numbers() } catch(e) {} return true`, "ToolCallLimitExceeded", 5 * time.Second},
+		{"timeout", `while(true){}`, "Timeout", 200 * time.Millisecond},
+		{"output", `return "x".repeat(65537)`, "OutputLimitExceeded", 5 * time.Second},
+		{"args", `return mcp.math.numbers(null)`, "invalid arguments", 5 * time.Second},
+		{"large args", `return mcp.math.numbers({x:"x".repeat(8388608)})`, "token too long", 15 * time.Second},
+		{"script", `throw new Error("bad input")`, "ScriptError", 5 * time.Second},
+		{"globals", `return [typeof process,typeof require,typeof env,typeof fetch,typeof XMLHttpRequest, typeof readFile].every(x=>x==="undefined")`, `"text":"true"`, 5 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := run(t, tc.code, tc.timeout)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("%.200s", got)
+			}
+		})
+	}
+}
+
+func TestTimeoutDuringCall(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "closed")
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:-1})"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:21}).value"}}}
+`)
+	var out bytes.Buffer
+	err := codemode.Serve(t.Context(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, 2*time.Second, in, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker + ".blocked"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Timeout") || !strings.Contains(out.String(), `"text":"42"`) {
+		t.Fatal(out.String())
+	}
+}
+
+func TestProtocol(t *testing.T) {
+	in := strings.NewReader(`{
+[]
+{"jsonrpc":"1.0","method":"ping","id":1}
+{"jsonrpc":"2.0","method":"other","id":2}
+{"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"execute"}}
+{"jsonrpc":"2.0","method":"ping","id":4}
+{"jsonrpc":"2.0","method":"initialize","id":5,"params":{"protocolVersion":"future"}}
+`)
+	var out bytes.Buffer
+	if err := codemode.Serve(t.Context(), nil, time.Second, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	want := []string{`"code":-32700`, `"code":-32600`, `"code":-32600`, `"code":-32601`, `"code":-32602`, `"result":{}`, `"protocolVersion":"2025-06-18"`}
+	if len(lines) != len(want) {
+		t.Fatal(out.String())
+	}
+	for i, w := range want {
+		if !strings.Contains(lines[i], w) {
+			t.Errorf("want %s in %s", w, lines[i])
+		}
+	}
+}
+
+func TestToolResponses(t *testing.T) {
+	for _, tc := range []struct{ code, want string }{
+		{`return mcp.math["read-text"]({}).map(x=>x.text).join("")`, "sample"},
+		{`try { mcp.math["read-text"]({n:-1}) } catch(e) { return e.message.includes("sample") }`, `"text":"true"`},
+		{`return mcp.math.double({n:-2})`, "unexpected response id"},
+	} {
+		got := run(t, tc.code, 5*time.Second)
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %s", tc.code, got)
+		}
+	}
+}
+
+func TestReconnectAfterDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		want string
+	}{{-3, "UpstreamError"}, {-4, "UnknownTool"}} {
+		marker := filepath.Join(t.TempDir(), "closed")
+		in := strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:%d})"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:21})"}}}
+`, tc.n))
+		var out bytes.Buffer
+		if err := codemode.Serve(t.Context(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, 5*time.Second, in, &out); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != 2 || !strings.Contains(lines[1], tc.want) || !strings.Contains(lines[1], `"isError":true`) {
+			t.Error(out.String())
+		}
+	}
+}
+
+func TestStartupDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	servers := map[string]codemode.Server{"slow": {Command: os.Args[0], Args: []string{"stall"}}}
+	err := codemode.Serve(ctx, servers, time.Second, strings.NewReader(""), io.Discard)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected startup deadline, got %v", err)
+	}
+}
+
+func TestLongScriptError(t *testing.T) {
+	got := run(t, `throw new Error("x"+"€".repeat(2000))`, 5*time.Second)
+	if !strings.Contains(got, "ScriptError") || strings.Contains(got, "�") || strings.Contains(got, `\ufffd`) {
+		t.Fatal("expected a script error ending on a rune boundary")
+	}
+}

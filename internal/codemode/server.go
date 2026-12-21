@@ -1,0 +1,224 @@
+package codemode
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+type proxy struct {
+	servers  map[string]Server
+	tools    catalog
+	children map[string]*process
+}
+
+func (p *proxy) connect(lifetime, ctx context.Context, name string) error {
+	child, err := start(lifetime, p.servers[name])
+	if err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, child.kill)
+	tools, err := child.discover(name)
+	if !stop() || err != nil {
+		child.close()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	p.tools[name] = tools
+	p.children[name] = child
+	return nil
+}
+
+// Serve handles one request at a time and reaps all children at EOF.
+func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration, in io.Reader, out io.Writer) error {
+	p := proxy{servers, catalog{}, map[string]*process{}}
+	defer func() {
+		for _, child := range p.children {
+			child.close()
+		}
+	}()
+	for name := range servers {
+		startup, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := p.connect(ctx, startup, name)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
+	lines := scanner(in)
+	for lines.Scan() {
+		var q struct {
+			JSONRPC string
+			ID      json.RawMessage
+			Method  string
+			Params  json.RawMessage
+		}
+		reply := object{"jsonrpc": "2.0", "id": nil}
+		if err := json.Unmarshal(lines.Bytes(), &q); err != nil && !json.Valid(lines.Bytes()) {
+			reply["error"] = rpcError{-32700, "parse error"}
+		} else if err != nil || q.JSONRPC != "2.0" || q.Method == "" {
+			reply["error"] = rpcError{-32600, "invalid request"}
+		} else if q.ID == nil {
+			continue
+		} else {
+			reply["id"] = q.ID
+			switch q.Method {
+			case "initialize":
+				var params struct{ ProtocolVersion string }
+				json.Unmarshal(q.Params, &params)
+				v := params.ProtocolVersion
+				switch v {
+				case "2024-11-05", "2025-03-26", "2025-11-25":
+				default:
+					v = version
+				}
+				reply["result"] = object{"protocolVersion": v, "serverInfo": info, "capabilities": object{"tools": object{}}}
+			case "ping":
+				reply["result"] = object{}
+			case "tools/list":
+				var decl []string
+				for _, tools := range p.tools {
+					for _, d := range tools {
+						decl = append(decl, d)
+					}
+				}
+				sort.Strings(decl)
+				reply["result"] = object{"tools": []object{{
+					"name":        "execute",
+					"description": "JavaScript function body. Return a JSON value. Calls are synchronous and return structuredContent or content.\n" + strings.Join(decl, "\n"),
+					"inputSchema": object{
+						"type":       "object",
+						"required":   []string{"code"},
+						"properties": object{"code": object{"type": "string"}},
+					},
+				}}}
+			case "tools/call":
+				var call struct {
+					Name      string
+					Arguments struct{ Code string }
+				}
+				if json.Unmarshal(q.Params, &call) != nil || call.Name != "execute" || call.Arguments.Code == "" {
+					reply["error"] = rpcError{-32602, "expected execute with arguments.code"}
+				} else {
+					run, cancel := context.WithTimeout(ctx, timeout)
+					reply["result"] = p.execute(ctx, run, call.Arguments.Code)
+					cancel()
+				}
+			default:
+				reply["error"] = methodNotFound
+			}
+		}
+		if err := json.NewEncoder(out).Encode(reply); err != nil {
+			return err
+		}
+	}
+	return lines.Err()
+}
+
+func errorText(msg string) string {
+	n := min(len(msg), 4096)
+	for n > 0 && n < len(msg) && !utf8.RuneStart(msg[n]) {
+		n--
+	}
+	return msg[:n]
+}
+
+func failure(kind, msg string) object {
+	b, _ := json.Marshal(object{"error": kind, "message": errorText(msg)})
+	return object{"isError": true, "content": []object{{"type": "text", "text": string(b)}}}
+}
+
+func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
+	exe, err := os.Executable()
+	if err != nil {
+		return failure("InterpreterError", err.Error())
+	}
+	w, err := start(ctx, Server{exe, []string{"codemode", "--interpreter"}})
+	if err != nil {
+		return failure("InterpreterError", err.Error())
+	}
+	defer w.close()
+	defer w.cancel()
+	enc := json.NewEncoder(w.in)
+	if err = enc.Encode(job{code, p.tools}); err != nil {
+		return failure("InterpreterError", err.Error())
+	}
+	calls := 0
+	for w.lines.Scan() {
+		if ctx.Err() != nil {
+			break
+		}
+		var m message
+		if err = json.Unmarshal(w.lines.Bytes(), &m); err != nil {
+			return failure("InterpreterError", err.Error())
+		}
+		if m.Tool == "" {
+			if m.TooLarge {
+				return failure("OutputLimitExceeded", fmt.Sprintf("maximum %d bytes", maxOutput))
+			}
+			if m.Error != "" {
+				return failure("ScriptError", m.Error)
+			}
+			return object{"content": []object{{"type": "text", "text": m.Text}}}
+		}
+		calls++
+		if calls > 50 {
+			return failure("ToolCallLimitExceeded", "maximum 50 calls")
+		}
+		if p.children[m.Server] == nil && p.tools[m.Server] != nil {
+			if err := p.connect(lifetime, ctx, m.Server); err != nil {
+				if ctx.Err() != nil {
+					break
+				}
+				return failure("UpstreamError", err.Error())
+			}
+		}
+		child := p.children[m.Server]
+		if p.tools[m.Server][m.Tool] == "" {
+			return failure("UnknownTool", m.Tool)
+		}
+		var result struct {
+			StructuredContent, Content json.RawMessage
+			IsError                    bool
+		}
+		stop := context.AfterFunc(ctx, child.kill)
+		err = child.request("tools/call", object{"name": m.Tool, "arguments": m.Args}, &result)
+		if !stop() {
+			child.close()
+			delete(p.children, m.Server)
+			break
+		}
+		r := message{Text: string(result.StructuredContent)}
+		if r.Text == "" || r.Text == "null" {
+			r.Text = string(result.Content)
+		}
+		if err != nil {
+			if _, ok := errors.AsType[*rpcError](err); !ok {
+				child.close()
+				delete(p.children, m.Server)
+			}
+			r.Error = err.Error()
+		} else if result.IsError {
+			r.Error = r.Text
+		}
+		if enc.Encode(r) != nil {
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		return failure("Timeout", "execution deadline exceeded")
+	}
+	if err := w.lines.Err(); err != nil {
+		return failure("InterpreterError", err.Error())
+	}
+	return failure("InterpreterError", "interpreter exited without a result")
+}

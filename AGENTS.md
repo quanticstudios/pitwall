@@ -16,6 +16,7 @@ agent status next to split terminal panes. Sessions survive the window closing
 | `internal/proto`       | Wire messages, gob framing, socket path                        |
 | `internal/daemon`      | State owner, socket server, wiring of pane/agent/gitstat/store |
 | `internal/agent`       | Claude/Codex hook payload to `model.Activity`                  |
+| `internal/codemode`    | MCP proxy and JavaScript interpreter for `pitwall codemode`     |
 | `internal/session`     | Chats' events, deltas, snapshots (`Reduce`, `Apply`), `Driver` |
 | `internal/guard`       | The deny list a guarded tab's hooks check commands against     |
 | `internal/control`     | ls --json rows, tab and pane addresses, the wait evaluator     |

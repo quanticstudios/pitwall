@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
+- `pitwall codemode` lets an MCP client call several stdio tools from one sandboxed JavaScript function.
 
 ## v0.6.5
 
