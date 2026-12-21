@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Approval cards show every option the agent's prompt offers, with the URL or file it asks about: Antigravity's six URL choices, its Persist to settings.json rows, Claude's and Codex's extra rows and ACP's options. Number keys 1 to 9 and clicks pick them.
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
 - Web: `deleteChat` deletes a chat for good again, for a connection with the `git.write` scope. A preview's token is bound to the chat's generation, which every import, archive and unarchive moves, so a chat that changed after the preview is kept and the confirm answers `conflict`. A live chat with a running turn answers `busy` unless `force`. A delete stopped after its rename is finished at the next start. (ENG-3970)
 - Web protocol: a client that sends `refsChanged` with `sidebarState` in `hello.capabilities` gets a `refsChanged` push for each live chat whose repo had a local or remote branch made, deleted or moved, or a checkout switched, so it can re-read the branch list instead of polling. The daemon reads each repo's refs every 2 seconds, once per repo however many chats and worktrees share it, and stops when the repo's last chat closes. A checkout switch also updates the chat's `branch` right away instead of at the next 30-second poll. (ENG-3976)

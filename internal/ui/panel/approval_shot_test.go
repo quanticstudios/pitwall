@@ -11,7 +11,7 @@ import (
 )
 
 // TestApprovalShot draws a pending edit with its diff, a destructive
-// command and a plain one, in both chat layouts, into
+// command, a plain one, and prompts with their own options, six and three, in both chat layouts, into
 // $PITWALL_RENDER_DIR; it skips without it.
 func TestApprovalShot(t *testing.T) {
 	dir := os.Getenv("PITWALL_RENDER_DIR")
@@ -24,6 +24,9 @@ func TestApprovalShot(t *testing.T) {
 				Diff: "@@ -3,4 +3,4 @@\n import \"fmt\"\n \n-func main() { fmt.Println(\"hi\") }\n+func main() { fmt.Println(\"hello\") }"}},
 			bashApproval("b1", "git reset --hard origin/main"),
 			bashApproval("b2", "go test ./..."),
+			urlApproval("u1"),
+			{ID: "c1", RequestType: session.RequestCommand, Request: &session.ToolRequest{ToolName: "Bash", Command: "go vet ./..."}, Options: []session.ApprovalOption{
+				{ID: "1", Label: "Yes, proceed", Kind: "allow"}, {ID: "2", Label: "Yes, for this command", Kind: "allow-always"}, {ID: "3", Label: "No", Kind: "deny"}}},
 		}}
 	opus := "claude-opus-5-5"
 	s.Provider, s.Model, s.PermissionMode = "claude", &opus, "bypassPermissions" // the bar: Bypass by name, no effort placeholder
