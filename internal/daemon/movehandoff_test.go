@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -477,6 +478,14 @@ func TestHandoffWarmup(t *testing.T) {
 	p := &stubProvider{}
 	o := (&fakes{statsCalls: map[string]int{}}).options()
 	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	release := make(chan struct{})
+	o.HandoffGit = func(ctx context.Context, _ string) string {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return ""
+	}
 	d := newDaemon(t, o)
 	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
 	driver := p.driver(t)
@@ -491,6 +500,11 @@ func TestHandoffWarmup(t *testing.T) {
 	}
 	usage(75)
 	waitUntil(t, "preparing", func() bool { return chatSummary(d, id).HandoffRecap == "preparing" })
+	data, err := json.Marshal(chatSummary(d, id))
+	close(release)
+	if err != nil || strings.Contains(string(data), "handoffRecap") {
+		t.Fatalf("web chat: %s, %v", data, err)
+	}
 	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
 	if r := chatDo(t, d, proto.ChatSend{Chat: id, Text: "second"}); r.Code != "" {
 		t.Fatal(r)
@@ -506,9 +520,20 @@ func TestHandoffReusesRecap(t *testing.T) {
 	o := (&fakes{statsCalls: map[string]int{}}).options()
 	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p, model.ProviderCodex: spy}
 	var calls atomic.Int32
-	o.HandoffGit = func(context.Context, string) string { return fmt.Sprintf("HEAD: %d\n", calls.Add(1)) }
+	dir := t.TempDir()
+	o.HandoffGit = func(_ context.Context, cwd string) string {
+		if cwd != dir {
+			t.Errorf("git dir %q, want %q", cwd, dir)
+		}
+		return fmt.Sprintf("HEAD: %d\n", calls.Add(1))
+	}
 	d := newDaemon(t, o)
-	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	id := chatDo(t, d, proto.ChatNew{Dir: dir, Prompt: "first"}).Chat
+	c, err := d.chat(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.do(func() { c.cfg.Cwd = "" })
 	driver := p.driver(t)
 	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
 	driver.end(session.TurnCompleted)
@@ -529,9 +554,16 @@ func TestHandoffReusesRecap(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("built %d recaps", calls.Load())
 	}
-	chatDo(t, d, proto.ChatSend{Chat: id, Text: "second"})
+	ws := chatSummary(d, id).WorkspaceID
+	d.mu.Lock()
+	d.workspace(ws).Branch = "new-branch"
+	d.mu.Unlock()
+	handoff(model.ProviderCodex, "Branch: new-branch\nHEAD: 2")
+	if r := chatDo(t, d, proto.ChatSend{Chat: id, Text: "second"}); r.Code != "" {
+		t.Fatal(r)
+	}
 	handoff(model.ProviderCodex, "- second")
-	if calls.Load() != 2 {
+	if calls.Load() != 3 {
 		t.Fatal("missing on-demand recap")
 	}
 }
@@ -562,4 +594,65 @@ func TestHandoffCancelsGit(t *testing.T) {
 			t.Fatal("Git never started")
 		}
 	}
+}
+
+func TestHandoffNativeCompact(t *testing.T) {
+	p := &fullCapProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	p.mu.Lock()
+	driver := p.drivers[0]
+	p.mu.Unlock()
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	started, finished := make(chan struct{}), make(chan struct{})
+	driver.mu.Lock()
+	driver.compactStart, driver.compactDone = started, finished
+	driver.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := (chatHub{d}).Compact(t.Context(), id, "")
+		done <- err
+	}()
+	select {
+	case <-started:
+		if got := chatSummary(d, id).HandoffRecap; got != "" {
+			t.Errorf("during compaction: %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		close(finished)
+		t.Fatal("compaction did not start")
+	}
+	close(finished)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "ready after compact", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+}
+
+func TestHandoffWarmupAfterRestart(t *testing.T) {
+	root := t.TempDir()
+	f := &fakes{statsCalls: map[string]int{}}
+	p := &stubProvider{}
+	opts := func(o *Options) {
+		o.Chats = root
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	}
+	d, _, stop := runDaemon(t, f, opts)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "idle", func() bool { return chatSummary(d, id).HandoffRecap != "" })
+	stop()
+	d, _, stop = runDaemon(t, f, opts)
+	defer stop()
+	if got := chatSummary(d, id); got.ID != id || got.HandoffRecap != "" {
+		t.Fatalf("before read: %+v", got)
+	}
+	chatItems(t, d, id)
+	waitUntil(t, "ready after read", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
 }

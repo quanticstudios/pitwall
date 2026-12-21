@@ -150,7 +150,7 @@ func TestComposerNeutralMeterLayout(t *testing.T) {
 		if used == nil {
 			return c.meterUnknown(gtx, th, total).Size.X
 		}
-		return c.meter(gtx, th, *used, total).Size.X
+		return c.meter(gtx, th, *used, total, "").Size.X
 	}
 	calmW := meterWidth(n(330_000), 1_000_000)
 	unknownW := meterWidth(nil, 1_000_000)

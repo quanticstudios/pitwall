@@ -314,6 +314,13 @@ func (u *ui) handoffBody(gtx gl.Context, st *model.State, ws *model.Workspace) g
 		}),
 		gl.Rigid(gl.Spacer{Height: 16}.Layout),
 	}
+	if c := findChat(st, src); c != nil {
+		if label := chatin.RecapLabel(c.HandoffRecap); label != "" {
+			kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+				return para(gtx, th, th.UIFont, th.Sp(theme.Body), th.Muted, label)
+			}), gl.Rigid(gl.Spacer{Height: 8}.Layout))
+		}
+	}
 	for i, p := range handoffProviders {
 		if !slices.Contains(handoffChoices(st, src), p) {
 			continue

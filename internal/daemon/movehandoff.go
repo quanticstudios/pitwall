@@ -298,14 +298,16 @@ func (d *Daemon) chatHandoff(ctx context.Context, m proto.ChatHandoff) proto.Cha
 
 // handoff is chatHandoff before its result names the source.
 func (d *Daemon) handoff(ctx context.Context, m proto.ChatHandoff) proto.ChatResult {
-	var body, dir, ws string
+	var body, dir, ws, branch string
 	cached := false
 	var from model.Provider
 	var n proto.ChatNew
 	if c, err := d.chat(m.Chat); err == nil {
 		if !c.do(func() {
-			dir, ws, from = c.cfg.Cwd, c.cfg.Workspace, c.cfg.Provider
-			if w := c.warm; w != nil && w.status == "ready" && w.revision == c.snap.Revision && w.dir == dir {
+			ws, from = c.cfg.Workspace, c.cfg.Provider
+			key := d.recapKey(ws, c.cfg.Cwd, c.snap.Revision)
+			dir, branch = key.dir, key.branch
+			if w := c.warm; w.fresh(key) && w.status == model.RecapReady {
 				body, cached = w.body, true
 			} else {
 				body = recapBody(c.snap)
@@ -323,6 +325,9 @@ func (d *Daemon) handoff(ctx context.Context, m proto.ChatHandoff) proto.ChatRes
 		if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == m.Chat }); i >= 0 {
 			p := d.liveCwd(d.st.Panes[i])
 			dir, ws, from = p.Cwd, p.WorkspaceID, p.Provider
+			if w := d.workspace(ws); w != nil {
+				dir, branch = cmp.Or(dir, w.Path), w.Branch
+			}
 		}
 		d.mu.Unlock()
 	} else {
@@ -334,10 +339,10 @@ func (d *Daemon) handoff(ctx context.Context, m proto.ChatHandoff) proto.ChatRes
 	}
 	n.Provider = cmp.Or(m.Provider, from)
 	n.Model, n.Effort = cmp.Or(m.Model, n.Model), cmp.Or(m.Effort, n.Effort)
-	title, branch := "", ""
+	title := ""
 	d.mu.Lock()
 	if w := d.workspace(ws); w != nil {
-		n.SessionID, branch, dir = d.st.SessionOf(w.ID), w.Branch, cmp.Or(dir, w.Path)
+		n.SessionID = d.st.SessionOf(w.ID)
 		title = w.Name
 	}
 	if i := slices.IndexFunc(d.st.Chats, func(x model.Chat) bool { return x.ID == m.Chat }); i >= 0 {

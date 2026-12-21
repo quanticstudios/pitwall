@@ -281,7 +281,7 @@ func (c *Composer) ledgerBar(gtx layout.Context, th *theme.Theme, env Env) layou
 			layout.Flexed(1, chips),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if metered {
-					return c.meter(gtx, th, used, total)
+					return c.meter(gtx, th, used, total, env.HandoffRecap)
 				}
 				if win, ok := meterWindow(env.Snap.Usage); ok {
 					return c.meterUnknown(gtx, th, win)
