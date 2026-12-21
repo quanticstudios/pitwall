@@ -24,7 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- TypeScript clients can use `@pitwall/sdk` to send commands and stream events and chat deltas over WebSocket. (OC-1)
+- TypeScript clients can use `@pitwall/sdk` to send commands and stream chat deltas over WebSocket. (OC-1)
 
 ## v0.6.5
 

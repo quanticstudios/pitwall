@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { connect, CommandError } from "../dist/index.js";
+import { connect, ConnectionError, CommandError } from "../dist/index.js";
 
 class Socket {
   sent = [];
@@ -15,19 +15,23 @@ class Socket {
     this.onclose({ code, reason });
   }
   welcome() {
-    this.onopen();
+    if (!this.closed && !this.sent.length) this.onopen();
     this.receive({ type: "welcome", protocol: 1, deltaVersion: 1,
-      server: { name: "pitwall", version: "0.6.5" }, capabilities: [] });
+      server: { name: "pitwall", version: "0.6.5" }, capabilities: ["subscribe", "unsubscribe", "listSessions", "read"] });
   }
 }
 globalThis.WebSocket = Socket;
 const options = { url: "ws://127.0.0.1:8123", token: "secret" };
 
+async function openClient(autoReconnect = false) {
+  const opening = connect({ ...options, autoReconnect });
+  Socket.current.welcome();
+  return opening;
+}
+
 test("authenticates and matches reversed results by id", async () => {
-  const opening = connect(options);
+  const client = await openClient();
   const socket = Socket.current;
-  socket.welcome();
-  const client = await opening;
   assert.equal(socket.url, options.url + "/ws");
   assert.equal(socket.sent[0].token, options.token);
   assert.equal(socket.sent[0].type, "hello");
@@ -43,30 +47,23 @@ test("authenticates and matches reversed results by id", async () => {
   assert.ok(socket.closed);
 });
 
-test("abort ends a waiting event reader and unsubscribes", async () => {
-  const opening = connect(options);
+test("abort ends a waiting delta reader and unsubscribes", async () => {
+  const client = await openClient();
   const socket = Socket.current;
-  socket.welcome();
-  const client = await opening;
   const abort = new AbortController();
-  const events = client.events({ pane: "@abc" }, abort.signal)[Symbol.asyncIterator]();
-  const subscription = socket.sent.at(-1);
-  assert.equal(subscription.type, "subscribeEvents");
-  socket.receive({ type: "result", id: subscription.id, ok: true });
-  socket.receive({ type: "event", event: "turn.end", at: "2026-12-01T10:00:00Z" });
-  assert.equal((await events.next()).value.event, "turn.end");
-  const waiting = events.next();
+  const changes = client.deltas("chat", abort.signal)[Symbol.asyncIterator]();
+  socket.receive({ type: "result", id: socket.sent.at(-1).id, ok: true });
+  const waiting = changes.next();
   abort.abort();
   assert.equal((await waiting).done, true);
-  assert.equal(socket.sent.at(-1).type, "unsubscribeEvents");
+  assert.equal(socket.sent.at(-1).type, "unsubscribe");
   client.close();
 });
 
-test("reconnect resumes chat deltas without replaying commands", async () => {
-  const opening = connect({ ...options, autoReconnect: true });
+test("reconnect resumes chat deltas without replaying commands", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const client = await openClient(true);
   const socket = Socket.current;
-  socket.welcome();
-  const client = await opening;
   const changes = client.deltas("chat")[Symbol.asyncIterator]();
   socket.receive({ type: "result", id: socket.sent.at(-1).id, ok: true });
   socket.receive({ type: "deltas", sessionId: "other", deltas: [] });
@@ -77,7 +74,7 @@ test("reconnect resumes chat deltas without replaying commands", async () => {
   const pending = client.listSessions();
   socket.close(1001);
   await assert.rejects(pending, { code: 1001 });
-  await new Promise(resolve => setTimeout(resolve, 150));
+  t.mock.timers.tick(100);
   const replacement = Socket.current;
   assert.notEqual(replacement, socket);
   replacement.welcome();
@@ -95,13 +92,129 @@ test("bad credentials end the handshake", async () => {
 });
 
 test("removed ends the matching chat stream", { timeout: 1000 }, async () => {
-  const opening = connect(options);
+  const client = await openClient();
   const socket = Socket.current;
-  socket.welcome();
-  const client = await opening;
   const changes = client.deltas("gone")[Symbol.asyncIterator]();
   socket.receive({ type: "result", id: socket.sent.at(-1).id, ok: true });
   socket.receive({ type: "removed", sessionId: "gone" });
   assert.equal((await changes.next()).done, true);
   client.close();
+});
+
+test("aborting discards buffered deltas and unsubscribes once", async () => {
+  const client = await openClient();
+  const socket = Socket.current;
+  const stop = new AbortController();
+  const changes = client.deltas("chat", stop.signal)[Symbol.asyncIterator]();
+  socket.receive({ type: "deltas", sessionId: "chat", deltas: [], seq: 5 });
+  stop.abort();
+  assert.equal((await changes.next()).done, true);
+  await changes.return();
+  assert.deepEqual(socket.sent.map(frame => frame.type), ["hello", "subscribe", "unsubscribe"]);
+  client.close();
+});
+
+test("returning a removed chat's buffered stream preserves its replacement", async () => {
+  const client = await openClient();
+  const socket = Socket.current;
+  const first = client.deltas("chat")[Symbol.asyncIterator]();
+  const batch = { type: "deltas", sessionId: "chat", deltas: [], seq: 1 };
+  socket.receive(batch);
+  socket.receive({ type: "removed", sessionId: "chat" });
+  const replacement = client.deltas("chat")[Symbol.asyncIterator]();
+  await first.return();
+  assert.equal(socket.sent.at(-1).type, "subscribe");
+  socket.receive(batch);
+  assert.deepEqual((await replacement.next()).value, batch);
+  client.close();
+});
+
+test("close rejects commands before the peer acknowledges and ignores queued welcome", async () => {
+  const client = await openClient();
+  const socket = Socket.current;
+  socket.close = () => {};
+  const pending = client.listSessions();
+  client.close();
+  socket.welcome();
+  assert.equal(client.welcome, undefined);
+  await assert.rejects(pending, ConnectionError);
+  await assert.rejects(client.listSessions(), ConnectionError);
+  assert.throws(() => client.deltas("chat"), ConnectionError);
+});
+
+test("WebSocket clients reject unavailable events without sending control commands", async () => {
+  const client = await openClient();
+  const events = client.events()[Symbol.asyncIterator]();
+  assert.equal(Socket.current.sent.length, 1);
+  await assert.rejects(events.next(), { constructor: CommandError, code: "unsupported" });
+  client.close();
+});
+
+for (const data of ["{", '{"type":1}', '{"type":"result"}', '{"type":"welcome","protocol":2}']) {
+  test("rejects invalid handshake " + data, async () => {
+    const opening = connect(options);
+    Socket.current.onmessage({ data });
+    await assert.rejects(opening, ConnectionError);
+    assert.ok(Socket.current.closed);
+  });
+}
+
+for (const [autoReconnect, code] of [[false, 1001], [true, 1009]]) {
+  test("close code " + code + " ends active streams without retry", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const client = await openClient(autoReconnect);
+    const socket = Socket.current;
+    const changes = client.deltas("chat")[Symbol.asyncIterator]();
+    socket.close(code);
+    await assert.rejects(changes.next(), { constructor: ConnectionError, code });
+    t.mock.timers.tick(10000);
+    assert.equal(Socket.current, socket);
+  });
+}
+
+test("a pre-aborted stream sends no subscription", async () => {
+  const client = await openClient();
+  const changes = client.deltas("chat", AbortSignal.abort())[Symbol.asyncIterator]();
+  assert.equal((await changes.next()).done, true);
+  assert.equal(Socket.current.sent.length, 1);
+  client.close();
+});
+
+test("only one stream owns a chat until subscribe fails", async () => {
+  const client = await openClient();
+  const changes = client.deltas("chat")[Symbol.asyncIterator]();
+  assert.throws(() => client.deltas("chat"), /Already subscribed/);
+  Socket.current.receive({ type: "result", id: Socket.current.sent.at(-1).id,
+    ok: false, code: "not-found", message: "missing" });
+  await assert.rejects(changes.next(), { constructor: CommandError, code: "not-found" });
+  client.deltas("chat");
+  client.close();
+});
+
+test("retry delay doubles until welcome, resets and stops on close", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const client = await openClient(true);
+  client.deltas("chat");
+  Socket.current.receive({ type: "deltas", sessionId: "chat", deltas: [], seq: 37 });
+  function retryAfter(delay) {
+    const socket = Socket.current;
+    socket.close(1001);
+    t.mock.timers.tick(delay - 1);
+    assert.equal(Socket.current, socket);
+    t.mock.timers.tick(1);
+    assert.notEqual(Socket.current, socket);
+  }
+  const original = Socket.current;
+  retryAfter(100);
+  retryAfter(200);
+  original.welcome();
+  assert.equal(client.welcome, undefined);
+  Socket.current.welcome();
+  assert.equal(Socket.current.sent[1].after, 37);
+  retryAfter(100);
+  const last = Socket.current;
+  last.close(1001);
+  client.close();
+  t.mock.timers.tick(10000);
+  assert.equal(Socket.current, last);
 });
