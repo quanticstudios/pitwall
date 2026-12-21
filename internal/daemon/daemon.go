@@ -3073,17 +3073,26 @@ func (d *Daemon) refreshStats(ctx context.Context, only string) {
 		if w == nil {
 			continue
 		}
+		moved := false
 		if w.Branch != g.branch {
-			w.Branch, changed = g.branch, true
+			w.Branch, moved = g.branch, true
 		}
 		old, had := d.st.Stats[id]
 		switch {
 		case !g.repo && had:
 			delete(d.st.Stats, id)
-			changed = true
+			moved = true
 		case g.stats != nil && (!had || old != *g.stats):
-			d.st.Stats[id], changed = *g.stats, true
+			d.st.Stats[id], moved = *g.stats, true
 		}
+		if c := d.chats[w.Chat]; moved && c != nil {
+			go c.run(func() { // a prepared handoff recap names the old branch and stats
+				if c.warm != nil {
+					d.chatChanged(c)
+				}
+			})
+		}
+		changed = changed || moved
 	}
 	if changed {
 		d.changed()

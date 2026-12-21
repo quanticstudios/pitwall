@@ -656,3 +656,26 @@ func TestHandoffWarmupAfterRestart(t *testing.T) {
 	chatItems(t, d, id)
 	waitUntil(t, "ready after read", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
 }
+
+func TestHandoffWarmupFollowsGit(t *testing.T) {
+	p := &stubProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	var calls atomic.Int32
+	o.HandoffGit = func(context.Context, string) string { calls.Add(1); return "" }
+	d := newDaemon(t, o)
+	dir := filepath.Join(t.TempDir(), "repo") // the fake stats answer for paths ending in repo
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := chatDo(t, d, proto.ChatNew{Dir: dir, Prompt: "first"}).Chat
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	before := calls.Load()
+	d.refreshStats(t.Context(), chatSummary(d, id).WorkspaceID) // the fake's stats change on every read
+	waitUntil(t, "rebuilt after Git changed", func() bool {
+		return calls.Load() > before && chatSummary(d, id).HandoffRecap == "ready"
+	})
+}
