@@ -46,6 +46,12 @@ func TestPaneChatApprovalOptions(t *testing.T) {
 		}
 	}
 	before := len(f.pane(0).got())
+	if r, _ := d.chatRequest(context.Background(), proto.ChatApprove{Chat: "a", Request: ap.ID, Decision: "deny", Option: "4", Reason: "use echo"}); r.(proto.ChatResult).Code != "invalid" {
+		t.Errorf("an option with a reason: %+v, want invalid", r)
+	}
+	if got := f.pane(0).got(); len(got) != before {
+		t.Fatalf("an option with a reason typed %q", got[before:])
+	}
 	if r, _ := d.chatRequest(context.Background(), proto.ChatApprove{Chat: "a", Request: ap.ID, Option: "9"}); r.(proto.ChatResult).Code == "" {
 		t.Errorf("option 9: %+v, want refused", r)
 	}
@@ -54,5 +60,37 @@ func TestPaneChatApprovalOptions(t *testing.T) {
 	}
 	if got := gotAfter(t, f.pane(0), before, 1); got != "3" {
 		t.Errorf("option 3 typed %q, want 3", got)
+	}
+}
+
+// With the cursor on Claude's tell-Claude field, a digit would type into
+// it: the approval lists no options and an answer by option is refused,
+// pressing nothing.
+func TestPaneChatApprovalOptionsTextField(t *testing.T) {
+	d, f, _ := remoteDaemon(t)
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := `{"type":"user","uuid":"p1","timestamp":"2026-11-20T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"run it"}}
+{"type":"assistant","uuid":"a1","timestamp":"2026-11-20T10:00:01Z","message":{"id":"m1","model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"python3 -c 1"}}]}}
+`
+	if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.pane(0).mu.Lock()
+	f.pane(0).screen = []string{" Bash command", " python3 -c 1", "", " Do you want to proceed?",
+		"   1. Yes", "   2. Yes, and don't ask again for: python3 *", " ❯ 3. No, and tell Claude what to do differently", "", " Esc to cancel"}
+	f.pane(0).mu.Unlock()
+	d.mu.Lock()
+	d.st.Panes[0].Transcript = path
+	d.mu.Unlock()
+	snap, _ := paneRead(t, d, "a", session.Snapshot{}, 0)
+	if len(snap.PendingApprovals) != 1 || snap.PendingApprovals[0].Options != nil {
+		t.Fatalf("approvals %+v: want one without options", snap.PendingApprovals)
+	}
+	before := len(f.pane(0).got())
+	if r, _ := d.chatRequest(context.Background(), proto.ChatApprove{Chat: "a", Request: snap.PendingApprovals[0].ID, Option: "2"}); r.(proto.ChatResult).Code == "" {
+		t.Errorf("option 2 with the cursor on a field: %+v, want refused", r)
+	}
+	if got := f.pane(0).got(); len(got) != before {
+		t.Errorf("typed %q into the pane", got[before:])
 	}
 }

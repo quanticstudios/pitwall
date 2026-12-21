@@ -576,11 +576,13 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 }
 
 // offers marks the approval the pane waits on with what its prompt
-// offers, every option in Options: one with no Allow for this session, as Claude Code's prompt for
-// a hook that asks, has the card leave that button out. l.act.Buttons are
-// the offers checkForms read off the screen. A hook's reason for asking,
-// which Claude Code prints over the prompt, becomes the approval's detail,
-// the card's line under the command. g is the pane's screen. Callers hold pc.mu.
+// offers. Options lists the prompt's choices for a card that shows them
+// all. NoSession says the prompt has no Allow for this session, as Claude
+// Code's prompt for a hook that asks does not, so the card leaves that
+// button out; l.act.Buttons are the offers checkForms read off the
+// screen. A hook's reason for asking, which Claude Code prints over the
+// prompt, becomes the approval's detail, the card's line under the
+// command. g is the pane's screen. Callers hold pc.mu.
 func (pc *paneChat) offers(l paneLive, g vt.Grid) {
 	a := l.act
 	if a.State != model.StatePendingApproval {
@@ -1494,7 +1496,7 @@ func (d *Daemon) pressOption(pane string, at int64, id string) error {
 	if i < 0 {
 		return errors.New("the pane's prompt no longer offers option " + id + "; answer it in its tab")
 	}
-	return d.fleetAnswer(pane, opts[i].Label, d.paneKey(pane, p, input.Text(id)))
+	return d.fleetAnswer(pane, opts[i].Label, d.paneKey(pane, p, press(key.Name(id), p.Modes())))
 }
 
 // paneAnswer and answerPages live in question_drive.go.
