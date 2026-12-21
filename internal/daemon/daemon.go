@@ -372,7 +372,8 @@ type Daemon struct {
 	radar         radar             // see radar.go
 	chatRefs      map[string]uint64 // chat: bumps when a ref in its repo changes, see refs.go
 	refRepos      []string          // the git common dirs refsLoop watches, for tests
-	queue         taskQueue         // see task.go
+	automations   automationRunner
+	queue         taskQueue // see task.go
 	phoneSettings map[string]phoneSettings
 	statuslines   map[string]statuslineRec // pane: its Claude Code statusline's last report
 	// paneChats are the pane chats a window read, by pane id (panechat.go).
@@ -805,10 +806,15 @@ func (d *Daemon) tidy() {
 
 // Serve accepts clients until ctx is done, then saves state and closes panes.
 func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
+	var settings config.Settings
+	if d.o.Fleet != nil {
+		settings = d.o.Fleet()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.mu.Lock()
 	d.ln, d.stop, d.served = ln, cancel, ctx
+	d.automations.settings = settings
 	d.lines = &web.Server{Version: Build, Control: localCtl{ctlHub{d}}, Fleet: ctlHub{d}, Diag: ctlHub{d}, Usage: d.o.Usage}
 	d.awakeWake = make(chan struct{}, 1)
 	d.mu.Unlock()
@@ -824,6 +830,9 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	d.radar.mu.Unlock()
 	d.recordHome() // the fs commands' guard; its error answers each one
 	var wg sync.WaitGroup
+	if len(settings.Automations) > 0 {
+		wg.Go(func() { d.automationLoop(ctx) })
+	}
 	wg.Go(func() { d.statsLoop(ctx) })
 	wg.Go(func() { d.refsLoop(ctx, refsEvery) })
 	wg.Go(func() { d.prLoop(ctx) })
@@ -1841,6 +1850,13 @@ func (d *Daemon) handle(ctx context.Context, m any) error {
 		return d.deleteGroup(m)
 	case proto.Unknown:
 		return fmt.Errorf("this pitwall daemon is older than the client and does not know %s", m.Name)
+	case proto.TriggerAutomation:
+		for _, a := range d.automations.settings.Automations {
+			if a.Enabled && a.Name == m.Name {
+				return d.startAutomation(ctx, a, "manual", "", "", "")
+			}
+		}
+		return fmt.Errorf("no enabled automation %q", m.Name)
 	case proto.NewTask:
 		return d.newTask(ctx, m)
 	case proto.DropTask:
@@ -2076,6 +2092,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	w := model.Workspace{
 		ID: cmp.Or(m.ID, newID()), SessionID: p.SessionID, ProjectID: p.ID, Name: m.Name, NameSet: named, Branch: branch, Path: path, UpdatedAt: time.Now(),
 		ClientID:     m.ID != "",
+		Automation:   d.automations.workers[m.ID],
 		WorktreeRoot: owned, RepoRoot: root,
 		FleetMeta: m.FleetMeta,
 	}

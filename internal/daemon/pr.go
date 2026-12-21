@@ -268,6 +268,9 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			changed = true
 		case pr != nil && (!had || !reflect.DeepEqual(old, *pr)):
 			d.prMilestones(w, old, had, *pr, now)
+			if pr.State == model.PROpen && pr.CI() == model.CheckFail && (!had || old.Number != pr.Number || old.CI() != model.CheckFail || old.Head != pr.Head) {
+				d.automationEvent("pr_failed", w)
+			}
 			merged := had && old.Number == pr.Number && old.State == model.PROpen && pr.State == model.PRMerged
 			closed := had && old.Number == pr.Number && old.State == model.PROpen && pr.State == model.PRClosed
 			if merged && w.WorktreeRoot != "" && !w.Pinned {

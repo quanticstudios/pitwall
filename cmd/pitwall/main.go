@@ -184,6 +184,8 @@ const usage = `usage:
   pitwall tab new            open a tab next to the calling pane's tab
   pitwall tab rename [name...]  name the calling pane's tab (empty clears)
   pitwall tab close          close the calling pane's tab
+  pitwall automations ls      list configured automations
+  pitwall automations trigger <name> [--dry-run]
   pitwall queue <cmd>        ls, add, rm: tasks that start when a running
                              agent finishes (see pitwall queue)
   pitwall chat <cmd>         new, ls, send, approve, interrupt, set, read, wait, archive: agents
@@ -306,7 +308,7 @@ func main() {
 		err = runCompletion(os.Args[2:], os.Stdout)
 	case "tmux-shim":
 		os.Exit(runTmuxShim(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "council", "attach", "detach", "kill", "rename", "tab", "session", "queue", "status", "away", "chat", "agent", "form":
+	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "council", "attach", "detach", "kill", "rename", "tab", "session", "automations", "queue", "status", "away", "chat", "agent", "form":
 		os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		fmt.Fprint(os.Stderr, usage)
