@@ -149,7 +149,8 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 	defer w.close()
 	defer w.cancel()
 	enc := json.NewEncoder(w.in)
-	if err = enc.Encode(job{code, p.tools}); err != nil {
+	deadline, _ := ctx.Deadline()
+	if err = enc.Encode(job{code, p.tools, time.Until(deadline)}); err != nil {
 		return failure("InterpreterError", err.Error())
 	}
 	calls := 0
@@ -162,6 +163,9 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 			return failure("InterpreterError", err.Error())
 		}
 		if m.Tool == "" {
+			if m.MemoryLimit {
+				return failure("MemoryLimitExceeded", fmt.Sprintf("maximum %d bytes", maxMemory))
+			}
 			if m.TooLarge {
 				return failure("OutputLimitExceeded", fmt.Sprintf("maximum %d bytes", maxOutput))
 			}
