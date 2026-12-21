@@ -210,6 +210,15 @@ body: Allow access to this file?
     No, deny access  [move ⏎]
 == agy-tool-confirm-fulldiff.txt
 none
+== agy-tool-confirm-url-access.txt
+title: URL access
+body: Allow access to this URL?
+  > Yes, allow access  [move ⏎]
+    Yes, and always allow access to 'apple.com' in this conversation  [move ⏎]
+    Yes, and always allow access to 'apple.com' (Persist to settings.json)  [move ⏎]
+    No, deny access  [move ⏎]
+    No, and always deny access to 'apple.com' in this conversation  [move ⏎]
+    No, and always deny access to 'apple.com' (Persist to settings.json)  [move ⏎]
 == agy-trust-folder-1-6-1.txt
 title: Accessing workspace:
 body: /home/tester/.cache/popup-probe/work-probe
