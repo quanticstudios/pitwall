@@ -67,7 +67,7 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 	}
 	dir.Close()
 	out := Matches{Matches: []Match{}, UntrackedSearched: untracked}
-	limit = between(limit, 100, 1000)
+	limit = limitOrDefault(limit, 100, 1000)
 
 	lctx, cancel := context.WithTimeout(ctx, searchTimeout)
 	defer cancel()
@@ -129,7 +129,7 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 			continue
 		}
 		f, err := r.openFile(parts)
-		if code(err) == "busy" {
+		if Code(err) == "busy" {
 			cancel()
 			cmd.Wait()
 			return Matches{}, err
@@ -139,7 +139,7 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 			continue
 		}
 		st, err := f.Stat()
-		if code(osErr(err, name)) == "busy" {
+		if Code(osErr(err, name)) == "busy" {
 			f.Close()
 			cancel()
 			cmd.Wait()
@@ -158,7 +158,7 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 		}
 		b, err := io.ReadAll(io.LimitReader(f, int64(left)))
 		f.Close()
-		if err != nil && code(osErr(err, name)) == "busy" {
+		if err != nil && Code(osErr(err, name)) == "busy" {
 			cancel()
 			cmd.Wait()
 			return Matches{}, osErr(err, name) // a gap would look like no match
@@ -274,13 +274,6 @@ func pinnedConflict(err error) bool {
 	return errors.As(err, &pe) && pe.Code() == "conflict"
 }
 
-func code(err error) string {
-	var c interface{ Code() string }
-	if errors.As(err, &c) {
-		return c.Code()
-	}
-	return ""
-}
 
 // limitedBuffer keeps the first n bytes written to it.
 type limitedBuffer struct {

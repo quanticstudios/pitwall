@@ -23,12 +23,15 @@ import (
 
 // filesDaemon is trustDaemon with a home folder of its own, config
 // profiles from *profiles, and a web client with the git.write scope.
-func filesDaemon(t *testing.T, profiles *map[string]config.Profile, mu *sync.Mutex) (*Daemon, *testClient, *wsClient, string) {
+func filesDaemon(t *testing.T, profiles *map[string]config.Profile, mu *sync.Mutex, homeAt ...string) (*Daemon, *testClient, *wsClient, string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the fs commands are served on Linux only")
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
+	if len(homeAt) > 0 {
+		home = homeAt[0]
+	}
 	t.Setenv("HOME", home)
 	d, sock, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
 		chatProvider(fake.Options{})(o)
@@ -190,6 +193,21 @@ func TestFSAccountFolders(t *testing.T) {
 	if err != nil || !slices.Contains(g.Accounts, idOfPath(t, acct)) {
 		t.Fatalf("guard while acct was away: %v, %v", g.Accounts, err)
 	}
+	// TestFSAccountRetargeted: moved away between its resolve and its open,
+	// the folder's last ID still protects it.
+	accountCheck = func(p string) {
+		if p == acct {
+			os.Rename(acct, acct+".aside")
+		}
+	}
+	g, err = d.fsGuard()
+	accountCheck = nil
+	if err := os.Rename(acct+".aside", acct); err != nil {
+		t.Fatal(err)
+	}
+	if err != nil || !slices.Contains(g.Accounts, idOfPath(t, acct)) {
+		t.Fatalf("guard while acct moved during its check: %v, %v", g.Accounts, err)
+	}
 	kept := startIn(t, c, map[string]any{"dir": repo, "profile": "work"})
 	setProfiles(map[string]config.Profile{"work": {ClaudeConfigDir: filepath.Join(home, "elsewhere")}})
 	if readable("acct/auth.json") {
@@ -224,15 +242,16 @@ func TestFSAccountFolders(t *testing.T) {
 }
 
 // TestFSHomeRefused: a trusted tab whose repo top is the home folder, or
-// holds it, is refused.
+// holds it, is refused. The daemon records the home folder at its start,
+// so HOME changed later does not move it.
 func TestFSHomeRefused(t *testing.T) {
 	var mu sync.Mutex
 	profiles := map[string]config.Profile{}
-	d, gui, c, _ := filesDaemon(t, &profiles, &mu)
 	repo := realRepo(t)
 	home := filepath.Join(repo, "home")
 	os.Mkdir(home, 0o700)
-	t.Setenv("HOME", home) // the daemon records the home folder at its first fs command
+	d, gui, c, _ := filesDaemon(t, &profiles, &mu, home)
+	t.Setenv("HOME", t.TempDir())
 	localTab(t, gui, d, repo)
 	chat := startIn(t, c, map[string]any{"dir": repo})
 	if r := fsCall(c, "fsListDir", chat, "."); r["code"] != "refused" || !strings.Contains(fmt.Sprint(r["message"]), "home folder") {

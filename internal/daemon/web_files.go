@@ -56,9 +56,9 @@ func (d *Daemon) workspaceRoot(ws string) (*workfs.Root, error) {
 	return workfs.New(root, repo, chain, g)
 }
 
-// fsGuard is the folders no root or element may be: the home folder and
-// its ancestors, recorded once, and the account folders, resolved now.
-func (d *Daemon) fsGuard() (workfs.Guard, error) {
+// recordHome records the home folder's ID and its ancestors' once, at
+// the daemon's start (fs.md step 4), so HOME changed later moves nothing.
+func (d *Daemon) recordHome() error {
 	d.homeOnce.Do(func() {
 		real, err := filepath.EvalSymlinks(homeDir())
 		if err != nil {
@@ -75,38 +75,52 @@ func (d *Daemon) fsGuard() (workfs.Guard, error) {
 			d.home.Home, d.home.Above = chain[len(chain)-1], chain[:len(chain)-1]
 		}
 	})
-	if d.homeErr != nil {
-		return workfs.Guard{}, d.homeErr
+	return d.homeErr
+}
+
+// fsGuard is the folders no root or element may be: the home folder and
+// its ancestors, recorded at start, and the account folders, resolved now.
+func (d *Daemon) fsGuard() (workfs.Guard, error) {
+	if err := d.recordHome(); err != nil {
+		return workfs.Guard{}, err
 	}
 	g := d.home
 	for _, p := range d.accountPaths() {
 		// why: following links is the safe direction here: it protects the folder the provider actually uses.
 		real, err := filepath.EvalSymlinks(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			// why: a folder moved aside while this runs and back before the walk keeps its ID, so the last one seen still protects it.
+		if err == nil {
+			if accountCheck != nil {
+				accountCheck(p)
+			}
+			var root *os.Root
+			var id pinned.ID
+			if root, id, err = pinned.Open(real); err == nil {
+				root.Close()
+				d.accounts.rememberID(p, id)
+				g.Accounts = append(g.Accounts, id)
+				continue
+			}
+		}
+		if errors.Is(err, fs.ErrNotExist) || workfs.Code(err) == "not-found" {
+			// why: a folder moved aside while this runs, at its resolve or its open, and back before the walk keeps its ID, so the last one seen still protects it.
 			if id, ok := d.accounts.lastID(p); ok {
 				g.Accounts = append(g.Accounts, id)
 			}
 			continue
 		}
-		if err != nil {
-			return workfs.Guard{}, chatError{"refused", "pitwall cannot check the account folder " + p + ", so it serves no files: " + err.Error()}
-		}
-		root, id, err := pinned.Open(real)
-		if errors.Is(err, fs.ErrNotExist) || errCode(err) == "not-found" {
-			continue
-		}
-		if err != nil {
+		if workfs.Code(err) != "" {
 			return workfs.Guard{}, err
 		}
-		root.Close()
-		d.accounts.saw(p, id)
-		g.Accounts = append(g.Accounts, id)
+		return workfs.Guard{}, chatError{"refused", "pitwall cannot check the account folder " + p + ", so it serves no files: " + err.Error()}
 	}
 	return g, nil
 }
 
-func (a *accountSet) saw(p string, id pinned.ID) {
+// accountCheck, for tests, runs between an account folder's resolve and
+// its open.
+var accountCheck func(p string)
+
+func (a *accountSet) rememberID(p string, id pinned.ID) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.seen == nil {
@@ -120,14 +134,6 @@ func (a *accountSet) lastID(p string) (pinned.ID, bool) {
 	defer a.mu.Unlock()
 	id, ok := a.seen[p]
 	return id, ok
-}
-
-func errCode(err error) string {
-	var c interface{ Code() string }
-	if errors.As(err, &c) {
-		return c.Code()
-	}
-	return ""
 }
 
 // accountSet is the account folders every chat was given, live or

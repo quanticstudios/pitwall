@@ -822,6 +822,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	d.radar.mu.Lock()
 	d.radar.ctx = ctx
 	d.radar.mu.Unlock()
+	d.recordHome() // the fs commands' guard; its error answers each one
 	var wg sync.WaitGroup
 	wg.Go(func() { d.statsLoop(ctx) })
 	wg.Go(func() { d.refsLoop(ctx, refsEvery) })

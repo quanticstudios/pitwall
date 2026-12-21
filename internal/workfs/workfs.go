@@ -53,6 +53,15 @@ func (e *Error) Error() string { return e.msg }
 // Code is the web protocol's code for e.
 func (e *Error) Code() string { return e.code }
 
+// Code is err's web protocol code, "" when it has none.
+func Code(err error) string {
+	var c interface{ Code() string }
+	if errors.As(err, &c) {
+		return c.Code()
+	}
+	return ""
+}
+
 func errorf(code, format string, a ...any) error {
 	return &Error{code, fmt.Sprintf(format, a...)}
 }
@@ -397,7 +406,7 @@ func (r *Root) List(p string, limit int) (Listing, error) {
 	if err != nil {
 		return Listing{}, err
 	}
-	limit = between(limit, 1000, 5000)
+	limit = limitOrDefault(limit, 1000, 5000)
 	dir, err := r.openDir(parts, false)
 	if err != nil {
 		return Listing{}, err
@@ -483,7 +492,7 @@ func listErr(err error, p string) error {
 	return osErr(err, p)
 }
 
-func between(n, def, most int) int {
+func limitOrDefault(n, def, most int) int {
 	if n <= 0 {
 		return def
 	}
