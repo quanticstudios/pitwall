@@ -33,11 +33,14 @@ func (e *Error) Code() string { return e.code }
 func errorf(code, format string, a ...any) error { return &Error{code, fmt.Sprintf(format, a...)} }
 
 // For tests: afterStage runs once git's folder is open and before git
-// starts, beforePublish before the final rename and afterPublish right
-// after it, each with the staging folder's path. rename and probeFor
-// stand in for the OS.
+// starts, and beforePublish before the first rename, each with the staging
+// folder's path. On the copy path, afterMkdir runs after each folder the
+// copy makes, with its path below the destination's parent, and
+// beforeCommit before the final rename. afterPublish runs right after the
+// rename that publishes, on either path. rename and probeFor stand in for
+// the OS.
 var (
-	afterStage, beforePublish, afterPublish func(stage string)
+	afterStage, beforePublish, afterPublish, afterMkdir, beforeCommit func(string)
 
 	rename   = pinned.RenameNoReplace
 	probeFor = probe
@@ -56,48 +59,73 @@ type Stage struct {
 	root *os.Root
 }
 
-// Open makes and opens the clones folder at path, mode 0700, and removes
-// every entry in it through its handle: what a clone a killed daemon ran
-// left behind. Nothing else writes there.
+// Open makes and opens the clones folder at path, mode 0700, through a
+// handle of its parent, the state folder, so a link planted at path is
+// refused, never followed. It then finishes what a killed daemon's clones
+// left: each copy record's folder in a workspace, removed only when its
+// parent and the folder are still the ones recorded, and every other
+// entry of the clones folder, removed through its handle.
 func Open(path string) (*Stage, error) {
-	if err := os.MkdirAll(path, 0o700); err != nil {
+	state, name := filepath.Dir(path), filepath.Base(path)
+	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, err
 	}
-	real, err := filepath.EvalSymlinks(path)
+	real, err := filepath.EvalSymlinks(state) // why: B1 walks a path resolved once; only the clones child must be what pitwall made
 	if err != nil {
 		return nil, err
 	}
-	root, _, err := pinned.Open(real)
+	sr, _, err := pinned.Open(real)
 	if err != nil {
 		return nil, err
 	}
-	s := &Stage{path: real, root: root}
-	d, err := root.Open(".")
+	defer sr.Close()
+	if err := sr.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	root, err := walk(sr, []string{name})
+	if err != nil {
+		return nil, err
+	}
+	s := &Stage{path: filepath.Join(real, name), root: root}
+	names, err := entries(root)
+	keep := map[string]bool{}
+	for _, n := range names {
+		if strings.HasPrefix(n, "r-") && s.recover(n) != nil {
+			keep[n] = true // the next start tries again
+		}
+	}
+	for _, n := range names {
+		if !keep[n] {
+			err = errors.Join(err, root.RemoveAll(n))
+		}
+	}
 	if err != nil {
 		root.Close()
-		return nil, err
-	}
-	names, err := d.Readdirnames(-1)
-	d.Close()
-	for _, name := range names {
-		err = errors.Join(err, root.RemoveAll(name))
-	}
-	if err != nil {
-		root.Close()
-		return nil, fmt.Errorf("clean %s: %w", real, err)
+		return nil, fmt.Errorf("clean %s: %w", s.path, err)
 	}
 	return s, nil
+}
+
+// entries is the names in the folder root holds.
+func entries(root *os.Root) ([]string, error) {
+	d, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	return d.Readdirnames(-1)
 }
 
 // Close closes the clones folder's handle.
 func (s *Stage) Close() { s.root.Close() }
 
-// Run clones url into rel, a new folder below the workspace ws holds.
-// progress gets git's phases. The final rename is the commit point: before
-// it, a failure or ctx ending removes what Run made and answers the error;
-// after it Run answers nil, and warning says what cleanup was left for the
-// next start.
-func (s *Stage) Run(ctx context.Context, ws *os.Root, rel, url string, progress func(string, int)) (warning string, err error) {
+// Run clones url into rel, a new folder below the workspace ws holds; top
+// is ws's path, which a copy record keeps for the next start. progress
+// gets git's phases. The final rename is the commit point: before it, a
+// failure or ctx ending removes what Run made and answers the error; after
+// it Run answers nil, and warning says what cleanup was left for the next
+// start.
+func (s *Stage) Run(ctx context.Context, top string, ws *os.Root, rel, url string, progress func(string, int)) (warning string, err error) {
 	parts, err := relParts(rel)
 	if err != nil {
 		return "", err
@@ -121,11 +149,12 @@ func (s *Stage) Run(ctx context.Context, ws *os.Root, rel, url string, progress 
 	published := false
 	defer func() {
 		if rerr := s.root.RemoveAll(name); rerr != nil && published {
-			warning = fmt.Sprintf("the clone's staging folder %s was not removed (%v); pitwall removes it at its next start", filepath.Join(s.path, name), rerr)
+			w := fmt.Sprintf("the clone's staging folder %s was not removed (%v); pitwall removes it at its next start", filepath.Join(s.path, name), rerr)
+			warning = strings.TrimPrefix(warning+"; "+w, "; ")
 		}
 	}()
 	stagePath := filepath.Join(s.path, name)
-	stage, held, err := s.opened(name, stagePath)
+	stage, held, err := s.openVerifiedStage(name, stagePath)
 	if err != nil {
 		return "", err
 	}
@@ -133,19 +162,6 @@ func (s *Stage) Run(ctx context.Context, ws *os.Root, rel, url string, progress 
 	defer held.Close()
 	call(afterStage, stagePath)
 	if err := gitstat.Clone(ctx, stage, url, "repo", progress); err != nil {
-		return "", failure(ctx, err)
-	}
-	settings, err := probeFor(parent)
-	if err != nil {
-		return "", fileError(err, rel)
-	}
-	repo, err := held.Open("repo")
-	if err != nil {
-		return "", err
-	}
-	err = gitstat.SetConfig(ctx, repo, settings)
-	repo.Close()
-	if err != nil {
 		return "", failure(ctx, err)
 	}
 	to, err := parent.Open(".")
@@ -157,7 +173,16 @@ func (s *Stage) Run(ctx context.Context, ws *os.Root, rel, url string, progress 
 	if ctx.Err() != nil {
 		return "", failure(ctx, ctx.Err())
 	}
-	if err := rename(stage, "repo", to, base); err != nil {
+	// why: on the rename path git's own probe of the staging folder holds,
+	// since a rename that works stays on one file system; the copy path
+	// probes the destination.
+	err = rename(stage, "repo", to, base)
+	if errors.Is(err, syscall.EXDEV) { // whatever the devices say (C10)
+		w, err := s.copyTo(ctx, top, strings.Join(parts[:len(parts)-1], "/"), parent, held, base, rel)
+		published = err == nil
+		return w, err
+	}
+	if err != nil {
 		return "", publishError(err, rel)
 	}
 	published = true
@@ -165,10 +190,10 @@ func (s *Stage) Run(ctx context.Context, ws *os.Root, rel, url string, progress 
 	return "", nil
 }
 
-// opened opens the staging folder name just made twice, through the
+// openVerifiedStage opens the staging folder name just made twice, through the
 // handle and by its path, so git's config read has a path, and checks both
 // are the folder made through the handle, and that it is empty (C4).
-func (s *Stage) opened(name, path string) (*os.File, *os.Root, error) {
+func (s *Stage) openVerifiedStage(name, path string) (*os.File, *os.Root, error) {
 	want, err := idIn(s.root, name)
 	if err != nil {
 		return nil, nil, err
@@ -275,16 +300,16 @@ func free(parent *os.Root, rel, base string) error {
 }
 
 // probe is what git's own probe would write into a repo checked out in
-// parent (Sol cl-s1): whether a mode change to 0755 sticks, whether a
-// symlink can be made, whether a name opens in another case. It makes its
-// files in parent under fresh names, and removes them.
-func probe(parent *os.Root) ([][2]string, error) {
-	name := ".pitwall-probe-" + nonce()
-	f, err := parent.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+// dir (Sol cl-s1): whether a mode change to 0755 sticks, whether a symlink
+// can be made, whether a name opens in another case. dir is the copy's own
+// folder, which pitwall made and holds: nothing outside it is touched, and
+// what it makes there it removes through that handle.
+func probe(dir *os.Root) ([][2]string, error) {
+	const name = ".pitwall-probe"
+	f, err := dir.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	defer parent.Remove(name)
 	err = f.Chmod(0o755)
 	var fi os.FileInfo
 	if err == nil {
@@ -292,16 +317,19 @@ func probe(parent *os.Root) ([][2]string, error) {
 	}
 	f.Close()
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, dir.Remove(name))
 	}
 	filemode := fi.Mode().Perm() == 0o755
-	link := name + "-l"
-	symlinks := parent.Symlink(name, link) == nil
-	if symlinks {
-		parent.Remove(link)
-	}
-	_, err = parent.Lstat(strings.ToUpper(name))
+	_, err = dir.Lstat(strings.ToUpper(name))
 	ignorecase := err == nil
+	err = nil
+	symlinks := dir.Symlink(name, name+"-l") == nil
+	if symlinks {
+		err = dir.Remove(name + "-l")
+	}
+	if err := errors.Join(err, dir.Remove(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	return [][2]string{{"core.filemode", fmt.Sprint(filemode)}, {"core.symlinks", fmt.Sprint(symlinks)}, {"core.ignorecase", fmt.Sprint(ignorecase)}}, nil
 }
 
@@ -325,9 +353,6 @@ func publishError(err error, rel string) error {
 	switch {
 	case errors.Is(err, fs.ErrExist):
 		return errorf("conflict", "%s already exists", rel)
-	case errors.Is(err, syscall.EXDEV):
-		// shortcut: the copy path of clone.md (copy records, leftover recovery) is not built; build it when a workspace on another file system than the state folder needs clones.
-		return errorf("unsupported", "%s is on another file system than pitwall's state folder, and pitwall does not copy a clone across file systems yet", rel)
 	}
 	return fileError(err, rel)
 }

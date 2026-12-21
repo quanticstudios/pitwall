@@ -34,10 +34,10 @@ func (h chatHub) GitClone(ctx context.Context, sessionID, url, path string, prog
 	if err != nil {
 		return "", err
 	}
-	root, _, err := h.d.webTrust(ws)
+	root, trust, err := h.d.webTrust(ws)
 	if err != nil {
 		return "", err
 	}
 	defer root.Close()
-	return h.d.clones.Run(ctx, root, path, url, progress)
+	return h.d.clones.Run(ctx, trust.Path, root, path, url, progress)
 }
