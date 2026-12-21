@@ -2913,19 +2913,27 @@ symlink `invalid`. A `path` that exists answers `conflict`.
 
 git clones into a private folder under pitwall's state folder
 (`$XDG_STATE_HOME/pitwall/clones`), which no tab's folder contains, so an
-agent in a tab cannot plant links where git writes. pitwall then sets the
-clone's `core.filemode`, `core.symlinks` and `core.ignorecase` from a
-probe of the destination folder, and moves the clone into place with one
-rename that never replaces what is at `path` and goes through the
-handles of the two folders, so a folder renamed after pitwall opened it
-still gets the clone. That rename is the commit point. Before it, a
+agent in a tab cannot plant links where git writes. pitwall moves the
+clone into place with one rename that never replaces what is at `path`
+and goes through the handles of the two folders, so a folder renamed
+after pitwall opened it still gets the clone. When the destination is on
+another file system than the state folder (the rename answers `EXDEV`,
+as it also does between two bind mounts of one file system), pitwall
+copies the clone instead, into a `.pitwall-clone-<random>` folder it
+makes beside `path`, through handles it opened itself, then renames that
+folder onto `path`. The copy keeps folders, file bytes, the executable
+bit and symlinks, not times or extended attributes, and sets the clone's
+`core.filemode`, `core.symlinks` and `core.ignorecase` from a probe in
+that folder. Two names the destination takes for one answer `conflict`;
+a destination that cannot hold the repo's symlinks answers
+`unsupported`. The rename onto `path` is the commit point. Before it, a
 failure leaves nothing in the workspace; something made at `path`
 meanwhile stays, and the answer is `conflict`. After it the answer is
-`ok`, with a `warning` if the staging folder could not be removed;
-pitwall empties its clones folder at every start. A destination on
-another file system than the state folder answers `unsupported`: pitwall
-does not copy a clone across file systems yet. So does a file system
-without a rename that refuses to replace.
+`ok`, with a `warning` if the staging folder or the copy's record could
+not be removed. pitwall empties its clones folder at every start, and
+removes a copy folder a stopped daemon left only if it is still the
+folder pitwall made, in the folder it was made in. A file system without
+a rename that refuses to replace answers `unsupported`.
 
 `gitCloneProgress` frames carry git's phase (`Counting objects`,
 `Receiving objects`, `Resolving deltas`, `Updating files`) and its
