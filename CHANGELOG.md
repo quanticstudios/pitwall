@@ -39,6 +39,7 @@ takes `--dry-run`.
 - TypeScript clients can use `@pitwall/sdk` to send commands and stream chat deltas over WebSocket. (ENG-3986)
 - TypeScript clients can use `@pitwall/sdk` to send commands and stream the session list and chat deltas over WebSocket. (ENG-3986)
 - Start guarded worktree workers on a schedule, from a local webhook, when PR checks fail or when a tab finishes. See `pitwall automations ls` and [configuration](docs/config.md#automations). (ENG-3987)
+- `pitwall codemode` lets an MCP client call several stdio tools from one sandboxed JavaScript function.
 
 ## v0.6.5
 

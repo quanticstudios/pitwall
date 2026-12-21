@@ -8,6 +8,7 @@ optional name act on the pane's own tab.
 | Command                               | Does                                                          |
 | ------------------------------------- | ------------------------------------------------------------- |
 | `pitwall`                             | Open a window on the most recently used session (starts the daemon if needed) |
+| `pitwall codemode --config FILE [--timeout 30s]` | [Run Code Mode](#code-mode) as an MCP server on stdio |
 | `pitwall -s <name>`                   | Open a window on a session, made if missing                   |
 | `pitwall session ls [--json]`         | List sessions: tabs, agents working and needing you, windows, last used; `*` marks the current one |
 | `pitwall session new [name] [-d] [dir]` | Make a session with a shell in dir and open a window on it; `-d` does not |
@@ -236,3 +237,55 @@ with permissions `0700` on Unix.
 Concurrent captures for the same folder wait for one another. The
 `[browser]` setting `persistent_profile = false` affects captures only.
 It leaves saved profiles and explicit browser commands available.
+
+## Code Mode
+
+Run `pitwall codemode --config /work/upstreams.json` to expose one MCP tool,
+`execute`. Pitwall starts each command in the file, reads its tool schemas
+and includes TypeScript-style signatures in the tool description. Use a
+separate file for upstream servers. Including the proxy itself starts a
+recursive chain of processes.
+
+For example, if your issue tracker provides a stdio server, put its command
+and arguments in `/work/upstreams.json`.
+
+```json
+{"mcpServers":{"issues":{"command":"/work/bin/issue-server","args":["stdio"]}}}
+```
+
+Register the proxy in the client you use. For Claude Code, add this entry
+to the project's `.mcp.json`.
+
+```json
+{"mcpServers":{"codemode":{"command":"pitwall","args":["codemode","--config","/work/upstreams.json"]}}}
+```
+
+For Codex, add this table to the trusted project's `.codex/config.toml`.
+
+```toml
+[mcp_servers.codemode]
+command = "pitwall"
+args = ["codemode", "--config", "/work/upstreams.json"]
+```
+
+For Antigravity CLI, register the same command with `agy`.
+
+```sh
+agy mcp add codemode -- pitwall codemode --config /work/upstreams.json
+```
+
+Pass a JavaScript function body as `execute`'s `code` string. Calls run
+synchronously and return the server's `structuredContent` or its `content`
+array. For a server whose `list` returns an `items` array, a script could be
+
+```js
+const open = mcp.issues.list({}).items.filter(item => item.open)
+return open.slice(0, 5).map(item => mcp.issues.get({id: item.id}))
+```
+
+Each script gets a fresh interpreter without filesystem, network or
+process APIs. **Only configure trusted commands.** Upstream commands inherit
+your environment and permissions. A script can use every tool they expose.
+The proxy enforces 50 calls and 65,536 bytes of JSON output per script.
+Use `--timeout 10s` to change the 30-second deadline. Failures return
+`isError: true` and JSON text with `error` and `message` fields.
