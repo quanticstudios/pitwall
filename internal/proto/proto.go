@@ -393,7 +393,11 @@ const Version = 18
 //
 // Level 151 added AllowWebAccess and model.Workspace.Origin, Trust and
 // TrustLost (TrustLevel, ENG-3894).
-const Level = 151
+//
+// Level 152 added TriggerAutomation and model.Workspace.Automation.
+const Level = 152
+
+const AutomationLevel = 152
 
 // TrustLevel added AllowWebAccess.
 const TrustLevel = 151
@@ -906,6 +910,8 @@ func Since(msg any) int {
 		return 14
 	case Text, TextResult:
 		return 13
+	case TriggerAutomation:
+		return AutomationLevel
 	case NewTask:
 		if m.Task.FreshWorktree {
 			return TaskWorktreeLevel
