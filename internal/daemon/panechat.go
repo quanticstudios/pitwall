@@ -86,6 +86,12 @@ type paneChat struct {
 	// and how far each was read.
 	agents  map[string]*agentFile
 	scanned time.Time // when subagents last looked for transcripts it lacked
+	// queuedOpened is whether the batch of questions under Codex's queued
+	// banner was open, queuedAt when syncQueued pressed Shift+Left, and
+	// queuedID the batch's card id.
+	queuedOpened bool
+	queuedAt     time.Time
+	queuedID     string
 	// lineAt is the offset of each line of the conversation read, by its
 	// uuid, and tip the last one's: a prompt whose parent is not the tip
 	// branches off, as after a rewind (branched).
@@ -295,6 +301,11 @@ type paneLive struct {
 	queued []session.QueuedInput
 	held   bool
 	reason string
+	key    time.Time // the user's last keystroke in the pane (tuiKeyAt)
+	// input types b into the pane in the background through its input
+	// queue, after any delivery typing now, if ok still holds for the
+	// pane's screen then; nil where nothing may type.
+	input func(b []byte, ok func(vt.Grid) bool)
 }
 
 // paneChatOf is pane id's chat, made on first use, and its pane's state;
@@ -332,6 +343,20 @@ func (d *Daemon) paneChatOf(id string) (*paneChat, paneLive, bool) {
 	}
 	l.sl, _ = d.liveStatusline(id)
 	l.queued, l.held, l.reason = d.chatQueued(id)
+	l.key = d.live.tuiKeyAt[id]
+	pn := l.p
+	l.input = func(b []byte, ok func(vt.Grid) bool) {
+		go func() {
+			d.sendMu.Lock()
+			defer d.sendMu.Unlock()
+			if !ok(pn.Snapshot()) {
+				return
+			}
+			if err := d.handle(context.Background(), proto.Input{Pane: id, Data: b}); err != nil {
+				log.Printf("pane chat %s: type %q: %v", id, b, err)
+			}
+		}()
+	}
 	pc := d.paneChats[id]
 	if p.Provider != model.ProviderClaude {
 		l.conf = ""
@@ -522,6 +547,7 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 	default:
 		pc.reduce(pc.tr.Resolve())
 	}
+	pc.syncQueued(l, g, liveQ) // why: first, so syncQuestion never takes its card for the question's
 	pc.syncQuestion(l, liveQ)
 	pc.syncTrust(l, g, liveQ != nil)
 	pc.offers(l, g)
@@ -576,11 +602,13 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 }
 
 // offers marks the approval the pane waits on with what its prompt
-// offers: one with no Allow for this session, as Claude Code's prompt for
-// a hook that asks, has the card leave that button out. l.act.Buttons are
-// the offers checkForms read off the screen. A hook's reason for asking,
-// which Claude Code prints over the prompt, becomes the approval's detail,
-// the card's line under the command. g is the pane's screen. Callers hold pc.mu.
+// offers. Options lists the prompt's choices for a card that shows them
+// all. NoSession says the prompt has no Allow for this session, as Claude
+// Code's prompt for a hook that asks does not, so the card leaves that
+// button out; l.act.Buttons are the offers checkForms read off the
+// screen. A hook's reason for asking, which Claude Code prints over the
+// prompt, becomes the approval's detail, the card's line under the
+// command. g is the pane's screen. Callers hold pc.mu.
 func (pc *paneChat) offers(l paneLive, g vt.Grid) {
 	a := l.act
 	if a.State != model.StatePendingApproval {
@@ -594,13 +622,17 @@ func (pc *paneChat) offers(l paneLive, g vt.Grid) {
 	if pc.prov == model.ProviderClaude && l.p != nil {
 		reason = agent.HookReason(g)
 	}
+	var opts []session.ApprovalOption
+	if l.p != nil {
+		opts = agent.ApprovalOptions(pc.prov, g)
+	}
 	for _, ap := range pc.snap.PendingApprovals {
 		detail := cmp.Or(reason, value(ap.Detail))
-		if ap.RequestType == session.RequestPlan || ap.NoSession == no && value(ap.Detail) == detail {
+		if ap.RequestType == session.RequestPlan || ap.NoSession == no && value(ap.Detail) == detail && slices.Equal(ap.Options, opts) {
 			continue
 		}
 		pc.reduce([]session.Event{{Type: session.EventRequestOpened, RequestID: ap.ID, RequestType: ap.RequestType,
-			Request: ap.Request, Detail: detail, NoSession: no}})
+			Request: ap.Request, Detail: detail, NoSession: no, Options: opts}})
 	}
 }
 
@@ -1438,6 +1470,10 @@ func (d *Daemon) paneApprove(id string, l paneLive, m proto.ChatApprove) error {
 	}
 	agy := l.prov == model.ProviderAntigravity
 	switch {
+	case m.Option != "" && strings.TrimSpace(m.Reason) != "":
+		return invalid("an option takes no reason; deny with the reason instead")
+	case m.Option != "":
+		return d.pressOption(id, at, m.Option)
 	case agy && m.Decision == "deny" && strings.TrimSpace(m.Reason) != "":
 		return chatError{"unsupported", "Antigravity's prompt takes no reason; deny it, then send the reason as a message"}
 	case agy && m.Decision == "allow-session":
@@ -1466,6 +1502,27 @@ func (d *Daemon) paneApprove(id string, l paneLive, m proto.ChatApprove) error {
 		return d.pressOffer(id, at, agent.AllowAlways)
 	}
 	return d.remoteAnswer(id, at, true)
+}
+
+// pressOption picks option id, its number, on the permission prompt pane
+// waits on since at, once the screen still shows that prompt and option.
+func (d *Daemon) pressOption(pane string, at int64, id string) error {
+	d.pressMu.Lock()
+	defer d.pressMu.Unlock()
+	p, a, asked, err := d.waiting(pane, at)
+	if err != nil {
+		return err
+	}
+	g := p.Snapshot()
+	if err := sameCommand(a, asked, g); err != nil {
+		return err
+	}
+	opts := agent.ApprovalOptions(a.Provider, g)
+	i := slices.IndexFunc(opts, func(o session.ApprovalOption) bool { return o.ID == id })
+	if i < 0 {
+		return errors.New("the pane's prompt no longer offers option " + id + "; answer it in its tab")
+	}
+	return d.fleetAnswer(pane, opts[i].Label, d.paneKey(pane, p, press(key.Name(id), p.Modes())))
 }
 
 // paneAnswer and answerPages live in question_drive.go.

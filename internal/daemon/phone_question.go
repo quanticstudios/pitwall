@@ -107,6 +107,9 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 	if option == -2 {
 		switch prov {
 		case model.ProviderCodex:
+			if q.Inline { // the Other row takes the text where it is
+				break
+			}
 			if err := send(press(key.NameTab, p.Modes())); err != nil {
 				return err
 			}

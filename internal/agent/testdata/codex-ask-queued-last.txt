@@ -1,0 +1,12 @@
+• Working (1m 19s • esc to interrupt)
+
+• Queued follow-up inputs
+
+
+  Favorite fruit?
+
+  › 1. Apple
+    2. Pear
+    3. Other
+
+  enter submit   ^] skip   shift+→ main prompt

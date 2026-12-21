@@ -1,0 +1,11 @@
+• Working (30s • esc to interrupt) · 1 background terminal running · /ps to vie…
+
+• Queued follow-up inputs
+  ? 2 questions · 8s
+    shift+← to answer
+
+
+› Ask Codex to do anything
+
+  GPT-6.2-Sol default · ~/project · Ask favorite color and fruit
+  ← for agents · ? for shortcuts                      ⚠ 4 warnings · f2 to view

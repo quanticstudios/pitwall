@@ -3,6 +3,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -354,7 +355,7 @@ func (d *driver) Approve(ctx context.Context, id string, decision session.Decisi
 		d.mu.Unlock()
 		return &session.ProviderError{Op: "approve", Message: "request is no longer pending"}
 	}
-	if decision.Always || decision.Cancel || len(decision.Input) > 0 || decision.Reason != "" {
+	if decision.Cancel || len(decision.Input) > 0 || decision.Reason != "" {
 		d.mu.Unlock()
 		return session.ErrUnsupported
 	}
@@ -362,7 +363,7 @@ func (d *driver) Approve(ctx context.Context, id string, decision session.Decisi
 	if decision.Allow {
 		kind = "allow_once"
 	}
-	if decision.ForSession {
+	if decision.ForSession || decision.Always {
 		if decision.Allow {
 			kind = "allow_always"
 		} else {
@@ -372,7 +373,7 @@ func (d *driver) Approve(ctx context.Context, id string, decision session.Decisi
 	var data []byte
 	var found bool
 	for _, o := range p.Options {
-		if o.Kind == kind {
+		if decision.OptionID == o.OptionID || decision.OptionID == "" && o.Kind == kind {
 			var err error
 			data, err = encodeLine(map[string]any{"jsonrpc": "2.0", "id": p.ID, "result": map[string]any{"outcome": map[string]string{"outcome": "selected", "optionId": o.OptionID}}})
 			if err != nil {
@@ -386,7 +387,7 @@ func (d *driver) Approve(ctx context.Context, id string, decision session.Decisi
 	}
 	if !found {
 		d.mu.Unlock()
-		return fmt.Errorf("ACP permission option %s: %w", kind, session.ErrUnsupported)
+		return fmt.Errorf("ACP permission option %s: %w", cmp.Or(decision.OptionID, kind), session.ErrUnsupported)
 	}
 	d.sending++
 	pos := len(d.queue)

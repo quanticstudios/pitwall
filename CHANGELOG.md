@@ -24,6 +24,8 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Approval cards show every option the agent's prompt offers, with the URL or file it asks about: Antigravity's six URL choices, its Persist to settings.json rows, Claude's and Codex's extra rows and ACP's options. Number keys 1 to 9 and clicks pick them.
+- Codex questions asked mid-turn, held under "Queued follow-up inputs", now open and answer from the chat card.
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
 - Tests: `TestLinesFlood` runs over `net.Pipe`, so its reply queue fills to 64 on every platform and Windows no longer skips it. Over loopback TCP under load, the socket stalled before the queue filled. `TestCwdFollowsCd` starts each Windows shell once outside the pane and times only pitwall's part, and a timeout says whether the shell exited and whether any output arrived. (ENG-3977)
 - Web: `deleteChat` deletes a chat for good again, for a connection with the `git.write` scope. A preview's token is bound to the chat's generation, which every import, archive and unarchive moves, so a chat that changed after the preview is kept and the confirm answers `conflict`. A live chat with a running turn answers `busy` unless `force`. A delete stopped after its rename is finished at the next start. (ENG-3970)

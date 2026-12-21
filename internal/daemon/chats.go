@@ -2257,19 +2257,27 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 // chatApprove answers a pending approval; Request "" names the only one.
 // First wins: the request leaves the snapshot before the driver hears.
 func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) error {
-	dec := session.Decision{Reason: m.Reason}
-	switch m.Decision {
-	case "allow":
-		dec.Allow = true
-	case "allow-session":
-		dec.Allow, dec.ForSession = true, true
-	case "allow-always":
-		dec.Allow, dec.Always = true, true
-	case "deny":
-	case "cancel":
-		dec.Cancel = true
-	default:
-		return invalid("unknown decision %q: want allow, allow-session, allow-always, deny or cancel", m.Decision)
+	dec := session.Decision{Reason: m.Reason, OptionID: m.Option}
+	decide := func(decision string) error {
+		switch decision {
+		case "allow":
+			dec.Allow = true
+		case "allow-session":
+			dec.Allow, dec.ForSession = true, true
+		case "allow-always":
+			dec.Allow, dec.Always = true, true
+		case "deny":
+		case "cancel":
+			dec.Cancel = true
+		default:
+			return invalid("unknown decision %q: want allow, allow-session, allow-always, deny or cancel", decision)
+		}
+		return nil
+	}
+	if m.Option == "" {
+		if err := decide(m.Decision); err != nil {
+			return err
+		}
 	}
 	ids := make([]string, len(c.snap.PendingApprovals))
 	for i, a := range c.snap.PendingApprovals {
@@ -2280,6 +2288,14 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 		return err
 	}
 	approval := c.snap.PendingApprovals[slices.Index(ids, id)]
+	if m.Option != "" {
+		i := slices.IndexFunc(approval.Options, func(o session.ApprovalOption) bool { return o.ID == m.Option })
+		if i < 0 {
+			return invalid("the approval offers no option %q", m.Option)
+		}
+		m.Decision = optionDecision(approval.Options[i])
+		_ = decide(m.Decision) // optionDecision gives only known decisions
+	}
 	if len(m.Content) != 0 {
 		if approval.RequestType != session.RequestMCPElicitation || m.Decision != "allow" {
 			return invalid("content requires allow on an MCP form elicitation")
@@ -2317,6 +2333,15 @@ func (d *Daemon) chatApprove(ctx context.Context, c *chat, m proto.ChatApprove) 
 		}
 	}
 	return nil
+}
+
+// optionDecision is the decision an approval option stands for, for the
+// fleet's record and the plan check: its allow kind, else deny.
+func optionDecision(o session.ApprovalOption) string {
+	if o.Kind == "allow" || o.Kind == "allow-session" || o.Kind == "allow-always" {
+		return o.Kind
+	}
+	return "deny"
 }
 
 type attachmentAnswerer interface {

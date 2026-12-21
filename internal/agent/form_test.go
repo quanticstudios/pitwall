@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -727,5 +728,75 @@ func TestPlanOffersTextField(t *testing.T) {
 	}
 	if got := Offers(a, g); len(got) != 0 {
 		t.Fatalf("offers %v with the cursor on the text field", got)
+	}
+}
+
+func TestApprovalOptions(t *testing.T) {
+	for _, tc := range []struct {
+		p                  model.Provider
+		file, kinds, label string
+	}{
+		{model.ProviderAntigravity, "popups/agy-tool-confirm-url-access", "allow allow-session allow-always deny deny-session deny-always", "No, and always deny access to 'apple.com' (Persist to settings.json)"},
+		{model.ProviderAntigravity, "popups/agy-tool-confirm-command", "allow allow-session allow-always deny", "Yes, and always allow for commands that start with 'echo' (Persist to settings.json)"},
+		{model.ProviderAntigravity, "popups/agy-tool-confirm-file-access", "allow allow-always deny", "Yes, and always allow non-workspace access"},
+		{model.ProviderClaude, "popups/claude-perm-bash-prefix", "allow allow-always allow-session deny", "No"},
+		{model.ProviderCodex, "tuios-codex-approval", "allow allow-always deny", "Yes, and don't ask again for this command"},
+	} {
+		g := popupGrid(t, "testdata/"+tc.file+".txt")
+		got := ApprovalOptions(tc.p, g)
+		var kinds []string
+		found := false
+		for i, o := range got {
+			kinds = append(kinds, o.Kind)
+			found = found || o.Label == tc.label
+			if o.ID != strconv.Itoa(i+1) {
+				t.Error(o)
+			}
+		}
+		if strings.Join(kinds, " ") != tc.kinds || !found {
+			t.Errorf("%s (%v): %+v", tc.file, StateOf(tc.p, g), got)
+		}
+	}
+}
+
+// A label Codex wraps after a URL's slashes joins without a space there.
+func TestApprovalOptionsWrappedURL(t *testing.T) {
+	g := gridOf("  Would you like to run the following command?", "", "  $ curl -sI https://example.com", "",
+		"› 1. Yes, proceed (y)", "  2. Yes, and don't ask again for commands that start with `curl -sI https://", "     example.com` (p)",
+		"  3. No, and tell Codex what to do differently (esc)", "", "  Press enter to confirm or esc to cancel")
+	opts := ApprovalOptions(model.ProviderCodex, g)
+	if len(opts) != 3 || opts[1].Label != "Yes, and don't ask again for commands that start with `curl -sI https://example.com`" {
+		t.Fatalf("options %+v", opts)
+	}
+}
+
+// With the cursor on an amend or tell-the-agent field, a digit types into
+// the field, so the prompt lists no options to press.
+func TestApprovalOptionsTextField(t *testing.T) {
+	for _, tc := range []struct {
+		p    model.Provider
+		file string
+	}{
+		{model.ProviderAntigravity, "popups/agy-tool-confirm-amend"},
+		{model.ProviderClaude, "popups/claude-perm-edit-amend"},
+	} {
+		g := popupGrid(t, "testdata/"+tc.file+".txt")
+		if StateOf(tc.p, g) != model.StatePendingApproval {
+			t.Fatalf("%s: state %v", tc.file, StateOf(tc.p, g))
+		}
+		if got := ApprovalOptions(tc.p, g); got != nil {
+			t.Errorf("%s: options %+v with the cursor on a text field", tc.file, got)
+		}
+	}
+}
+
+// A Claude label wrapped after a path keeps its space, and Claude's key
+// hint goes as Codex's does.
+func TestApprovalOptionsClaudeLabels(t *testing.T) {
+	g := gridOf(" Bash command", " ls src/", "", " Do you want to proceed?", " ❯ 1. Yes",
+		"   2. Yes, and allow reading from src/", "      during this session (shift+tab)", "   3. No", "", " Esc to cancel")
+	opts := ApprovalOptions(model.ProviderClaude, g)
+	if len(opts) != 3 || opts[1].Label != "Yes, and allow reading from src/ during this session" {
+		t.Fatalf("options %+v", opts)
 	}
 }

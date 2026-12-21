@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
@@ -669,3 +670,55 @@ func squeeze(s string) string {
 		return -1
 	}, s)
 }
+
+// ApprovalOptions reads every numbered choice on the permission prompt
+// on g, for Antigravity, Claude Code and Codex: IDs are the options'
+// numbers, which answer them; labels join a wrapped option's lines and
+// drop Codex's and Claude's key hints, as "(y)" or "(shift+tab)". Kind sorts each as allow or deny,
+// with -session for this conversation and -always for longer. Nil when
+// g shows no permission prompt with a cursor on one of two or more
+// options, or the cursor is on a field the user types into.
+func ApprovalOptions(p model.Provider, g vt.Grid) []session.ApprovalOption {
+	if p != model.ProviderAntigravity && p != model.ProviderClaude && p != model.ProviderCodex || StateOf(p, g) != model.StatePendingApproval {
+		return nil
+	}
+	rows := screenRows(g)
+	opts := formOptions(rows)
+	cur := slices.IndexFunc(opts, func(o formOption) bool { return o.cursor })
+	if len(opts) < 2 || cur < 0 || textRow.MatchString(opts[cur].label) {
+		return nil // on an amend or tell-the-agent field a digit types into it
+	}
+	out := make([]session.ApprovalOption, len(opts))
+	for i, o := range opts {
+		label := o.label
+		for _, row := range rows[o.row+1:] {
+			line := strings.TrimSpace(row)
+			if line == "" || optionLine.MatchString(row) || menuHint(line) || strings.HasPrefix(strings.ToLower(line), "esc to ") || strings.HasPrefix(line, "Press enter") || ruleOf(line, "─") {
+				break
+			}
+			if strings.HasSuffix(label, "://") { // Codex breaks a URL after its scheme
+				label += line
+			} else {
+				label += " " + line
+			}
+		}
+		label = keyHint.ReplaceAllString(label, "")
+		low := strings.ReplaceAll(strings.ToLower(label), "’", "'")
+		kind := "allow"
+		if strings.HasPrefix(low, "no") {
+			kind = "deny"
+		}
+		switch {
+		case strings.Contains(low, "in this conversation"), strings.Contains(low, "this session"), strings.Contains(low, "switch to"), strings.Contains(low, "allow all"):
+			kind += "-session"
+		case strings.Contains(low, "always"), strings.Contains(low, "don't ask again"), strings.Contains(low, "persist to"):
+			kind += "-always"
+		}
+		out[i] = session.ApprovalOption{ID: strconv.Itoa(i + 1), Label: label, Kind: kind}
+	}
+	return out
+}
+
+// keyHint is the key Codex or Claude prints after an option, as " (y)",
+// " (esc)" or " (shift+tab)".
+var keyHint = regexp.MustCompile(` \((?:[a-z]|esc|tab|(?:shift|ctrl|alt)\+[a-z]+)\)$`)

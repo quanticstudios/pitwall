@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -270,7 +271,8 @@ func (d *cdraw) toneCard(gtx layout.Context, ic, title string, tone color.NRGBA,
 
 // approvalCard is a pending approval: what it runs in mono, why it asks
 // when the request says, and Allow 1, Allow for session 2, Deny 3, which
-// opens a field for the reason.
+// opens a field for the reason. A prompt that lists its options shows
+// those instead, each on its number (optionButtons, optionRows).
 func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dimensions {
 	if d.ledger {
 		return d.ledgerApprovalCard(gtx, a)
@@ -310,6 +312,12 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 				return d.selectable(gtx, d.t.sel("why:"+a.ID), d.small(th.Muted), why)
 			},
 			func(gtx layout.Context) layout.Dimensions {
+				if len(a.Options) > 0 && !inlineOptions(a.Options) {
+					return d.optionRows(gtx, a, e != nil)
+				}
+				if len(a.Options) > 0 {
+					return wrapRow(gtx, gtx.Dp(theme.SpaceS), d.optionButtons(a, danger, e != nil)...)
+				}
 				return wrapRow(gtx, gtx.Dp(theme.SpaceS),
 					func(gtx layout.Context) layout.Dimensions {
 						return d.keyButton(gtx, &bs[0], !danger, "Allow", d.t.capFor(a.ID, "1"), true)
@@ -336,6 +344,62 @@ func (d *cdraw) approvalCard(gtx layout.Context, a session.Approval) layout.Dime
 			},
 		)
 	})
+}
+
+// inlineOptions is whether a prompt's options fit a row of buttons: two
+// or three short ones. More, or a long label, take a row each.
+func inlineOptions(opts []session.ApprovalOption) bool {
+	return len(opts) <= 3 && !slices.ContainsFunc(opts, func(o session.ApprovalOption) bool { return utf8.RuneCountInString(o.Label) > 24 })
+}
+
+// optBtns is a's clickables, one per option.
+func (d *cdraw) optBtns(a session.Approval) []widget.Clickable {
+	bs := d.t.optBtns[a.ID]
+	if len(bs) != len(a.Options) {
+		bs = make([]widget.Clickable, len(a.Options))
+		d.t.optBtns[a.ID] = bs
+	}
+	return bs
+}
+
+// optionButtons are a's options as buttons, each on its number's keycap:
+// the first Allow primary unless the command is destructive, the plain
+// deny gone while its reason field is open.
+func (d *cdraw) optionButtons(a session.Approval, danger, reasoning bool) []layout.Widget {
+	bs := d.optBtns(a)
+	primary := !danger
+	var ws []layout.Widget
+	for i, o := range a.Options {
+		if o.Kind == "deny" && reasoning {
+			continue
+		}
+		p := primary && strings.HasPrefix(o.Kind, "allow")
+		primary = primary && !p
+		ws = append(ws, func(gtx layout.Context) layout.Dimensions {
+			return d.keyButton(gtx, &bs[i], p, o.Label, d.t.capFor(a.ID, keyFor(true, i)), true)
+		})
+	}
+	return ws
+}
+
+// optionRows are a's options as compact rows, each on its number's
+// keycap, for prompts with more options or longer labels than a row of
+// buttons holds.
+func (d *cdraw) optionRows(gtx layout.Context, a session.Approval, reasoning bool) layout.Dimensions {
+	th := d.th
+	bs := d.optBtns(a)
+	var rs []layout.Widget
+	for i, o := range a.Options {
+		if o.Kind == "deny" && reasoning {
+			continue
+		}
+		rs = append(rs, func(gtx layout.Context) layout.Dimensions {
+			return d.option(gtx, &bs[i], false, false, d.t.capFor(a.ID, keyFor(true, i)), func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, th, th.UIFont, th.Sp(theme.Body), th.Fg, o.Label, 0)
+			})
+		})
+	}
+	return vstack(gtx, gtx.Dp(theme.Space2XS), rs...)
 }
 
 // denyKey is the key that denies a's card: 3, or 2 when it has no Allow

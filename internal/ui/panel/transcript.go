@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"cmp"
 	"image"
 	"io"
 	"math"
@@ -160,6 +161,7 @@ type Transcript struct {
 	size     image.Point // the transcript's, in the last frame
 
 	answer       map[string]*[3]widget.Clickable // per pending approval, one per decisions entry
+	optBtns      map[string][]widget.Clickable   // per pending approval with Options, one per option
 	sent         map[string]bool                 // requests answered here that the chat has not resolved yet
 	answers      []Answer                        // not taken by Answers yet
 	reasons      map[string]*widget.Editor       // approvals whose Deny or Refine opened the reason field
@@ -171,6 +173,7 @@ type Transcript struct {
 	keyReq       string                          // the approval the number keys answer
 	keyPlan      bool                            // keyReq is a plan: 1 approves, 2 refines
 	keyNoSession bool                            // keyReq's prompt offers no Allow for this session: 2 denies
+	keyOpts      []session.ApprovalOption        // keyReq's own options, when it lists them: key N picks the Nth
 	keyAsk       string                          // else the question they pick in
 	plan         *planDraft                      // comments on the plan that waits, see plancomments.go
 	typeIn       *widget.Editor                  // an Other field a key picked, to focus in the next Layout
@@ -213,6 +216,7 @@ type Answer struct {
 	Request  string
 	Decision string // allow, allow-session, deny
 	Reason   string // what a denial tells the agent to do instead, "" for none
+	Option   string // the session.ApprovalOption ID picked, "" for a decision alone
 }
 
 // InputAnswer is a question answered on its card: question id to the
@@ -384,6 +388,7 @@ func (t *Transcript) OpenAide() bool {
 }
 
 // Key answers the newest request by key name: 1, 2 or 3 an approval,
+// 1 to 9 the option of that number on one that lists its options,
 // a number picks a question's option, Left/Right step between questions,
 // and Enter moves on or sends it. It reports whether the key did
 // something. The window's composer calls it while it is empty; the
@@ -424,6 +429,14 @@ func (t *Transcript) Key(name string) bool {
 				return false
 			}
 		}
+	}
+	if t.keyReq != "" && len(t.keyOpts) > 0 {
+		n, err := strconv.Atoi(name)
+		if err != nil || n < 1 || n > min(len(t.keyOpts), 9) {
+			return false
+		}
+		t.pickOption(t.keyReq, t.keyOpts[n-1])
+		return true
 	}
 	opts := 0
 	if a := t.asks[t.keyAsk]; a != nil && len(a.opts) > 0 {
@@ -787,6 +800,7 @@ func (t *Transcript) init() {
 	t.open, t.clicks, t.sels, t.selAt = map[string]bool{}, map[string]*widget.Clickable{}, map[string]*widget.Selectable{}, map[string]int{}
 	t.docs, t.copied = map[string]*reply{}, map[string]time.Time{}
 	t.answer, t.sent, t.asks = map[string]*[3]widget.Clickable{}, map[string]bool{}, map[string]*ask{}
+	t.optBtns = map[string][]widget.Clickable{}
 	t.reasons = map[string]*widget.Editor{}
 	t.list.Axis = layout.Vertical
 	t.span.ord, t.span.size, t.span.typed, t.span.whole = map[string]int{}, map[*widget.Selectable]image.Point{}, map[string]ctext{}, map[*widget.Selectable]bool{}
@@ -870,6 +884,34 @@ func (t *Transcript) decide(id, decision string) { t.decideWhy(id, decision, "")
 
 // decideWhy answers approval id once, a denial with reason.
 func (t *Transcript) decideWhy(id, decision, reason string) {
+	t.decideAs(Answer{Request: id, Decision: decision, Reason: reason}, "")
+}
+
+// pickOption answers approval id with option o: the plain deny opens the
+// reason field as Deny does, any other sends o, its line o's label.
+func (t *Transcript) pickOption(id string, o session.ApprovalOption) {
+	switch o.Kind {
+	case "deny":
+		t.openReason(id)
+	case "allow":
+		t.decideAs(Answer{Request: id, Decision: "allow", Option: o.ID}, "")
+	default:
+		t.decideAs(Answer{Request: id, Decision: optionDecision(o.Kind), Option: o.ID}, o.Label)
+	}
+}
+
+// optionDecision is the decision an option of kind stands for: its allow
+// kind, else deny.
+func optionDecision(kind string) string {
+	if kind == "allow" || kind == "allow-session" || kind == "allow-always" {
+		return kind
+	}
+	return "deny"
+}
+
+// decideAs sends a once; line, when not "", is what its answered line says.
+func (t *Transcript) decideAs(a Answer, line string) {
+	id, decision, reason := a.Request, a.Decision, a.Reason
 	if id == "" || t.sent[id] {
 		return
 	}
@@ -877,11 +919,11 @@ func (t *Transcript) decideWhy(id, decision, reason string) {
 	if t.plan != nil && t.plan.id == id {
 		t.plan.answer = decision
 	}
-	t.answers = append(t.answers, Answer{Request: id, Decision: decision, Reason: reason})
+	t.answers = append(t.answers, a)
 	if t.keyReq == id {
 		t.keyReq = ""
 	}
-	line := decisionLine[decision]
+	line = cmp.Or(line, decisionLine[decision])
 	if t.plans[id] {
 		line = planLine[decision]
 	}
@@ -1317,7 +1359,8 @@ func (t *Transcript) settle(gtx layout.Context, s *session.Snapshot) {
 			return r.after != "" && !slices.ContainsFunc(s.Content, func(it session.Item) bool { return it.ID == r.after })
 		})
 	}
-	t.keyReq, t.keyAsk, t.keyPlan, t.keyNoSession, t.items = "", "", false, false, len(s.Content)
+	t.keyReq, t.keyAsk, t.keyPlan, t.keyNoSession, t.keyOpts, t.items = "", "", false, false, nil, len(s.Content)
+	opts := map[string][]session.ApprovalOption{}
 	t.last = ""
 	if n := len(s.Content); n > 0 {
 		t.last = s.Content[n-1].ID
@@ -1334,8 +1377,11 @@ func (t *Transcript) settle(gtx layout.Context, s *session.Snapshot) {
 		if a.RequestType == session.RequestPlan {
 			t.plans[a.ID], t.what[a.ID] = true, firstLine(strings.TrimLeft(deref(a.Detail), "# "))
 		}
+		if a.RequestType != session.RequestPlan {
+			opts[a.ID] = a.Options
+		}
 		if !t.sent[a.ID] {
-			t.keyReq, t.keyPlan, t.keyNoSession = a.ID, a.RequestType == session.RequestPlan, a.NoSession
+			t.keyReq, t.keyPlan, t.keyNoSession, t.keyOpts = a.ID, a.RequestType == session.RequestPlan, a.NoSession, opts[a.ID]
 		}
 	}
 	if t.askQs == nil {
@@ -1366,6 +1412,16 @@ func (t *Transcript) settle(gtx layout.Context, s *session.Snapshot) {
 		}
 		if !pending[id] {
 			delete(t.answer, id)
+		}
+	}
+	for id, bs := range t.optBtns {
+		for i := range bs {
+			if bs[i].Clicked(gtx) && pending[id] && i < len(opts[id]) {
+				t.pickOption(id, opts[id][i])
+			}
+		}
+		if !pending[id] {
+			delete(t.optBtns, id)
 		}
 	}
 	t.reasonEvents(gtx, pending)
