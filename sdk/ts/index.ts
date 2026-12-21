@@ -58,6 +58,10 @@ export class Connection extends Commands {
     return this.stream("chat:" + sessionId, signal, () => this.subscribe({ sessionId, after }),
       () => this.unsubscribe({ sessionId }), frame => {
         if (frame.type !== "deltas" || frame.sessionId !== sessionId) return;
+        const expected = this.welcome?.deltaVersion;
+        const other = frame.deltas.find(delta => delta.version !== expected);
+        // The client cannot read this server, so it stops instead of resyncing in a loop.
+        if (other) throw new Error(`delta version ${other.version}, expected ${expected}`);
         after = frame.deltas.at(-1)?.seq ?? frame.seq ?? after;
         return frame;
       });
@@ -98,7 +102,13 @@ export class Connection extends Commands {
           resume,
           finish,
           receive: frame => {
-            const match = select(frame);
+            let match: T | undefined;
+            try {
+              match = select(frame);
+            } catch (error) {
+              cancel();
+              return controller.error(error);
+            }
             if (match) controller.enqueue(match);
           },
         });

@@ -46,7 +46,8 @@ with code `unsupported`. Use `pitwall events` for pane events.
 `client.sessions()` yields the session list, then its changes.
 Use one delta stream per chat.
 Breaking the loop or aborting sends the matching unsubscribe command.
-A removed chat ends its stream. Avoid mixing these streams with manual
+A removed chat ends its stream. A delta whose `version` is not
+`welcome.deltaVersion` ends the stream with an error and unsubscribes. Avoid mixing these streams with manual
 subscribe commands on the same connection.
 Other pushed frames, such as `tabs` and `fleet`, have no stream yet.
 
