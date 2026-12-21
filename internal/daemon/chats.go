@@ -91,7 +91,10 @@ type chat struct {
 
 	usesNewProvider atomic.Bool // mirrored from cfg for web lists
 
+	warmMu sync.Mutex // serializes recap builds while a cancelled build exits
+
 	// Owned by the loop.
+	warm     *warmRecap
 	cfg      session.Config
 	cfgDirty bool // config changed since last save
 	snap     session.Snapshot
@@ -2471,10 +2474,12 @@ func (d *Daemon) chatChanged(c *chat) {
 		State: c.snap.SessionState, Pending: len(c.snap.PendingApprovals) + len(c.snap.PendingUserInputs),
 		Queued: len(c.cfg.Queue), QueueHeld: queueHeld(c.snap.QueuePaused, c.snap.QueueReason), Turns: len(c.snap.Turns), Seq: c.seq,
 		UpdatedAt: c.sum.UpdatedAt, Title: c.sum.Title, RecentPrompt: c.cfg.RecentPrompt, Pinned: c.cfg.Pinned,
-		Terminal: c.term,
+		Terminal: c.term, HandoffRecap: d.warmHandoff(c),
 	}
 	same := s
 	same.Seq = c.sum.Seq
+	statusChanged := s.HandoffRecap != c.sum.HandoffRecap
+	same.HandoffRecap = c.sum.HandoffRecap
 	moved := same != c.sum
 	if moved {
 		s.UpdatedAt = time.Now()
@@ -2492,7 +2497,7 @@ func (d *Daemon) chatChanged(c *chat) {
 	}
 	s.Title = d.st.Chats[i].Title // retitle keeps it
 	d.st.Chats[i] = s
-	if moved {
+	if moved || statusChanged {
 		d.changed()
 	}
 	after := d.chatActivity(c)
