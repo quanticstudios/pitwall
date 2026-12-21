@@ -150,15 +150,68 @@ jobs:
           key: ${{ steps.gocache.outputs.cache-primary-key }}
 
   # The check main requires: every linux-test shard passed.
+  # why: README B "a command enters welcome.capabilities on an OS only once
+  # every row for that OS passes in a CI job that gates the merge"; fs.md's
+  # Linux row is ext4 (the shards above), tmpfs, xfs and btrfs, and mounts
+  # inside a repo in a private mount namespace.
+  linux-fs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: echo "GOFLAGS=-tags=novulkan,$(cat scripts/ts-tags.txt) -count=1" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the file system tools
+        run: |
+          apt="sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          $apt update
+          $apt install -y --no-install-recommends xfsprogs btrfs-progs socat jq
+      - name: Build the fs tests
+        run: |
+          for p in workfs daemon web remote; do
+            go test -c -race -o "$RUNNER_TEMP/$p.test" ./internal/$p
+          done
+      - name: The fs tests on tmpfs, xfs and btrfs
+        run: |
+          set -eu
+          for fs in tmpfs xfs btrfs; do
+            m="$RUNNER_TEMP/mnt-$fs"
+            mkdir -p "$m"
+            if [ "$fs" = tmpfs ]; then
+              sudo mount -t tmpfs -o size=3g tmpfs "$m"
+            else
+              truncate -s 3G "$RUNNER_TEMP/$fs.img"
+              sudo "mkfs.$fs" -q "$RUNNER_TEMP/$fs.img"
+              sudo mount -o loop "$RUNNER_TEMP/$fs.img" "$m"
+            fi
+            sudo chown "$(id -u):$(id -g)" "$m"
+            for p in workfs daemon web remote; do
+              echo "::group::$p on $fs"
+              (cd "internal/$p" && TMPDIR="$m" "$RUNNER_TEMP/$p.test" -test.run '^Test(FS|WebFS|File|Phone)' -test.timeout 10m)
+              echo "::endgroup::"
+            done
+          done
+      - name: Mounts inside a repo
+        run: |
+          sudo env PITWALL_FS_MOUNTS=1 unshare --mount --propagation private "$RUNNER_TEMP/workfs.test" -test.run '^TestFSMountBoundary$' -test.v | tee "$RUNNER_TEMP/mount.out"
+          grep -q -- '--- PASS: TestFSMountBoundary' "$RUNNER_TEMP/mount.out" # a skip fails here
+
   linux:
     if: always()
-    needs: linux-test
+    needs: [linux-test, linux-fs]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
           RESULT: ${{ needs.linux-test.result }}
-        run: test "$RESULT" = success
+          FS: ${{ needs.linux-fs.result }}
+        run: test "$RESULT" = success && test "$FS" = success
 
   # pitwall-core: the daemon and every command but the window. No apt step,
   # so a runtime dependency on a GUI library fails here; every go command,

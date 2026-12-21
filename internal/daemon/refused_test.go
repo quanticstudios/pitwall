@@ -45,18 +45,19 @@ func TestRefusedCommandsAbsent(t *testing.T) {
 		t.Fatalf("start: %v", r)
 	}
 	refused := []map[string]any{
-		{"type": "fsListDir", "sessionId": chat, "path": "."},
-		{"type": "fsReadFile", "sessionId": chat, "path": "a.txt"},
-		{"type": "fsSearchContent", "sessionId": chat, "query": "x"},
-		{"type": "fsWriteFile", "sessionId": chat, "path": "a.txt", "text": "x"},
 		{"type": "gitClone", "url": "https://example.invalid/r.git", "dir": dir},
 		{"type": "worktreeSetup", "sessionId": chat},
 		{"type": "cancelWorktreeSetup", "sessionId": chat},
 		{"type": "exportHandoff", "sessionId": chat},
 		{"type": "applyHandoff", "root": dir, "handoff": "x"},
 	}
-	if runtime.GOOS != "linux" { // removeWorktree is served on Linux (web_remove_test.go)
-		refused = append(refused, map[string]any{"type": "removeWorktree", "sessionId": chat})
+	if runtime.GOOS != "linux" { // removeWorktree (web_remove_test.go) and the fs commands (fs.md) are served on Linux only
+		refused = append(refused,
+			map[string]any{"type": "removeWorktree", "sessionId": chat},
+			map[string]any{"type": "fsListDir", "sessionId": chat, "path": "."},
+			map[string]any{"type": "fsReadFile", "sessionId": chat, "path": "a.txt"},
+			map[string]any{"type": "fsSearchContent", "sessionId": chat, "query": "x"},
+			map[string]any{"type": "fsWriteFile", "sessionId": chat, "path": "a.txt", "text": "x"})
 	}
 	for _, frame := range refused {
 		typ := frame["type"].(string)

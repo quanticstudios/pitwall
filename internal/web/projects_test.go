@@ -74,17 +74,17 @@ func isolateGit(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 }
 
-// TestWorkspaceCommandsRefused: pitwall offers none of aide's workspace
-// file commands and answers each unsupported, saying why, so a client
-// falls back rather than reaching a chat's files.
+// TestWorkspaceCommandsRefused: a Chats without the workspace gate offers
+// none of the workspace file commands and answers each unsupported, saying
+// why, so a client falls back; gitClone is refused everywhere.
 func TestWorkspaceCommandsRefused(t *testing.T) {
 	welcome, call := filesClient(t, &fakeFiles{fakeChats: newFakeChats(t)})
-	for _, typ := range workspaceCommands {
+	for _, typ := range slices.Concat(fsReads, fsWrites, []string{"gitClone"}) {
 		if slices.Contains(welcome["capabilities"].([]any), any(typ)) {
 			t.Errorf("welcome.capabilities offers %s", typ)
 		}
 		r := call(map[string]any{"type": typ, "sessionId": "chat-1", "path": "a.txt", "text": "x", "query": "x", "url": "https://example.com/r.git"})
-		if r["ok"] != false || r["code"] != "unsupported" || !strings.Contains(fmt.Sprint(r["message"]), "not served in this release") {
+		if r["ok"] != false || r["code"] != "unsupported" || !strings.Contains(fmt.Sprint(r["message"]), "not served") {
 			t.Errorf("%s: %v, want unsupported with the reason", typ, r)
 		}
 	}

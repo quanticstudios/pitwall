@@ -1,9 +1,11 @@
 package pinned
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix"
 )
@@ -14,7 +16,7 @@ var statx = unix.Statx
 // walk opens every element but the last with O_PATH, which needs only
 // search permission, so a repo behind a traverse-only folder is served.
 // The last element is opened for reading.
-func walk(top string, parts []string, abs string) (*os.Root, error) {
+func walk(top string, parts []string, abs string, ids *[]ID) (*os.Root, error) {
 	flags := unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC
 	if len(parts) == 0 {
 		flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC
@@ -50,7 +52,13 @@ func walk(top string, parts []string, abs string) (*os.Root, error) {
 		opened(part, &got)
 		if err != nil || got != want {
 			unix.Close(next)
+			if e := outOf(err); e != nil {
+				return nil, e
+			}
 			return nil, changed(abs)
+		}
+		if ids != nil {
+			*ids = append(*ids, got)
 		}
 		fd = next
 	}
@@ -70,6 +78,9 @@ func walk(top string, parts []string, abs string) (*os.Root, error) {
 	}
 	if err != nil || err2 != nil || got != want {
 		root.Close()
+		if e := cmp.Or(outOf(err), outOf(err2)); e != nil {
+			return nil, e
+		}
 		return nil, changed(abs)
 	}
 	return root, nil
@@ -83,6 +94,16 @@ func modeOf(mode uint32) os.FileMode {
 		return 0
 	}
 	return os.ModeIrregular
+}
+
+// noBirthTimes, set by WithoutBirthTimes, drops every birth time.
+var noBirthTimes atomic.Bool
+
+// WithoutBirthTimes is for other packages' tests: until restore runs,
+// every file system reads as one with no birth time (NFS, many FUSE).
+func WithoutBirthTimes() (restore func()) {
+	noBirthTimes.Store(true)
+	return func() { noBirthTimes.Store(false) }
 }
 
 // birthTimes: an ID here needs the birth time.
@@ -108,7 +129,7 @@ func statID(fd int, name string, flags int) (ID, uint32, error) {
 		return ID{}, 0, &os.PathError{Op: "statx", Path: name, Err: err}
 	}
 	id := ID{Dev: unix.Mkdev(st.Dev_major, st.Dev_minor), Ino: [2]uint64{st.Ino}}
-	if st.Mask&unix.STATX_BTIME != 0 {
+	if st.Mask&unix.STATX_BTIME != 0 && !noBirthTimes.Load() {
 		id.Birth = st.Btime.Sec*1e9 + int64(st.Btime.Nsec)
 	}
 	return id, uint32(st.Mode), nil

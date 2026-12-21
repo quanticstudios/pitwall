@@ -1757,7 +1757,7 @@
             },
             "text": {
               "type": "string",
-              "description": "prPrompt: the message, \"\" with nothing to send; readPane and scrollback: the pane's text."
+              "description": "prPrompt: the message, \"\" with nothing to send; readPane and scrollback: the pane's text; fsReadFile: the file's."
             },
             "checkpoints": {
               "type": "array",
@@ -2015,6 +2015,19 @@
             "truncated": {
               "type": "boolean",
               "description": "fsListDir, fsSearchContent, findInChat and searchChats: true when the answer stopped at a bound, or searchChats at its 30 s. errlog and timelog: true when older lines were left out."
+            },
+            "truncatedBy": {
+              "enum": ["entries", "scan", "files", "bytes", "matches", "reply", "deadline", "memory"],
+              "description": "fsListDir and fsSearchContent, with truncated true: the bound the answer stopped at."
+            },
+            "skipped": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "fsListDir: names left out. fsSearchContent: listed files not searched."
+            },
+            "untrackedSearched": {
+              "type": "boolean",
+              "description": "fsSearchContent: whether untracked files not ignored were searched too."
             },
             "hits": {"type": "array", "items": {"$ref": "#/$defs/chatHit"}, "description": "findInChat: the hits, oldest first."},
             "results": {"type": "array", "items": {"$ref": "#/$defs/chatSearchResult"}, "description": "searchChats: the chats, best first."},
@@ -8477,7 +8490,7 @@
       "additionalProperties": false
     },
     "fsListDir": {
-      "description": "The entries of a folder in a chat's workspace. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "description": "The entries of a folder in a chat's trusted repo top, sorted by name, without git's folder. data has entries, skipped (names left out: not UTF-8, or not a name every OS can hold) and truncated, with truncatedBy entries (limit) or scan (100,000 read). Refused, with the reason: a tab with no trust record (a web client or the phone made it, an import, from before this release, or dropped at a restart: Allow web access in its tab menu restores it); a repo top that is the home folder, holds it, is an account folder or is in one; an account folder or the home folder on the way; the repo's git folder not the one the tab was trusted with; a refused name (git's folder by any name, the worktree trash); a file with another hard link. unsupported: a file system with no stable file identity, or an OS it is not served on (Linux only in this release).",
       "type": "object",
       "required": [
         "type",
@@ -8508,7 +8521,7 @@
       "additionalProperties": false
     },
     "fsReadFile": {
-      "description": "A text file of a chat's workspace, at most 1 MiB. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "description": "A UTF-8 text file of a chat's trusted repo top, all of it, at most 1 MiB (tooLarge over it). conflict when the file changed while pitwall read it. Refused, with the reason: a tab with no trust record (a web client or the phone made it, an import, from before this release, or dropped at a restart: Allow web access in its tab menu restores it); a repo top that is the home folder, holds it, is an account folder or is in one; an account folder or the home folder on the way; the repo's git folder not the one the tab was trusted with; a refused name (git's folder by any name, the worktree trash); a file with another hard link. unsupported: a file system with no stable file identity, or an OS it is not served on (Linux only in this release).",
       "type": "object",
       "required": [
         "type",
@@ -8529,13 +8542,13 @@
         },
         "path": {
           "type": "string",
-          "description": "Slash-separated, relative to the workspace, with no .., no .git and no symlink on the way."
+          "description": "Slash-separated, relative to the repo top, at most 4096 bytes: no .., . or empty element, no link on the way, no element with : or \\ or ending in . or a space, no Windows device name."
         }
       },
       "additionalProperties": false
     },
     "fsSearchContent": {
-      "description": "Lines of a chat's workspace files that hold query. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "description": "Lines that hold query in the files git lists below a folder of a chat's trusted repo top: tracked files, and untracked ones git does not ignore where untrackedSearched is true. A bound answers ok with what was found, truncated true and truncatedBy: files (20,000), bytes (64 MiB read), matches (limit), reply (2 MiB), deadline (10 s) or memory (git's listing over 2 GiB). busy when the daemon is out of file handles or memory. skipped counts listed files not searched; their names are never sent. Refused, with the reason: a tab with no trust record (a web client or the phone made it, an import, from before this release, or dropped at a restart: Allow web access in its tab menu restores it); a repo top that is the home folder, holds it, is an account folder or is in one; an account folder or the home folder on the way; the repo's git folder not the one the tab was trusted with; a refused name (git's folder by any name, the worktree trash); a file with another hard link. unsupported: a file system with no stable file identity, or an OS it is not served on (Linux only in this release).",
       "type": "object",
       "required": [
         "type",
@@ -8571,7 +8584,7 @@
       "additionalProperties": false
     },
     "fsWriteFile": {
-      "description": "Create or replace a text file of a chat's workspace, at most 1 MiB. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "description": "Create or replace a text file of a chat's trusted repo top, at most 1 MiB, making missing folders. Needs the git.write scope. The bytes are flushed, then renamed over the file, the commit point; ok means they survive a restart. A result warning says the folder's entry was not flushed to disk. Refused too: agent config at any depth (.claude, .codex, .gemini, .pitwall, .mcp.json, .envrc), and a file at path that is a symlink or has another hard link. Refused, with the reason: a tab with no trust record (a web client or the phone made it, an import, from before this release, or dropped at a restart: Allow web access in its tab menu restores it); a repo top that is the home folder, holds it, is an account folder or is in one; an account folder or the home folder on the way; the repo's git folder not the one the tab was trusted with; a refused name (git's folder by any name, the worktree trash); a file with another hard link. unsupported: a file system with no stable file identity, or an OS it is not served on (Linux only in this release).",
       "type": "object",
       "required": [
         "type",
@@ -8593,7 +8606,7 @@
         },
         "path": {
           "type": "string",
-          "description": "Slash-separated, relative to the workspace, with no .., no .git and no symlink on the way."
+          "description": "Slash-separated, relative to the repo top, at most 4096 bytes: no .., . or empty element, no link on the way, no element with : or \\ or ending in . or a space, no Windows device name."
         },
         "text": {
           "type": "string"

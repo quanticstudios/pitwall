@@ -459,7 +459,8 @@ CLI only.
 | `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
-| `fsListDir`, `fsReadFile`, `fsSearchContent`, `fsWriteFile`, `gitClone` | none: [not served yet](#workspace-files), `unsupported` | none |
+| `fsListDir`, `fsReadFile`, `fsSearchContent`; with `git.write`, `fsWriteFile` (Linux only) | `internal/workfs` in the chat's trusted repo top, see [Workspace files](#workspace-files) | `entries`, `text`, `matches`, `truncated`, `truncatedBy`, `skipped`, `untrackedSearched` |
+| `gitClone` | none: [not served yet](#workspace-files), `unsupported` | none |
 | `setInbox` | live tab inbox and idle-settle preferences | none |
 | `moveSession` | `MoveSession` | none |
 | `moveGroup` | `MoveGroup` | none |
@@ -2701,39 +2702,107 @@ or the terminal view answers `busy`; an archived chat answers `conflict`.
 <a id="workspace-files"></a>
 ## Workspace files
 
-aide's workspace file commands, `fsListDir`, `fsReadFile`,
-`fsSearchContent`, `fsWriteFile` and `gitClone`, are not served in this
-release. `welcome.capabilities` leaves them out, and each answers
-`unsupported` with the reason:
+`fsListDir`, `fsReadFile` and `fsSearchContent` read, and `fsWriteFile`
+writes, the files of a chat's tab folder when that folder is a repo top
+the local user trusted (docs/designs/eng-3894/fs.md). This release serves
+them on Linux only; on macOS and Windows they stay out of
+`welcome.capabilities` and answer `unsupported`. `fsWriteFile` needs the
+`git.write` scope and is offered only to a connection that has it.
+`gitClone` is not served.
 
-```json
-{"type": "result", "id": "f1", "ok": false, "code": "unsupported", "message": "fsReadFile is not served in this release: pitwall cannot yet check that a chat's folder is safe to open"}
-```
+A tab is trusted when the local user opened it in a repo top, from the
+window or the CLI, or when pitwall made it as a worktree of a repo
+already trusted. A tab a web client or the phone made gives no trust of
+its own; one whose folder is exactly a trusted tab's is served as that
+repo. "Allow web access" in a tab's menu trusts its current folder again
+after a restart dropped its trust. The phone's `/api/file` passes the same
+gate and the same rules, so a tab without trust shows no files there
+either, and on macOS and Windows it shows none. Its refusal carries the
+same code in an `X-Pitwall-Code` header.
 
-`start` lets a client pick any folder, and pitwall cannot yet tie a check
-of that folder, such as git's, to the folder it would open, so a client
-could reach files outside a project: the home folder, an account's
-folder, pitwall's config. The schema keeps the commands' frames, marked
-as not served, so a later release can serve them without a new shape.
-Clients list and search a chat's files with `listFiles`.
+Paths are slash-separated and relative to the repo top, at most 4096
+bytes. Each element is opened through the one before it and must be
+exactly a folder, or at the end exactly a regular file: a symlink, a
+junction or a mount point on the way is refused, and one swapped in while
+pitwall opens the path answers `conflict`. Every OS refuses `..`, `.`,
+empty elements, an element with `:` or `\` or ending in `.` or a space,
+and Windows device names (`CON`, `NUL`, `COM1`, `LPT1`, ...) with
+`invalid`.
 
-The frames the schema keeps, each answered as above in this release:
+| Code | Reason |
+| --- | --- |
+| `refused` | The tab has no trust: a web client or the phone made it, it came from an import, it is from before this release, or a restart dropped it. The message says which, and that Allow web access restores it. |
+| `refused` | The repo top is the home folder, holds it, is an account folder or is inside one; or an account folder or the home folder is on the way to the path. Account folders are each provider's default, every profile in config.toml, and every chat's, archived chats included, compared by identity, so a link into the repo does not get past. |
+| `refused` | The repo's git folder is not the one the tab was trusted with. |
+| `refused` | git's own folder under any name (`.git`, `.GIT`, `.git.`, `GIT~1`, `.git::$INDEX_ALLOCATION`, with HFS+ ignorable code points), at any depth, or `.worktrees/.trash`. |
+| `refused` | A file with another hard link, which can be a file outside the repo. |
+| `refused` | `fsWriteFile` of agent config at any depth: `.claude`, `.codex`, `.gemini`, `.pitwall`, `.mcp.json`, `.envrc`. Change those on the machine. |
+| `refused` | `fsWriteFile` without the `git.write` scope. |
+| `unsupported` | The file system gives no stable file identity (no birth time: NFS, many FUSE file systems), or the OS is not served. |
+| `tooLarge` | `fsReadFile` of a file over 1 MiB, or `fsWriteFile` of text over 1 MiB. |
+| `conflict` | The file changed while pitwall read it, a folder went away while it listed it, a path changed while pitwall opened it, or `fsWriteFile`'s file or its temporary file was replaced before the commit point. |
+| `busy` | 8 workspace commands are running, or the daemon is out of file handles or memory. |
+
+`fsListDir` answers `entries` (name, kind `file`, `directory`, `symlink`
+or `other`, and a file's size) sorted by name, without git's folder,
+`skipped`, the names left out because they are not UTF-8 or not a name
+pitwall opens, and `truncated`. `limit` is 1000 by default, at most 5000;
+past it `truncatedBy` is `entries`, and past 100,000 names read it is
+`scan`. An empty folder answers `entries: []`.
 
 ```json
 {"type": "fsListDir", "id": "60", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "internal/web"}
 ```
 
 ```json
-{"type": "fsReadFile", "id": "61", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": ".mcp.json"}
+{"type": "result", "id": "60", "ok": true, "data": {"entries": [{"name": "fs.go", "kind": "file", "size": 5120}], "skipped": 0, "truncated": false}}
+```
+
+`fsReadFile` answers `text`, all of the file or nothing.
+
+```json
+{"type": "fsReadFile", "id": "61", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "README.md"}
+```
+
+`fsSearchContent` finds `query`, plain text and case-sensitive, one line,
+in the files git lists below `path`: tracked files, and on Linux
+untracked files git does not ignore (`untrackedSearched` says which). Each
+listed name is opened under the rules above; one that fails is counted in
+`skipped`, and its name is never sent. If git fails, the `provider` error
+gives its exit status, never its text, which can name another tree's files. A bound answers `ok` with what was
+found, `truncated: true` and `truncatedBy`: `files` (20,000 listed),
+`bytes` (64 MiB read), `matches` (`limit`, 100 by default, at most 1000),
+`reply` (the whole reply at 2 MiB encoded), `deadline` (10 s) or `memory` (git's listing
+over 2 GiB). If the connection closes, the search stops and sends nothing.
+
+```json
+{"type": "fsSearchContent", "id": "63", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "query": "workspaceCommand", "limit": 100}
 ```
 
 ```json
-{"type": "fsWriteFile", "id": "62", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": ".mcp.json", "text": "{}\n"}
+{"type": "result", "id": "63", "ok": true, "data": {"matches": [{"path": "internal/web/fs.go", "line": 58, "text": "func (s *Server) workspaceCommand("}], "skipped": 0, "untrackedSearched": true, "truncated": false}}
+```
+
+`fsWriteFile` makes missing folders and writes `text` to a temporary file
+in the file's folder, flushes it, and puts it at the file's name, which
+keeps its mode, in one atomic step: an exchange with the old file, or a
+rename that never replaces for a new one. That step is the commit point:
+`ok` means the bytes survive a daemon restart. Both files are checked by
+identity around it, so a symlink or another file put at `path`, or at
+the temporary name, meanwhile answers `conflict` and stays as it is. If the folder's entry could not be flushed
+after it, the result is still `ok`, with a `warning`. An existing file at
+`path` must be a regular file with one link.
+
+```json
+{"type": "fsWriteFile", "id": "62", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "notes/todo.md", "text": "- ship\n"}
 ```
 
 ```json
-{"type": "fsSearchContent", "id": "63", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "query": "workspaceCommands", "limit": 100}
+{"type": "result", "id": "62", "ok": true, "warning": "written; the folder was not flushed to disk"}
 ```
+
+`gitClone` answers `unsupported` with the reason. The schema keeps its
+frame:
 
 ```json
 {"type": "gitClone", "id": "64", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "url": "https://github.com/quanticstudios/pitwall", "path": "deps/pitwall"}

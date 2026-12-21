@@ -3,9 +3,8 @@
 package remote
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -14,11 +13,11 @@ import (
 // A FIFO named like markdown is refused at once, not opened to wait for
 // a writer.
 func TestFileRefusesFIFO(t *testing.T) {
-	root := t.TempDir()
+	root := gitRoot(t)
 	if err := syscall.Mkfifo(filepath.Join(root, "pipe.md"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r, err := os.OpenRoot(root)
+	r, err := gated(t, root)("w1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +29,7 @@ func TestFileRefusesFIFO(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if !errors.Is(err, errNotFile) {
+		if err == nil || !strings.Contains(err.Error(), "not a file") {
 			t.Errorf("FIFO: %v", err)
 		}
 	case <-time.After(5 * time.Second):

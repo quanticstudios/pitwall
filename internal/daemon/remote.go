@@ -218,6 +218,7 @@ func (d *Daemon) remoteServer() *remote.Server {
 		SendImage:   d.phoneSendImage,
 		Icons:       &d.phoneIcons,
 		Folder:      d.phoneFolder,
+		Files:       d.workspaceRoot,
 		NewOptions:  d.phoneNewOptions,
 		Start:       d.phoneStart,
 		CloseTab:    d.phoneCloseTab,

@@ -6,10 +6,14 @@ import (
 	"image/png"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/quanticstudios/pitwall/internal/pinned"
+	"github.com/quanticstudios/pitwall/internal/workfs"
 )
 
 // The phone reads a tab's markdown files and their images, and nothing
@@ -17,9 +21,10 @@ import (
 // symlink or an absolute path, nothing over the cap, and nothing
 // without a device token.
 func TestFile(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "repo")
+	root := filepath.Join(gitRoot(t), "repo")
 	outside := filepath.Join(filepath.Dir(root), "secret.md")
 	os.MkdirAll(filepath.Join(root, "docs"), 0o700)
+	initRepo(t, root)
 	os.WriteFile(outside, []byte("# secret"), 0o600)
 	os.WriteFile(filepath.Join(root, "docs", "a.md"), []byte("# A\n\n![i](i.png)"), 0o600)
 	os.WriteFile(filepath.Join(root, "README.markdown"), []byte("# R"), 0o600)
@@ -41,6 +46,7 @@ func TestFile(t *testing.T) {
 	s.Folder = func(tab string) (string, string, bool) {
 		return filepath.Join(root, "docs"), root, tab == "w1"
 	}
+	s.Files = gated(t, root)
 	h := s.Handler()
 	token := pairDevice(t, s, h, "phone")
 	get := func(tab, p, tok string) (int, string) {
@@ -90,16 +96,18 @@ func TestFile(t *testing.T) {
 // A link is no way to another file: a symlink named like markdown that
 // ends at another kind of file, a hard link of a file outside the
 // folder, markdown or image, and a folder replaced after the first read
-// are all refused, and an SVG oksvg could not draw safely is never sent.
+// are all refused (the folder by the gate's trust record), and an SVG oksvg could not draw safely is never sent.
 func TestFileLinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges on Windows")
 	}
-	dir := t.TempDir()
+	dir := gitRoot(t)
 	root := filepath.Join(dir, "home", "repo")
 	other := filepath.Join(dir, "other", "repo")
 	os.MkdirAll(root, 0o700)
 	os.MkdirAll(other, 0o700)
+	initRepo(t, root)
+	initRepo(t, other)
 	os.WriteFile(filepath.Join(root, "a.md"), []byte("# A"), 0o600)
 	os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# agents"), 0o600)
 	os.WriteFile(filepath.Join(root, "secret.txt"), []byte("token"), 0o600)
@@ -117,6 +125,7 @@ func TestFileLinks(t *testing.T) {
 	s, _ := newServer(t)
 	s.Tabs = func() []Tab { return nil }
 	s.Folder = func(tab string) (string, string, bool) { return root, root, tab == "w1" }
+	s.Files = gated(t, root)
 	h := s.Handler()
 	token := pairDevice(t, s, h, "phone")
 	get := func(p string) (int, string) {
@@ -149,7 +158,49 @@ func TestFileLinks(t *testing.T) {
 	if err := os.Symlink(filepath.Dir(other), home); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := get("a.md"); code != 403 || !strings.HasPrefix(body, errMoved.Error()) {
+	if code, body := get("a.md"); code != 403 || !strings.Contains(body, "trusted") {
 		t.Errorf("replaced folder: %d %q", code, body)
+	}
+}
+
+// gitRoot is a temp folder with its links resolved, as a tab's Trust has it.
+func gitRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func initRepo(t *testing.T, dir string) {
+	t.Helper()
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+}
+
+// gated is the daemon's gate for a tab in root: root trusted once, then
+// walked and matched by ID on every request.
+func gated(t *testing.T, root string) func(string) (*workfs.Root, error) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
+		initRepo(t, root)
+	}
+	r, err := pinned.Trust(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(tab string) (*workfs.Root, error) {
+		h, err := r.Open()
+		if err != nil {
+			return nil, err
+		}
+		_, chain, err := pinned.OpenChain(r.Path)
+		if err != nil {
+			h.Close()
+			return nil, err
+		}
+		return workfs.New(h, r, chain, workfs.Guard{})
 	}
 }

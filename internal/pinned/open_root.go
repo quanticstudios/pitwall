@@ -15,7 +15,7 @@ import (
 // parent, and be no reparse point (plain).
 // A traverse-only element answers refused with the permission reason:
 // opening a folder here needs read permission.
-func walk(top string, parts []string, abs string) (*os.Root, error) {
+func walk(top string, parts []string, abs string, ids *[]ID) (*os.Root, error) {
 	dir, err := os.OpenRoot(top)
 	if err != nil {
 		return nil, walkError(abs, top, err)
@@ -47,6 +47,9 @@ func walk(top string, parts []string, abs string) (*os.Root, error) {
 		if err != nil || got != want || !plain(next) {
 			next.Close()
 			return nil, changed(abs)
+		}
+		if ids != nil {
+			*ids = append(*ids, got)
 		}
 		dir = next
 	}

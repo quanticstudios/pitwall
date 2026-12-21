@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // ID names a file or folder. It is not reused while pitwall can hold it:
@@ -96,6 +97,21 @@ func idIn(root *os.Root, name string) (ID, error) {
 //
 // Open never walks a path a person typed: walk the path Trust resolved.
 func Open(abs string) (*os.Root, ID, error) {
+	return open(abs, nil)
+}
+
+// OpenChain is Open that also answers the ID of each folder it walked
+// below the volume root, abs's own last, each checked as Open checks it.
+func OpenChain(abs string) (*os.Root, []ID, error) {
+	var ids []ID
+	root, _, err := open(abs, &ids)
+	return root, ids, err
+}
+
+// Links is how many names the file f holds has.
+func Links(f *os.File) (uint64, error) { return links(f) }
+
+func open(abs string, ids *[]ID) (*os.Root, ID, error) {
 	top := filepath.VolumeName(abs) + string(filepath.Separator)
 	rest, ok := strings.CutPrefix(abs, top)
 	if !filepath.IsAbs(abs) || !ok || filepath.Clean(abs) != abs {
@@ -105,7 +121,7 @@ func Open(abs string) (*os.Root, ID, error) {
 	if rest != "" {
 		parts = strings.Split(rest, string(filepath.Separator))
 	}
-	root, err := walk(top, parts, abs)
+	root, err := walk(top, parts, abs, ids)
 	if err != nil {
 		return nil, ID{}, err
 	}
@@ -138,7 +154,24 @@ func walkError(abs, part string, err error) error {
 	case errors.Is(err, fs.ErrPermission):
 		return errorf("refused", "pitwall may not open %s: permission denied at %s", abs, part)
 	}
+	if e := outOf(err); e != nil {
+		return e
+	}
 	return errorf("invalid", "pitwall cannot open %s: %v", abs, err)
+}
+
+// outOf is busy when err is the OS out of file handles or memory, which
+// is no answer about a folder (fs.md): else nil.
+func outOf(err error) error {
+	switch {
+	case isCode(err, "busy"):
+		return err
+	case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE):
+		return errorf("busy", "the daemon is out of file handles; try again")
+	case errors.Is(err, syscall.ENOMEM):
+		return errorf("busy", "the daemon is out of memory; try again")
+	}
+	return nil
 }
 
 func notFolder(abs, part string, mode fs.FileMode) error {

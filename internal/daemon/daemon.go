@@ -48,6 +48,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/timelog"
 	"github.com/quanticstudios/pitwall/internal/vt"
 	"github.com/quanticstudios/pitwall/internal/web"
+	"github.com/quanticstudios/pitwall/internal/workfs"
 )
 
 const (
@@ -297,6 +298,13 @@ type Options struct {
 }
 
 type Daemon struct {
+	// The workspace files' guard (web_files.go): the home folder's IDs,
+	// recorded once, and every chat's account folders.
+	homeOnce sync.Once
+	home     workfs.Guard
+	homeErr  error
+	accounts accountSet
+
 	// pressMu holds one button's keys at a time: two buttons' keys
 	// interleaved would pick what neither meant.
 	pressMu         sync.Mutex
@@ -814,6 +822,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	d.radar.mu.Lock()
 	d.radar.ctx = ctx
 	d.radar.mu.Unlock()
+	d.recordHome() // the fs commands' guard; its error answers each one
 	var wg sync.WaitGroup
 	wg.Go(func() { d.statsLoop(ctx) })
 	wg.Go(func() { d.refsLoop(ctx, refsEvery) })
