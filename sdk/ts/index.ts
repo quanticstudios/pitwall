@@ -123,11 +123,15 @@ export class Connection extends Commands {
     return new Promise((resolve, reject) => {
       const { url, token, client, capabilities, extendedChatFrames } = this.options;
       const socket = this.socket = new WebSocket(new URL("/ws", url));
-      socket.onopen = () => socket.send(JSON.stringify({
-        type: "hello", protocol: 1, token, client: client ?? { name: "@pitwall/sdk" },
-        capabilities, extendedChatFrames,
-      } satisfies Hello));
+      socket.onopen = () => {
+        if (this.closed || this.socket !== socket) return;
+        socket.send(JSON.stringify({
+          type: "hello", protocol: 1, token, client: client ?? { name: "@pitwall/sdk" },
+          capabilities, extendedChatFrames,
+        } satisfies Hello));
+      };
       socket.onclose = ({ code, reason }) => {
+        if (this.socket !== socket) return;
         const canRetry = this.options.autoReconnect && !this.closed &&
           (this.welcome || this.retryTimer) && code !== 1009 && code < 4000;
         this.welcome = undefined;
@@ -150,14 +154,15 @@ export class Connection extends Commands {
           frame = JSON.parse(data);
           if (typeof frame?.type !== "string") throw new Error();
         } catch {
-          reject(new ConnectionError("Invalid frame"));
-          this.close();
-          return;
+          const error = new ConnectionError("Invalid frame");
+          reject(error);
+          return this.shutdown(error);
         }
         if (!this.welcome) {
           if (frame.type !== "welcome" || frame.protocol !== 1) {
-            reject(new ConnectionError("Expected protocol 1 welcome"));
-            return this.close();
+            const error = new ConnectionError("Expected protocol 1 welcome");
+            reject(error);
+            return this.shutdown(error);
           }
           this.welcome = frame;
           this.retryDelay = 100;
@@ -198,11 +203,15 @@ export class Connection extends Commands {
   }
 
   close() {
+    this.shutdown();
+  }
+
+  private shutdown(error?: ConnectionError) {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.retryTimer);
-    this.rejectPending(new ConnectionError("Connection closed"));
-    for (const subscription of this.subscriptions.values()) subscription.finish();
+    this.rejectPending(error ?? new ConnectionError("Connection closed"));
+    for (const subscription of this.subscriptions.values()) subscription.finish(error);
     this.welcome = undefined;
     this.socket.close();
   }
