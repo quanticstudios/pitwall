@@ -25,6 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
+- Web: `deleteChat` deletes a chat for good again, for a connection with the `git.write` scope. A preview's token is bound to the chat's generation, which every import, archive and unarchive moves, so a chat that changed after the preview is kept and the confirm answers `conflict`. A live chat with a running turn answers `busy` unless `force`. A delete stopped after its rename is finished at the next start. (ENG-3970)
 
 ## v0.6.5
 

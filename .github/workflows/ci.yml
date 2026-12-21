@@ -323,7 +323,9 @@ jobs:
           go test gioui.org/app
           go test ./internal/agent ./internal/pane ./internal/model ./internal/layout ./internal/input ./internal/pinned ./internal/childproc
           # why: ENG-3894 criterion 5, the refused commands stay refused in every OS's gating job; Linux and Windows run it in their daemon shards.
-          go test -run '^TestRefusedCommandsAbsent$' ./internal/daemon
+          go test -run '^(TestRefusedCommandsAbsent|TestWebDeleteChat.*|TestLegacyArchiveDeleteArchives)$' ./internal/daemon
+          # why: ENG-3894 criterion 2, deleteChat is advertised on macOS, so its eventlog tests gate here.
+          go test -run '^(TestTrash.*|TestWebDeleteChat.*|TestImportCleanupSkipsTrash|TestArchiveTakesImportLock|TestReadArchivedTakesImportLock|TestArchiveAndDelete|TestImport.*)$' ./internal/session/eventlog
           sh scripts/get_test.sh
       - name: Release drill
         if: matrix.shard == 'drill'

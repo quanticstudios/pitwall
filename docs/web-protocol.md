@@ -447,7 +447,7 @@ CLI only.
 | `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
 | `listOrphanWorktrees` | `gitstat.Orphans`, without the prune | `orphans`, `issues` |
 | `removeWorktree` | none: answers `unsupported` | none |
-| `deleteChat` | none: answers `unsupported` | none |
+| `deleteChat`, with `git.write` | the chat's archive, through `eventlog.Trash` | `confirm` for a preview; none once confirmed |
 | `worktreeSetup` | none: answers `unsupported` | none |
 | `cancelWorktreeSetup` | none: answers `unsupported` | none |
 | `worktreeConfig` | `config.LoadWorktrees` | `worktreeConfig` |
@@ -1097,9 +1097,9 @@ A pruned checkpoint answers `not-found`.
 
 `delete: true` archives, as plain `archive` does, as it did in v0.5.0,
 whose docs said it deleted: archiving an archived chat answers `not-found`
-either way. Nothing deletes a chat for good: [`deleteChat`](#worktrees)
-answers `unsupported`. Archive is refused with `conflict` for a
-pinned tab.
+either way. Only [`deleteChat`](#deletechat), with a preview and the
+`git.write` scope, deletes a chat for good. Archive is refused with
+`conflict` for a pinned tab.
 
 `unarchive` brings an archived chat back as a live chat, as aide's Restore
 does and as aide does when it reopens a closed Agent pane. Its folder moves
@@ -2110,6 +2110,7 @@ Who may send what:
 | --- | --- | --- |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR` | yes | yes |
 | every other command in this section, `mergePR` and `approveWorkflows` | `refused` | yes |
+| [`deleteChat`](#deletechat) | `refused` | yes |
 
 The reads show what the session list already shows any token (the pull
 request, its checks) plus the checkout's branch, files and redacted push
@@ -2395,14 +2396,62 @@ machine. `queryWorktree` and `listOrphanWorktrees` say what is there.
 ```
 
 ```json
-{"type": "result", "id": "w5", "ok": false, "code": "unsupported", "message": "pitwall does not delete chats for good: an archived chat can change between a preview and the delete; archive the chat instead"}
+{"type": "result", "id": "w5", "ok": true, "data": {"confirm": {"token": "8d1e4b7a2c5f9e0d3a6b1c4e7f2a5d8b", "expiresAt": "2026-12-21T10:02:00.000Z", "command": "deleteChat", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "path": "/home/me/src/app", "title": "Fix the login form", "archived": true, "running": false}}}
 ```
 
-pitwall does not delete a chat for good, for a web client or otherwise: `deleteChat`
-answers `unsupported`, and the server does not list it in
-`capabilities`. An import can replace an archived chat between a preview
-and the delete, so the delete could take a chat nobody saw. `archive` is
-the web client's way to put a chat away.
+```json
+{"type": "deleteChat", "id": "w6", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "confirm": "8d1e4b7a2c5f9e0d3a6b1c4e7f2a5d8b"}
+```
+
+```json
+{"type": "result", "id": "w6", "ok": true, "data": {}}
+```
+
+Deletes a chat for good, in two steps. It needs the
+[`git.write` scope](#the-gitwrite-scope): a connection without it does not
+find `deleteChat` in `capabilities` and gets `refused`.
+
+Without `confirm` nothing changes, and the answer is a preview with a
+token that works once, for two minutes. `archived` says whether the chat
+is archived; `running` whether a turn runs in a live one. The token binds
+what the preview saw: an archived chat's generation, which every import,
+archive, unarchive and delete of that chat moves, failed ones included,
+and a live chat's last delta and whether a turn runs.
+
+With `confirm`:
+
+- A live chat with a running turn answers `busy`, unless `force` is true,
+  which interrupts the turn first. A pinned tab answers `conflict`.
+- A live chat is archived as [`archive`](#archive-and-unarchive) does, then deleted.
+  A message sent to it meanwhile starts no turn and answers `conflict`.
+- Anything that touched the chat since the preview (an import, an
+  unarchive and a turn, a new delta) answers `conflict` and deletes
+  nothing. So does a used or expired token. A token is used by its first
+  confirm, whatever that confirm answers. Send `deleteChat` without
+  `confirm` for a new preview.
+- A second confirm for a chat another confirm is deleting answers
+  `conflict` and leaves the first one's delete as it is.
+- A cancel, or a failure before the commit point, deletes nothing: a live
+  chat stays live, and one whose tab had closed opens again in a new tab.
+- Once deleted, `read` and `unarchive` answer `not-found` and the chat is
+  in no listing. Its worktree stays for the sidebar to remove.
+
+The commit point is the archive folder's rename to a name no listing
+shows. If removing its files then fails, the answer is still `ok`, with
+`warning` "some of the chat's files are left; the next start removes
+them", and the next start does.
+
+| Result | When |
+| --- | --- |
+| `ok`, `data.confirm` | no `confirm`: the preview |
+| `ok`, `data` empty | deleted; `warning` when files are left for the next start |
+| `refused` | the connection lacks `git.write` |
+| `invalid` | `sessionId` is not a chat id |
+| `not-found` | no chat with that id, live or archived |
+| `busy` | a turn runs and `force` is not true |
+| `conflict` | the token is used, expired or for something else; the chat changed since the preview; another confirm is deleting it; the tab is pinned |
+| `canceled` | the command was cancelled before the commit point; the chat is kept |
+| `unsupported` | the daemon keeps no chats on disk, or the file system cannot rename without replacing |
 
 ### worktreeSetup and cancelWorktreeSetup
 
@@ -2938,8 +2987,8 @@ speak on this connection.
    ([Web client](remote.md#web-client)).
 5. What the chat loop cannot do yet answers `unsupported`. `archive` with
    `delete: true` archives a live chat as plain `archive` does, as
-   `ChatArchive` does on the socket, and [`deleteChat`](#worktrees) answers
-   `unsupported`.
+   `ChatArchive` does on the socket; [`deleteChat`](#deletechat) is the
+   one way to delete a chat for good.
 6. A page the daemon serves gets its `hello` token from
    `/_pitwall/bootstrap` with a session cookie, never from `web.json` or a
    URL ([Web client](remote.md#web-client)).

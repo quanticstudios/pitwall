@@ -32,6 +32,8 @@ type WorktreeRequest struct {
 	SkipTeardown bool            `json:"skipTeardown"`
 	Settings     json.RawMessage `json:"settings"`
 	Git          json.RawMessage `json:"git"`
+	// Confirm is the token a destructive command's preview gave.
+	Confirm string `json:"confirm"`
 }
 
 // worktreeCommands are the ones worktreeCommand runs.
@@ -41,6 +43,10 @@ var worktreeCommands = []string{
 	"listTranscripts", "importTranscript",
 	"moveWorkspace",
 }
+
+// worktreeWrites are the worktree commands that need GitScope: they are in
+// the capabilities of a connection with it only.
+var worktreeWrites = []string{"deleteChat"}
 
 // unservedWorktree are the worktree commands the schema has that pitwall
 // refuses, with why. They are not in the capabilities.
@@ -59,9 +65,6 @@ var unservedWorktree = map[string]string{
 	// the worktree or a file or the branch can change, and nothing closes
 	// that moment.
 	"removeWorktree": "pitwall removes worktrees only from this machine: what the preview showed can change between its last check and git's removal",
-	// An import can replace the archive between the preview's check and
-	// the delete, and nothing here holds the archive still across both.
-	"deleteChat": "pitwall does not delete chats for good: an archived chat can change between a preview and the delete; archive the chat instead",
 }
 
 const setupReason = "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"
@@ -69,6 +72,15 @@ const setupReason = "pitwall runs worktree setup only from this machine: a web c
 func (s *Server) worktreeCapabilities() []string {
 	if _, ok := s.Chats.(WorktreeControls); ok {
 		return worktreeCommands
+	}
+	return nil
+}
+
+// worktreeWriteCapabilities are worktreeWrites, for a connection with
+// GitScope.
+func (s *Server) worktreeWriteCapabilities(c *conn) []string {
+	if _, ok := s.Chats.(WorktreeControls); ok && c.gitWrite {
+		return worktreeWrites
 	}
 	return nil
 }
@@ -81,8 +93,12 @@ func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(result(id, "unsupported", why))
 		return true
 	}
-	if !available || !slices.Contains(worktreeCommands, typ) {
+	if !available || !slices.Contains(worktreeCommands, typ) && !slices.Contains(worktreeWrites, typ) {
 		return false
+	}
+	if slices.Contains(worktreeWrites, typ) && !c.gitWrite {
+		c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
+		return true
 	}
 	var req WorktreeRequest
 	if err := json.Unmarshal(msg, &req); err != nil {
@@ -110,7 +126,12 @@ func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 		case err != nil:
 			c.reply(result(id, code(err), err.Error()))
 		default:
-			c.reply(ok(id, "", data))
+			r := ok(id, "", data)
+			if w, _ := data["warning"].(string); w != "" { // README B9: the change happened, a step after it did not
+				delete(data, "warning")
+				r["warning"] = w
+			}
+			c.reply(r)
 		}
 	}()
 	return true

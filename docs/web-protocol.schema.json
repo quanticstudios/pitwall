@@ -1659,6 +1659,7 @@
           "required": [],
           "properties": {
             "worktree": {"$ref": "#/$defs/worktreeInfo", "description": "queryWorktree"},
+            "confirm": {"$ref": "#/$defs/confirmation", "description": "deleteChat without confirm: the preview"},
             "orphans": {"type": "array", "items": {"$ref": "#/$defs/orphanWorktree"}, "description": "listOrphanWorktrees"},
             "issues": {"type": "array", "items": {"type": "string"}, "description": "listOrphanWorktrees: repos that could not be read."},
             "worktreeConfig": {"$ref": "#/$defs/worktreeConfigResult", "description": "worktreeConfig and setWorktreeConfig"},
@@ -7695,8 +7696,48 @@
       },
       "additionalProperties": false
     },
+    "confirmation": {
+      "description": "A destructive command's preview: what it would delete, and a token that confirms it once, for 2 minutes. A change to the target since the preview makes the confirm answer conflict. Any client with the scope may send it back: it says a person saw the preview, it is not a second approver.",
+      "type": "object",
+      "required": [
+        "token",
+        "expiresAt",
+        "command"
+      ],
+      "properties": {
+        "token": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "command": {
+          "enum": [
+            "deleteChat"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "The chat's folder, as its tab or archive records it."
+        },
+        "title": {
+          "type": "string"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "running": {
+          "type": "boolean",
+          "description": "A turn runs in the live chat: the confirm answers busy unless force is true."
+        }
+      },
+      "additionalProperties": false
+    },
     "deleteChat": {
-      "description": "Would delete a chat for good (threads PG-01). pitwall answers unsupported and does not list it in capabilities: an import can replace an archived chat between a preview and the delete. archive puts a chat away.",
+      "description": "Deletes a chat for good, archiving a live one first (threads PG-01). Needs the git.write scope, else refused. Two steps: without confirm it changes nothing and answers data.confirm; with that token it deletes, or answers conflict when anything touched the chat since the preview.",
       "type": "object",
       "required": [
         "type",
@@ -7716,7 +7757,11 @@
         },
         "confirm": {
           "type": "string",
-          "description": "Ignored: pitwall answers unsupported with or without it."
+          "description": "The token of this command's preview. Without it the command changes nothing and answers data.confirm."
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Interrupt a running turn first, instead of answering busy."
         }
       },
       "additionalProperties": false

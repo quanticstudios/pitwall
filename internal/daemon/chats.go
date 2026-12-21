@@ -89,6 +89,16 @@ type chat struct {
 	evMu sync.Mutex
 	evs  []chatEvent // each with the start it came from
 
+	// archivedDone, set by dropChat under Daemon.mu, closes once the chat's
+	// folder is archived; archiveGen and archiveErr are what Archive
+	// answered, read after it closes.
+	archivedDone chan struct{}
+	archiveGen   uint64
+	archiveErr   error
+	// deleting, on the loop: a confirmed deleteChat is closing the chat,
+	// so no turn may start that its preview did not show.
+	deleting bool
+
 	usesNewProvider atomic.Bool // mirrored from cfg for web lists
 
 	// Owned by the loop.
@@ -556,8 +566,8 @@ func (d *Daemon) chatRename(m proto.ChatRename) error {
 }
 
 // chatArchive closes the chat's tab as CloseTab does, which closes the
-// chat (removeWorkspace) and archives its folder. shortcut: Delete changes
-// nothing yet; remove an archived chat's folder once a client needs it.
+// chat (removeWorkspace) and archives its folder. Delete changes nothing:
+// the web's deleteChat is the only way to delete a chat for good.
 func (d *Daemon) chatArchive(m proto.ChatArchive) error {
 	ws, err := d.chatTabID(m.Chat)
 	if err != nil {
@@ -633,7 +643,7 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 		})
 	}
 	if err != nil {
-		if aerr := eventlog.Archive(d.o.Chats, m.Chat); aerr != nil {
+		if _, aerr := eventlog.Archive(d.o.Chats, m.Chat); aerr != nil {
 			log.Printf("chat %s: archive again: %q", m.Chat, aerr)
 		}
 		return chatResult(m.Chat, "", "", invalid("unarchive %s: %v", m.Chat, err))
@@ -987,6 +997,7 @@ func (d *Daemon) dropChat(id string) {
 			d.archiving = map[string]chan struct{}{}
 		}
 		d.archiving[id] = done
+		c.archivedDone = done
 		go func() {
 			defer func() {
 				d.mu.Lock()
@@ -998,8 +1009,8 @@ func (d *Daemon) dropChat(id string) {
 			c.do(func() { c.cfg.Title, c.cfg.Updated = title, time.Now() })
 			c.close()
 			if c.dir != "" {
-				if err := eventlog.Archive(d.o.Chats, c.id); err != nil {
-					log.Printf("chat %s: archive: %q", c.id, err)
+				if c.archiveGen, c.archiveErr = eventlog.Archive(d.o.Chats, c.id); c.archiveErr != nil {
+					log.Printf("chat %s: archive: %q", c.id, c.archiveErr)
 				}
 			}
 		}()
@@ -1034,6 +1045,9 @@ func (d *Daemon) loadChats() {
 	d.st.Chats = nil // what a saved or handed-over state carries is stale
 	if d.o.Chats == "" {
 		return
+	}
+	if err := eventlog.SweepTrash(d.o.Chats); err != nil { // what a deleteChat killed after its rename left
+		log.Printf("chats: deleted chats' leftovers: %q", err)
 	}
 	entries, err := os.ReadDir(d.o.Chats)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1801,6 +1815,9 @@ func (d *Daemon) chatStart(c *chat) error {
 // into the running turn. "now" steers too, and where the provider cannot,
 // it stops the turn and sends m first.
 func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how string) (turn, note string, err error) {
+	if c.deleting {
+		return "", "", errDeleting
+	}
 	switch how {
 	case "", "queue", "steer", "now":
 	default:
@@ -1864,6 +1881,9 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 // slash or ! command, a skill's message and one being sent stay queued.
 // Idle, the joined message starts a turn at once.
 func (d *Daemon) chatJoin(ctx context.Context, c *chat, m session.Message, how string) (string, string, error) {
+	if c.deleting {
+		return "", "", errDeleting
+	}
 	var rows, keep []session.QueuedMessage
 	for _, q := range c.cfg.Queue {
 		if q.Sending || q.Skill != nil || command(q.Text) {
@@ -1911,6 +1931,9 @@ func joinQueued(rows []session.QueuedMessage) session.Message {
 // driver took it, still before the events the driver emitted meanwhile,
 // which wait for this command to end.
 func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (string, string, error) {
+	if c.deleting {
+		return "", "", errDeleting
+	}
 	// A git write in the checkout holds the turn in the queue until it ends.
 	release, ok := leases.turn(d.chatCheckout(ctx, c), func() {
 		c.do(func() {
