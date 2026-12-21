@@ -916,6 +916,10 @@
             "cancel"
           ]
         },
+        "optionId": {
+          "type": "string",
+          "description": "One of the approval's options[].id: picks that choice, which wins over decision."
+        },
         "reason": {
           "type": "string"
         },
@@ -3373,6 +3377,30 @@
         "noSession": {
           "description": "pitwall's: the prompt offers no Allow for this session, so allow-session fails. Absent when it does.",
           "type": "boolean"
+        },
+        "options": {
+          "description": "pitwall's: every choice the prompt offers, in its order. Absent when the provider lists none; answer one with resolveApproval's optionId.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "kind": {
+                "description": "allow or deny, with -session or -always when the choice outlasts this call; an ACP kind pitwall does not know passes through.",
+                "type": "string"
+              }
+            }
+          }
         },
         "fullAccessOverride": {
           "description": "Why an approval appeared despite bypassPermissions (e.g. dangerous_rm, provider_check, ask_rule); pitwall's.",

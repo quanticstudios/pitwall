@@ -760,6 +760,17 @@ An unsupported answer leaves the approval open. Terminal-backed prompts
 expose the answers available in the provider's UI. `allow-session` returns
 `unsupported` if a prompt has `noSession`.
 
+A pending approval may carry `options`, every choice its prompt offers in
+order: `{"id": "3", "label": "Yes, and always allow access to 'example.com' (Persist to settings.json)", "kind": "allow-always"}`.
+`kind` is `allow` or `deny`, with `-session` or `-always` when the choice
+outlasts this call. Terminal-backed Antigravity, Claude and Codex prompts
+list them, with the option's number as `id`; ACP lists its `optionId`s.
+Send `optionId` with `resolveApproval` to pick one; it wins over
+`decision`, so send the option's `allow` or `deny` there for older
+daemons. An `optionId` the approval no longer offers returns `invalid`
+(managed chats) or an error (terminal prompts that moved on). Clients
+that ignore `options` answer with `decision` as before.
+
 Allowing a `plan-approval` (surfaced on Claude via
 `ExitPlanMode` and on Codex when a `plan` item completes) leaves `plan`
 mode and restores the permission mode active before entering it (`default`

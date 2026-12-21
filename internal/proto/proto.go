@@ -393,7 +393,14 @@ const Version = 18
 //
 // Level 151 added AllowWebAccess and model.Workspace.Origin, Trust and
 // TrustLost (TrustLevel, ENG-3894).
-const Level = 151
+//
+// Level 152 added ChatApprove.Option (ApprovalOptionLevel): answer a
+// prompt with one of its session.Approval.Options.
+const Level = 152
+
+// ApprovalOptionLevel added ChatApprove.Option. A client needs no check:
+// only a daemon at this level fills Approval.Options, which a card offers.
+const ApprovalOptionLevel = 152
 
 // TrustLevel added AllowWebAccess.
 const TrustLevel = 151
@@ -1934,6 +1941,7 @@ type ChatApprove struct {
 	Decision      string // allow, allow-session, allow-always, deny, cancel
 	Reason        string
 	Content       string // JSON answers to an MCP form elicitation
+	Option        string // an Approval.Options ID: the choice to pick, which wins over Decision
 }
 
 // ChatAnswer answers a pending input request. For a TUI pane chat, Step

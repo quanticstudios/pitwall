@@ -58,6 +58,7 @@ type frame struct {
 	Compact            bool                `json:"compact"`
 	RequestID          string              `json:"requestId"`
 	Decision           string              `json:"decision"`
+	OptionID           string              `json:"optionId"`
 	Reason             string              `json:"reason"`
 	Content            json.RawMessage     `json:"content"`
 	Answers            map[string][]string `json:"answers"`
@@ -270,7 +271,7 @@ func (s *Server) chatCommand(c *conn, typ, id string, msg []byte) bool {
 	case "interrupt":
 		m = proto.ChatInterrupt{Chat: f.SessionID}
 	case "resolveApproval":
-		m = proto.ChatApprove{Chat: f.SessionID, Request: f.RequestID, Decision: f.Decision, Reason: f.Reason, Content: string(f.Content)}
+		m = proto.ChatApprove{Chat: f.SessionID, Request: f.RequestID, Decision: f.Decision, Reason: f.Reason, Content: string(f.Content), Option: f.OptionID}
 	case "resolveInput":
 		m = proto.ChatAnswer{Chat: f.SessionID, Request: f.RequestID, Answers: f.Answers, Attachments: f.Attachments}
 	case "set":

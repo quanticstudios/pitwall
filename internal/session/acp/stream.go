@@ -39,6 +39,7 @@ type permission struct {
 	ToolCall  toolUpdate `json:"toolCall"`
 	Options   []struct {
 		OptionID string `json:"optionId"`
+		Name     string `json:"name"`
 		Kind     string `json:"kind"`
 	} `json:"options"`
 }
@@ -151,7 +152,12 @@ func (d *driver) line(b []byte) []session.Event {
 			case "read":
 				rt = session.RequestFileRead
 			}
-			return []session.Event{e, {Type: session.EventRequestOpened, TurnID: d.s.turn, RequestID: key, RequestType: rt, Detail: t.Progress, Request: &session.ToolRequest{ToolName: t.ToolName, Input: t.Input, Command: t.Command}}}
+			opts := make([]session.ApprovalOption, len(p.Options))
+			for i, o := range p.Options {
+				// allow_once is allow, reject_always deny-always: the kinds pitwall's cards read.
+				opts[i] = session.ApprovalOption{ID: o.OptionID, Label: cmp.Or(o.Name, o.OptionID), Kind: strings.NewReplacer("reject", "deny", "_once", "", "_", "-").Replace(o.Kind)}
+			}
+			return []session.Event{e, {Type: session.EventRequestOpened, TurnID: d.s.turn, RequestID: key, RequestType: rt, Detail: t.Progress, Options: opts, Request: &session.ToolRequest{ToolName: t.ToolName, Input: t.Input, Command: t.Command}}}
 		}
 		if m.Method == "elicitation/create" {
 			return d.elicit(m)

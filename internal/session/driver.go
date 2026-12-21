@@ -90,6 +90,7 @@ type Decision struct {
 	Reason     string          // deny: what the model reads
 	Input      json.RawMessage // allow: edited tool input, nil for unchanged
 	Content    json.RawMessage // allow: structured MCP form answers
+	OptionID   string          // the prompt's own option to pick, one of Approval.Options; it wins over the fields above
 	// Plan approvals: Allow is Implement, a deny with Reason is Refine.
 }
 
