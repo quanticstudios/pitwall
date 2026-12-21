@@ -431,14 +431,22 @@ sidebar row shows its lowest port. Each row is `localhost:3000`, then who
 started it, **Agent** or **Terminal**, the process name and its pid.
 
 - **Capture to chat** (the camera) loads the server's page, `/`, in a
-  headless browser and puts a 1280x800 screenshot in the draft. If the page
-  logged `console.error`, threw an uncaught exception or got an HTTP 400 or
-  higher answer while it loaded, those lines go in too, as one terminal
-  excerpt. An `alert`, `confirm` or `prompt` the page opens is accepted
-  and noted there too. It uses Chromium, Chrome, Brave or Edge, whichever it finds
-  first on `PATH` or in its usual install folder, with a throwaway profile
-  that is deleted afterwards, also when the window closes mid-capture;
-  no window opens. It gives up after 15 seconds.
+  Chromium, Chrome, Brave or Edge and puts a 1280x800 screenshot in the
+  draft. The draft includes console errors, uncaught exceptions and HTTP
+  errors from the page load. The browser accepts page dialogs and records
+  them in the same excerpt. Capture times out after 15 seconds.
+
+  Each local tab folder has a separate [browser profile](cli.md#browser-profiles).
+  Run `pitwall browser open . http://localhost:5173` in that folder to sign
+  in at your server's URL. Capture uses a background tab while the project
+  browser is open. Otherwise it starts a headless browser with the same
+  saved cookies and site data. Sites may end sessions when the browser closes.
+  Check the draft for private information before sending.
+
+  Hover over the camera to check which profile it uses. Set
+  `persistent_profile = false` under `[browser]` in `config.toml` for a
+  temporary profile per capture. Forwarded remote servers always use a
+  temporary profile.
 - **Open** opens it in your browser. A tab on another machine has no Open
   and no Capture, unless the dev proxy forwards its ports: its localhost is
   not yours.

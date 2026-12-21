@@ -76,6 +76,7 @@ optional name act on the pane's own tab.
 | `pitwall logs [-f]`                   | Print the log paths; `-f` follows both logs (see [Logs](troubleshooting.md#logs)) |
 | `pitwall snapshots [restore <name>]`  | List the snapshots of your saved tabs, or stop the daemon and put one back (see [Snapshots](state.md#snapshots)) |
 | `pitwall remote pair` / `devices` / `revoke` / `tailscale on\|off\|status` | Pair a phone, list or unpair paired phones, or manage built-in Tailscale (tsnet) for the phone page (see [Phone](phone.md)) |
+| `pitwall browser <cmd>`               | Check, open, import bookmarks into or reset a [browser profile](#browser-profiles) |
 | `pitwall web open`                    | Open the web client (`[web] bundle`) in the default browser, with a link that works once, within a minute (see [Web client](remote.md#web-client)) |
 | `pitwall web token --rotate`          | Give local web clients a new token in `web.json`; the old one stops working at once (see [Web protocol](web-protocol.md#connection)) |
 | `pitwall web token --grant git.write` / `--revoke git.write` | Add a second token to `web.json` that may also commit, push and open pull requests, or take it away (see [Git](web-protocol.md#git)) |
@@ -204,3 +205,34 @@ For now chats live in the daemon's memory: a daemon restart closes them and
 their tabs. An older window or CLI, from before chats, does not see chat tabs.
 [managed-sessions.md](managed-sessions.md) is the design.
 
+
+## Browser profiles
+
+Run these commands in the tab's folder or pass that folder as `dir`.
+Each folder, including each worktree, gets a separate Chromium profile.
+Paths that resolve to the same folder share a profile. Pitwall stores it
+under `browser/<SHA-256 of the absolute folder path>` in its state directory
+with permissions `0700` on Unix.
+
+- `pitwall browser status [dir]` prints the profile path, size in bytes
+  and the live DevTools WebSocket URL or `stopped`.
+- `pitwall browser open [dir] [url]` opens an HTTP or HTTPS page or a blank
+  tab and prints the WebSocket URL. Run it again to open a foreground tab
+  in the same browser. Sign in here for [Capture to chat](chat.md#servers).
+  The debugging port listens on `127.0.0.1`. Local clients can control this
+  browser and read its pages. Pitwall bypasses the desktop keyring for
+  these profiles. If a development build saved cookies with the keyring,
+  sign in again. Use test accounts and close the browser when finished.
+- `pitwall browser import --from chrome|chromium|brave|edge|firefox [dir]`
+  seeds a new profile with bookmarks. Run it before the first capture or
+  open. For Chromium browsers it reads the default profile's Bookmarks file.
+  For Firefox, save a JSON backup from the bookmarks library as
+  `~/Downloads/bookmarks.json`. Pitwall places its HTTP and HTTPS links on
+  the bookmarks bar without their folders. The backup limit is 16 MiB.
+  Import leaves the source alone, skips passwords and cookies, and refuses to replace an existing profile.
+- `pitwall browser reset [dir]` deletes all browser data for that folder.
+  Close the project browser first. Reset cannot be undone.
+
+Concurrent captures for the same folder wait for one another. The
+`[browser]` setting `persistent_profile = false` affects captures only.
+It leaves saved profiles and explicit browser commands available.

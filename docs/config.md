@@ -102,6 +102,9 @@ conflict_radar = true                   # mark tabs whose branches change the sa
 # setup = "pnpm install"
 # teardown = "docker compose down"       # runs before removing each worktree
 
+[browser]
+persistent_profile = true               # reuse sign-ins for local captures in the same folder
+
 [dev_proxy]                            # see usage.md, Worktree ports and setup
 enabled = true                        # false keeps direct port URLs
 port = 7778                           # 127.0.0.1 only; restart the daemon after changes
@@ -177,6 +180,12 @@ on macOS. Keys are a printable character, `Space`, `Tab`, `Enter`,
 `Esc`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `Up`,
 `Down`, `Left`, `Right` or `F1`-`F12`. Two actions on one chord is an error
 naming both.
+
+Set `persistent_profile = false` under `[browser]` for a fresh profile on
+each capture. Local captures otherwise share cookies with
+[`pitwall browser open`](cli.md#browser-profiles) in the same folder.
+Remote captures always use a fresh profile. Changing this setting leaves
+saved profiles on disk.
 
 Restored agents start 100 milliseconds apart by default, with the most
 recently used session first. The gaps add 1.1 seconds for a dozen agents.
