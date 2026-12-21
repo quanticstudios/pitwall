@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -43,6 +44,7 @@ func moveDaemon(t *testing.T, spy *spyProvider) (*Daemon, *fakes) {
 	t.Helper()
 	f := &fakes{statsCalls: map[string]int{}}
 	o := f.options()
+	o.HandoffGit = handoffGit
 	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: spy, model.ProviderCodex: spy}
 	o.RepoRoot, o.AddWorktree, o.RemoveWorktree, o.Branch = gitstat.RepoRoot, gitstat.AddWorktree, gitstat.RemoveWorktree, gitBranch
 	return newDaemon(t, o), f
@@ -468,5 +470,96 @@ func TestMoveRefusesStalePreview(t *testing.T) {
 				t.Fatalf("move with the list as it is: %+v", r)
 			}
 		})
+	}
+}
+
+func TestHandoffWarmup(t *testing.T) {
+	p := &stubProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	driver := p.driver(t)
+	usage := func(n int64) {
+		driver.event(session.Event{Type: session.EventUsage, ContextTokens: &n, MaxTokens: new(int64(100))})
+	}
+	usage(74)
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "idle", func() bool { return chatSummary(d, id).State == session.StateReady })
+	if got := chatSummary(d, id).HandoffRecap; got != "" {
+		t.Fatalf("at 74%%: %q", got)
+	}
+	usage(75)
+	waitUntil(t, "preparing", func() bool { return chatSummary(d, id).HandoffRecap == "preparing" })
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	if r := chatDo(t, d, proto.ChatSend{Chat: id, Text: "second"}); r.Code != "" {
+		t.Fatal(r)
+	}
+	if got := chatSummary(d, id).HandoffRecap; got != "" {
+		t.Fatalf("new turn: %q", got)
+	}
+}
+
+func TestHandoffReusesRecap(t *testing.T) {
+	p := &stubProvider{}
+	spy := &spyProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p, model.ProviderCodex: spy}
+	var calls atomic.Int32
+	o.HandoffGit = func(context.Context, string) string { return fmt.Sprintf("HEAD: %d\n", calls.Add(1)) }
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	driver.end(session.TurnCompleted)
+	waitUntil(t, "ready", func() bool { return chatSummary(d, id).HandoffRecap == "ready" })
+	handoff := func(provider model.Provider, want string) {
+		t.Helper()
+		r := chatDo(t, d, proto.ChatHandoff{Chat: id, Provider: provider})
+		if r.Code != "" {
+			t.Fatal(r)
+		}
+		msg := strings.Join(chatItems(t, d, r.Chat), "\n")
+		if !strings.Contains(msg, want) {
+			t.Fatalf("want %q in %q", want, msg)
+		}
+	}
+	handoff("", "HEAD: 1")
+	handoff(model.ProviderCodex, "HEAD: 1")
+	if calls.Load() != 1 {
+		t.Fatalf("built %d recaps", calls.Load())
+	}
+	chatDo(t, d, proto.ChatSend{Chat: id, Text: "second"})
+	handoff(model.ProviderCodex, "- second")
+	if calls.Load() != 2 {
+		t.Fatal("missing on-demand recap")
+	}
+}
+
+func TestHandoffCancelsGit(t *testing.T) {
+	p := &stubProvider{}
+	o := (&fakes{statsCalls: map[string]int{}}).options()
+	o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: p}
+	started := make(chan context.Context, 2)
+	o.HandoffGit = func(ctx context.Context, _ string) string {
+		started <- ctx
+		<-ctx.Done()
+		return "cancelled"
+	}
+	d := newDaemon(t, o)
+	id := chatDo(t, d, proto.ChatNew{Dir: t.TempDir(), Prompt: "first"}).Chat
+	driver := p.driver(t)
+	driver.event(session.Event{Type: session.EventUsage, ContextTokens: new(int64(75)), MaxTokens: new(int64(100))})
+	for _, m := range []any{proto.ChatSend{Chat: id, Text: "second"}, proto.ChatArchive{Chat: id}} {
+		driver.end(session.TurnCompleted)
+		select {
+		case ctx := <-started:
+			if r := chatDo(t, d, m); r.Code != "" {
+				t.Fatal(r)
+			}
+			waitUntil(t, "cancelled Git", func() bool { return ctx.Err() != nil })
+		case <-time.After(5 * time.Second):
+			t.Fatal("Git never started")
+		}
 	}
 }

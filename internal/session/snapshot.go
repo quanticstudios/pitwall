@@ -422,3 +422,8 @@ func (s Snapshot) Busy() bool {
 	return s.SessionState == StateRunning || s.SessionState == StateWaiting ||
 		slices.ContainsFunc(s.Turns, func(t TurnSummary) bool { return t.State == TurnRunning })
 }
+
+// ContextWarning reports whether the context meter has reached 75%.
+func ContextWarning(used, total int64) bool {
+	return total > 0 && used >= total-total/4
+}

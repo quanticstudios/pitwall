@@ -196,7 +196,8 @@ type Env struct {
 	Recap        bool
 	// Handoff makes the context meter a button whose popover offers
 	// Continue in fresh thread (proto.ChatHandoff).
-	Handoff bool
+	Handoff      bool
+	HandoffRecap string
 }
 
 type imageRead struct {
@@ -1696,7 +1697,16 @@ func (c *Composer) meterMenu(gtx layout.Context, th *theme.Theme, env Env) layou
 	col := th.Fg
 	if used, total, ok := Meter(env.Snap.Usage); ok {
 		kids = append(kids, line(th.UIFont, th.Sp(theme.Body), th.Fg, Tokens(used)+" of "+Tokens(total)+" tokens, "+itoa(Percent(used, total))+"%"))
-		switch Level(used, total) {
+		level := Level(used, total)
+		if level != MeterOK {
+			switch env.HandoffRecap {
+			case "preparing":
+				kids = append(kids, line(th.UIFont, th.Sp(theme.Small), th.Muted, "Preparing handoff recap..."))
+			case "ready":
+				kids = append(kids, line(th.UIFont, th.Sp(theme.Small), th.Muted, "Handoff recap ready"))
+			}
+		}
+		switch level {
 		case MeterWarning:
 			col = th.Readable(th.Yellow, th.SurfaceElevated)
 		case MeterDanger:

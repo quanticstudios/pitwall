@@ -393,7 +393,9 @@ const Version = 18
 //
 // Level 151 added AllowWebAccess and model.Workspace.Origin, Trust and
 // TrustLost (TrustLevel, ENG-3894).
-const Level = 151
+//
+// Level 152 added model.Chat.HandoffRecap.
+const Level = 152
 
 // TrustLevel added AllowWebAccess.
 const TrustLevel = 151
