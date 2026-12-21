@@ -674,18 +674,19 @@ func squeeze(s string) string {
 // ApprovalOptions reads every numbered choice on the permission prompt
 // on g, for Antigravity, Claude Code and Codex: IDs are the options'
 // numbers, which answer them; labels join a wrapped option's lines and
-// drop Codex's key hints, as "(y)". Kind sorts each as allow or deny,
+// drop Codex's and Claude's key hints, as "(y)" or "(shift+tab)". Kind sorts each as allow or deny,
 // with -session for this conversation and -always for longer. Nil when
 // g shows no permission prompt with a cursor on one of two or more
-// options.
+// options, or the cursor is on a field the user types into.
 func ApprovalOptions(p model.Provider, g vt.Grid) []session.ApprovalOption {
 	if p != model.ProviderAntigravity && p != model.ProviderClaude && p != model.ProviderCodex || StateOf(p, g) != model.StatePendingApproval {
 		return nil
 	}
 	rows := screenRows(g)
 	opts := formOptions(rows)
-	if len(opts) < 2 || !slices.ContainsFunc(opts, func(o formOption) bool { return o.cursor }) {
-		return nil
+	cur := slices.IndexFunc(opts, func(o formOption) bool { return o.cursor })
+	if len(opts) < 2 || cur < 0 || textRow.MatchString(opts[cur].label) {
+		return nil // on an amend or tell-the-agent field a digit types into it
 	}
 	out := make([]session.ApprovalOption, len(opts))
 	for i, o := range opts {
@@ -695,15 +696,13 @@ func ApprovalOptions(p model.Provider, g vt.Grid) []session.ApprovalOption {
 			if line == "" || optionLine.MatchString(row) || menuHint(line) || strings.HasPrefix(strings.ToLower(line), "esc to ") || strings.HasPrefix(line, "Press enter") || ruleOf(line, "─") {
 				break
 			}
-			if strings.HasSuffix(label, "/") { // Codex breaks a URL after its slashes
+			if strings.HasSuffix(label, "://") { // Codex breaks a URL after its scheme
 				label += line
 			} else {
 				label += " " + line
 			}
 		}
-		if p == model.ProviderCodex {
-			label = codexKeyHint.ReplaceAllString(label, "")
-		}
+		label = keyHint.ReplaceAllString(label, "")
 		low := strings.ReplaceAll(strings.ToLower(label), "’", "'")
 		kind := "allow"
 		if strings.HasPrefix(low, "no") {
@@ -720,5 +719,6 @@ func ApprovalOptions(p model.Provider, g vt.Grid) []session.ApprovalOption {
 	return out
 }
 
-// codexKeyHint is the key Codex prints after an option, as " (y)" or " (esc)".
-var codexKeyHint = regexp.MustCompile(` \((?:[a-z]|esc)\)$`)
+// keyHint is the key Codex or Claude prints after an option, as " (y)",
+// " (esc)" or " (shift+tab)".
+var keyHint = regexp.MustCompile(` \((?:[a-z]|esc|tab|(?:shift|ctrl|alt)\+[a-z]+)\)$`)

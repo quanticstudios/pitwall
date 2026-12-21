@@ -769,3 +769,34 @@ func TestApprovalOptionsWrappedURL(t *testing.T) {
 		t.Fatalf("options %+v", opts)
 	}
 }
+
+// With the cursor on an amend or tell-the-agent field, a digit types into
+// the field, so the prompt lists no options to press.
+func TestApprovalOptionsTextField(t *testing.T) {
+	for _, tc := range []struct {
+		p    model.Provider
+		file string
+	}{
+		{model.ProviderAntigravity, "popups/agy-tool-confirm-amend"},
+		{model.ProviderClaude, "popups/claude-perm-edit-amend"},
+	} {
+		g := popupGrid(t, "testdata/"+tc.file+".txt")
+		if StateOf(tc.p, g) != model.StatePendingApproval {
+			t.Fatalf("%s: state %v", tc.file, StateOf(tc.p, g))
+		}
+		if got := ApprovalOptions(tc.p, g); got != nil {
+			t.Errorf("%s: options %+v with the cursor on a text field", tc.file, got)
+		}
+	}
+}
+
+// A Claude label wrapped after a path keeps its space, and Claude's key
+// hint goes as Codex's does.
+func TestApprovalOptionsClaudeLabels(t *testing.T) {
+	g := gridOf(" Bash command", " ls src/", "", " Do you want to proceed?", " ❯ 1. Yes",
+		"   2. Yes, and allow reading from src/", "      during this session (shift+tab)", "   3. No", "", " Esc to cancel")
+	opts := ApprovalOptions(model.ProviderClaude, g)
+	if len(opts) != 3 || opts[1].Label != "Yes, and allow reading from src/ during this session" {
+		t.Fatalf("options %+v", opts)
+	}
+}
