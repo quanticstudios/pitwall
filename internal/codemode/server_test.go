@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +177,9 @@ func TestLimits(t *testing.T) {
 		{"globals", `return [typeof process,typeof require,typeof env,typeof fetch,typeof XMLHttpRequest, typeof readFile].every(x=>x==="undefined")`, `"text":"true"`, 5 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if runtime.GOOS == "darwin" && (tc.name == "buffer" || tc.name == "repeat") {
+				t.Skip("macOS has no OS memory limit (limit_other.go)")
+			}
 			got := run(t, tc.code, tc.timeout)
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("%.200s", got)

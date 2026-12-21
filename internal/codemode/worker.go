@@ -3,6 +3,7 @@ package codemode
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"runtime/debug"
@@ -67,7 +68,9 @@ func Worker(in io.Reader, out io.Writer) {
 	if j.Timeout > 0 {
 		time.AfterFunc(j.Timeout, func() { os.Exit(1) })
 	}
-	limitMemory()
+	if err := limitMemory(); err != nil {
+		fmt.Fprintf(os.Stderr, "pitwall codemode: no OS memory limit: %v\n", err)
+	}
 	// Native recursion (String, JSON.stringify) grows the Go stack, not JS frames.
 	debug.SetMaxStack(maxStack)
 	go watchMemory(send)

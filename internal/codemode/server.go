@@ -133,8 +133,9 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 	return lines.Err()
 }
 
-// oom matches how the Go runtime (or, under -race, TSan) dies at the OS memory limit or the stack cap.
-var oom = regexp.MustCompile(`out of memory|cannot allocate memory|failed to allocate|stack exceeds`)
+// oom matches how the Go runtime (or, under -race, TSan) dies at the OS memory
+// limit or the stack cap; Windows reports a refused commit as failed to commit pages.
+var oom = regexp.MustCompile(`out of memory|cannot allocate memory|failed to allocate|failed to commit pages|stack exceeds`)
 
 func errorText(msg string) string {
 	n := min(len(msg), 4096)
@@ -161,6 +162,12 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 		return failure("InterpreterError", err.Error())
 	}
 	defer w.close()
+	defer func() {
+		// The interpreter's own notes reach the proxy's log; a crash dump does not.
+		if first, _, _ := bytes.Cut(stderr, []byte("\n")); bytes.HasPrefix(first, []byte("pitwall codemode: ")) {
+			fmt.Fprintf(os.Stderr, "%s\n", first)
+		}
+	}()
 	defer w.cancel()
 	enc := json.NewEncoder(w.in)
 	deadline, _ := ctx.Deadline()
