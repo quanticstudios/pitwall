@@ -489,6 +489,7 @@ func TestSkillshareInstallLifecycle(t *testing.T) {
 	for _, phase := range []string{"source", "close-discover", "close-audit"} {
 		t.Run(phase, func(t *testing.T) {
 			old := skillshare.Default
+			t.Cleanup(func() { skillshare.Default = old })
 			c := skillshare.Demo()
 			demo := c.Run
 			started, release := make(chan struct{}), make(chan struct{})
@@ -562,7 +563,6 @@ func TestSkillshareInstallLifecycle(t *testing.T) {
 				t.Fatalf("installed after close: %v", installs)
 			}
 			u.closeSkillshare()
-			skillshare.Default = old
 		})
 	}
 }
