@@ -462,7 +462,7 @@ CLI only.
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
 | `fsListDir`, `fsReadFile`, `fsSearchContent`; with `git.write`, `fsWriteFile` (Linux only) | `internal/workfs` in the chat's trusted repo top, see [Workspace files](#workspace-files) | `entries`, `text`, `matches`, `truncated`, `truncatedBy`, `skipped`, `untrackedSearched` |
-| `gitClone` | none: [not served yet](#workspace-files), `unsupported` | none |
+| `gitClone`, with `git.write`, on Linux | `internal/clone`, see [gitClone](#gitclone) | `path` |
 | `setInbox` | live tab inbox and idle-settle preferences | none |
 | `moveSession` | `MoveSession` | none |
 | `moveGroup` | `MoveGroup` | none |
@@ -2771,7 +2771,6 @@ the local user trusted (docs/designs/eng-3894/fs.md). This release serves
 them on Linux only; on macOS and Windows they stay out of
 `welcome.capabilities` and answer `unsupported`. `fsWriteFile` needs the
 `git.write` scope and is offered only to a connection that has it.
-`gitClone` is not served.
 
 A tab is trusted when the local user opened it in a repo top, from the
 window or the CLI, or when pitwall made it as a worktree of a repo
@@ -2864,19 +2863,78 @@ after it, the result is still `ok`, with a `warning`. An existing file at
 {"type": "result", "id": "62", "ok": true, "warning": "written; the folder was not flushed to disk"}
 ```
 
-`gitClone` answers `unsupported` with the reason. The schema keeps its
-frame:
+<a id="gitclone"></a>
+### gitClone
 
 ```json
 {"type": "gitClone", "id": "64", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "url": "https://github.com/quanticstudios/pitwall", "path": "deps/pitwall"}
 ```
 
-`gitCloneProgress`, which this release never sends, would carry git's
-phase and percent before a clone's result:
-
 ```json
 {"type": "gitCloneProgress", "id": "64", "phase": "Receiving objects", "percent": 45}
 ```
+
+```json
+{"type": "result", "id": "64", "ok": true, "data": {"path": "deps/pitwall"}}
+```
+
+`gitClone` clones a repo into a new folder of the repo top a chat's tab
+is trusted with. It is a [git write](#git): without the `git.write` scope
+it answers `refused`. It is served on Linux only: there
+`welcome.capabilities` lists it to a connection with `git.write`; on macOS
+and Windows it is left out and answers `unsupported`, until each OS's
+tests gate the merge.
+
+The chat's tab must be trusted for web access: a tab this machine's
+window or CLI opened in a repo top, or a web tab whose folder is exactly
+such a tab's. Any other tab, and a trusted tab whose folder was replaced,
+answers `refused` with the reason, as the other commands that read a
+tab's trust do.
+
+`url` is https, with no user or password, or ssh, as
+`ssh://[user@]host[:port]/path` or `[user@]host:path`, with no password,
+query or fragment. Other transports, such as a local path or `file://`,
+answer `invalid`. git uses this machine's credential helpers for an https
+host, and for an ssh host the person's own `core.sshCommand` (system or
+global config, never a repo's), else `GIT_SSH_COMMAND` from the daemon's
+environment, else `ssh`, with `-o BatchMode=yes` added after it. Nothing
+may ask: the daemon's git has no terminal, no askpass, and credential
+helpers run with `credential.interactive=never`. A repo that needs a
+credential the machine lacks, or an ssh host it does not know, fails with
+`provider` and git's last line. git runs with only `url`'s own transport
+allowed (`GIT_ALLOW_PROTOCOL=https` or `ssh`), so no `insteadOf` rewrite
+or redirect switches it to another, and it clones no submodules and runs
+no hooks.
+
+`path` is a new folder below the repo top: slash-separated and relative,
+with no `..`, `.` or `.git` element. Every folder on the way must exist
+and be a folder, not a symlink: a missing one answers `not-found`, a
+symlink `invalid`. A `path` that exists answers `conflict`.
+
+git clones into a private folder under pitwall's state folder
+(`$XDG_STATE_HOME/pitwall/clones`), which no tab's folder contains, so an
+agent in a tab cannot plant links where git writes. pitwall then sets the
+clone's `core.filemode`, `core.symlinks` and `core.ignorecase` from a
+probe of the destination folder, and moves the clone into place with one
+rename that never replaces what is at `path` and goes through the
+handles of the two folders, so a folder renamed after pitwall opened it
+still gets the clone. That rename is the commit point. Before it, a
+failure leaves nothing in the workspace; something made at `path`
+meanwhile stays, and the answer is `conflict`. After it the answer is
+`ok`, with a `warning` if the staging folder could not be removed;
+pitwall empties its clones folder at every start. A destination on
+another file system than the state folder answers `unsupported`: pitwall
+does not copy a clone across file systems yet. So does a file system
+without a rename that refuses to replace.
+
+`gitCloneProgress` frames carry git's phase (`Counting objects`,
+`Receiving objects`, `Resolving deltas`, `Updating files`) and its
+percent, each time either moves by 5 or more. A full send queue holds
+them no longer than the clone's 10 minutes, and a newer frame replaces
+one still queued. Two clones already running answer `busy`, and a clone
+over 10 minutes answers `timeout`; the deadline stops git, ssh and any
+credential helper git started. Closing the connection stops git, unless
+the clone was already moved into place.
 
 ## Sidebar state
 
@@ -3117,7 +3175,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | --- | --- |
 | `not-found` | no such chat, request, turn, session, tab or pane |
 | `conflict` | someone answered first, the chat is archived, the tab is pinned, a tab has that name; a control command the daemon refused, with its words |
-| `busy` | the chat cannot take this now, for example `rewind` while a turn runs; 64 `waitPane` already pending |
+| `busy` | the chat cannot take this now, for example `rewind` while a turn runs; 64 `waitPane` already pending; two `gitClone` already running |
 | `unsupported` | this provider cannot, or this server does not know the command |
 | `provider` | the provider refused; `message` has its words |
 | `invalid` | the command is malformed: a missing field, a bad value, too many attachments |
@@ -3125,7 +3183,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `tooLarge` | the result is over 4 MiB, on the [local socket](#local-socket) |
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
-| `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started |
+| `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started; a `gitClone` passed its 10 minutes |
 | `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies |
 | `canceled` | reserved for `cancelWorktreeSetup`, which pitwall answers `unsupported` |
 | `jev` | deprecated: this server never sends it |

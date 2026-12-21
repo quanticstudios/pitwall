@@ -8620,7 +8620,7 @@
       "additionalProperties": false
     },
     "gitClone": {
-      "description": "Clone an https or ssh repo into a new folder of a chat's workspace. Not served in this release: pitwall leaves it out of welcome.capabilities and answers unsupported with the reason.",
+      "description": "Clone an https or ssh repo into a new folder of the repo top a chat's tab is trusted with. Needs git.write. Served on Linux only: in welcome.capabilities there, to a connection with git.write; elsewhere it answers unsupported with the reason.",
       "type": "object",
       "required": [
         "type",
@@ -8638,7 +8638,7 @@
         },
         "sessionId": {
           "type": "string",
-          "description": "A chat id: the workspace is its folder."
+          "description": "A chat id: the clone lands in the repo top its tab is trusted with."
         },
         "url": {
           "type": "string",
@@ -8652,7 +8652,7 @@
       "additionalProperties": false
     },
     "gitCloneProgress": {
-      "description": "Not sent in this release, as gitClone is not served. How far the gitClone with this id is, before its result.",
+      "description": "How far the gitClone with this id is, before its result. A newer step replaces one still queued.",
       "type": "object",
       "required": [
         "type",

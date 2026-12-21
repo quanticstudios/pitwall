@@ -27,6 +27,7 @@ import (
 	"github.com/quanticstudios/sector/sample"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/clone"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/errlog"
 	"github.com/quanticstudios/pitwall/internal/flow"
@@ -286,6 +287,9 @@ type Options struct {
 	// which web removal goes by (web_remove.go); "" keeps none, and a web
 	// client can then remove no worktree.
 	Trees string
+	// Clones is the folder web clones stage in (web_clone.go), emptied at
+	// start; "" serves no gitClone.
+	Clones string
 	// Monitor reads the machine for Monitor tabs (monitor.go); nil reads
 	// nothing and answers each watch with an Err. Defaults sets sector's
 	// sample and procs.
@@ -319,6 +323,7 @@ type Daemon struct {
 	pathPopups map[string]time.Time // file viewer pane: when it opened; guarded by mu
 
 	fleetJournal fleetJournal
+	clones       *clone.Stage // nil: gitClone is not served; see web_clone.go
 	provCache    providerProbeCache
 	providerPath providerSearchPath
 
@@ -573,6 +578,7 @@ func Defaults() Options {
 		Chats:       eventlog.Root(),
 		Queues:      filepath.Join(config.StateDir(), "chat-queues.json"),
 		Trees:       filepath.Join(config.StateDir(), "worktree-records.json"),
+		Clones:      filepath.Join(config.StateDir(), "clones"),
 		Monitor:     sectorReader(),
 		LoadSample:  loadSample,
 		loadSampler: ls,
@@ -637,6 +643,7 @@ func NewWith(o Options) (*Daemon, error) {
 	d.trees.mu.Lock()
 	d.treesLoad() // at start, so a file that does not parse is logged then
 	d.trees.mu.Unlock()
+	d.openClones()
 	d.devProxyStop = d.serveDevProxy()
 	d.mu.Lock() // watchers of already started panes read d.panes
 	defer d.mu.Unlock()
