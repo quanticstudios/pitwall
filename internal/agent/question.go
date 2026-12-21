@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"regexp"
@@ -37,6 +38,9 @@ type Question struct {
 	Notes       bool              `json:"-"`
 	Draft       bool              `json:"-"`
 	WriteIn     bool              `json:"-"`
+	// Inline is whether Other takes typed text in place, as on Codex's
+	// queued question pages, with no notes field behind Tab.
+	Inline bool `json:"-"`
 	// Chat is whether Other is Claude Code's "Chat about this" row, which
 	// its preview layout offers in place of "Type something": Enter there
 	// drops the question, and the answer goes in as a message.
@@ -65,7 +69,112 @@ var (
 	agyHeaderRe      = regexp.MustCompile(`^Question\s+(\d+)/(\d+):\s*(.+)$`)
 	ruleRowRe        = regexp.MustCompile(`^[─━-]{8,}$`)
 	reviewRowRe      = regexp.MustCompile(`^(\S.*?):\s{2,}(\S.*)$`)
+	codexQueuedRe    = regexp.MustCompile(`^\? (\d+ questions?)(?: · |$)`)
+	codexPageRe      = regexp.MustCompile(`^\d+ of \d+$`)
 )
+
+// codexQueuedTitle is whether row is the title of Codex's panel of queued
+// follow-up inputs, the messages and questions held until the turn ends.
+func codexQueuedTitle(row string) bool {
+	t := strings.TrimSpace(row)
+	return t == "• Queued follow-up inputs" || t == "Queued follow-up inputs"
+}
+
+// CodexQueued reads the banner Codex 0.179 shows over its input box while
+// questions it asked mid-turn wait for Shift+Left to open them, and returns
+// how many there are, as "2 questions". A banner quoted in the transcript
+// has more under it than the input box.
+func CodexQueued(g vt.Grid) (string, bool) {
+	rows := screenRows(g)
+	for y := len(rows) - 1; y >= 2; y-- {
+		if strings.TrimSpace(rows[y]) != "shift+← to answer" {
+			continue
+		}
+		m := codexQueuedRe.FindStringSubmatch(strings.TrimSpace(rows[y-1]))
+		if m == nil {
+			return "", false
+		}
+		titled := false
+		for i := y - 2; i >= 0 && !blank(rows[i]) && !titled; i-- {
+			titled = codexQueuedTitle(rows[i])
+		}
+		if !titled {
+			return "", false
+		}
+		// The next drawn row is the input box, the screen's last prompt glyph.
+		for i, l := range rows[y+1:] {
+			if blank(l) {
+				continue
+			}
+			if !codexGlyph(l) || slices.ContainsFunc(rows[y+2+i:], codexGlyph) {
+				return "", false
+			}
+			break
+		}
+		return m[1], true
+	}
+	return "", false
+}
+
+// readCodexQueuedQuestion reads the page Codex 0.179 opens its queued
+// questions on: "1 of 2" over all but the last one, the question, its
+// options and an Other row that takes typed text in place of its label,
+// then a footer that is the screen's last row.
+func readCodexQueuedQuestion(rows []string) *Question {
+	end := len(rows) - 1
+	for end >= 0 && blank(rows[end]) {
+		end--
+	}
+	if end < 0 {
+		return nil
+	}
+	if t := strings.TrimSpace(rows[end]); !strings.HasPrefix(t, "enter submit") || !strings.Contains(t, "skip") {
+		return nil
+	}
+	header := end - 1
+	for header >= 0 && !codexQueuedTitle(rows[header]) {
+		header--
+	}
+	if header < 0 {
+		return nil
+	}
+	opts := formOptions(rows[header+1 : end])
+	if len(opts) == 0 {
+		return nil
+	}
+	var prompt []string
+	for _, l := range rows[header+1 : header+1+opts[0].row] {
+		if t := strings.TrimSpace(l); t != "" {
+			prompt = append(prompt, t)
+		}
+	}
+	if len(prompt) == 0 {
+		return nil
+	}
+	q := &Question{Cursor: -1, OtherIndex: len(opts) - 1, SubmitIndex: -1, Other: true, Inline: true, Total: 1}
+	q.Prompt = strings.Join(prompt, "\n")
+	if codexPageRe.MatchString(prompt[0]) {
+		prompt = prompt[1:]
+	}
+	q.StepPrompt = cmp.Or(strings.Join(prompt, "\n"), q.Prompt)
+	for i, o := range opts {
+		if o.cursor {
+			q.Cursor = i
+		}
+		if i == q.OtherIndex {
+			q.Draft = o.label != "Other" // why: typing on Other replaces its label
+			continue
+		}
+		label, desc, _ := strings.Cut(o.label, "  ")
+		q.Options = append(q.Options, QuestionOption{Label: label, Description: strings.TrimSpace(desc)})
+	}
+	if q.Cursor < 0 {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(strings.Join(rows[header:end+1], "\n")))
+	q.ID = fmt.Sprintf("%x", sum[:16])
+	return q
+}
 
 // ReadQuestion reads Claude Code's, Codex's, or Antigravity's active terminal
 // question page, never transcript lists.
@@ -411,6 +520,9 @@ func parseClaudeReview(rows []string) map[string]string {
 
 func readCodexQuestion(g vt.Grid) *Question {
 	rows := screenRows(g)
+	if q := readCodexQueuedQuestion(rows); q != nil {
+		return q
+	}
 	header, end := -1, -1
 	for y, l := range rows {
 		if strings.HasPrefix(strings.TrimSpace(l), "Question ") {

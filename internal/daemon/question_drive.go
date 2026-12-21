@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"reflect"
 	"slices"
@@ -44,6 +45,97 @@ type liveAsk struct {
 	answered  map[string][]string
 	synthetic bool // opened from the TUI screen rather than the transcript
 	unans     int  // Codex's last seen unanswered count, -1 when unknown
+}
+
+// queuedAsk starts the id of the card that opens Codex's queued questions;
+// the activity's time ends it.
+const queuedAsk = "tui-queued-"
+
+// queuedOpenWait is how long Codex gets to open its queued questions on a
+// Shift+Left before the chat offers a card that opens them.
+var queuedOpenWait = newTiming(2 * time.Second)
+
+// openQueuedKey is Shift+Left in modes m, which opens the questions Codex
+// 0.179 holds under its "Queued follow-up inputs" banner.
+func openQueuedKey(m vt.Modes) []byte {
+	return input.Key(key.Event{Name: key.NameLeftArrow, Modifiers: key.ModShift, State: key.Press}, m)
+}
+
+// syncQueued opens the questions Codex holds under its banner on g, the
+// pane's screen, with one Shift+Left for each batch of them, while the pane
+// waits on them with an empty input box and the user has not just typed in
+// the terminal. Once a batch was open, by pitwall or by the user, a banner
+// that comes back gets a card that opens it again instead: the user went
+// back to the main prompt. q is the question on g. Callers hold pc.mu.
+func (pc *paneChat) syncQueued(l paneLive, g vt.Grid, q *agent.Question) {
+	n, banner := "", false
+	if l.p != nil && pc.prov == model.ProviderCodex {
+		n, banner = agent.CodexQueued(g)
+	}
+	switch {
+	case q != nil && q.Inline:
+		pc.queuedOpened = true
+	case !banner:
+		pc.queuedOpened = false
+	}
+	id := ""
+	if banner && q == nil && l.act.State == model.StateAwaitingInput && !agent.Draft(pc.prov, g) {
+		id = queuedAsk + strconv.FormatInt(l.act.UpdatedAt.UnixNano(), 10)
+	}
+	for _, in := range slices.Clone(pc.snap.PendingUserInputs) {
+		if strings.HasPrefix(in.ID, queuedAsk) && in.ID != id {
+			pc.reduce([]session.Event{{Type: session.EventInputResolved, RequestID: in.ID}})
+		}
+	}
+	if id == "" {
+		return
+	}
+	if !pc.queuedOpened {
+		// why: keys just typed in the terminal are the user's; the next read tries again.
+		if time.Since(l.key) < userMenuWindow.get() {
+			return
+		}
+		pc.queuedOpened, pc.queuedAt = true, time.Now()
+		if _, err := l.p.Write(openQueuedKey(l.p.Modes())); err != nil {
+			log.Printf("pane chat %s: open queued questions: %v", pc.id, err)
+		}
+		return
+	}
+	if time.Since(pc.queuedAt) < queuedOpenWait.get() || slices.ContainsFunc(pc.snap.PendingUserInputs, func(in session.InputRequest) bool { return in.ID == id }) {
+		return
+	}
+	typed := false
+	prompt := "Codex has " + n + " for you."
+	pc.reduce([]session.Event{{Type: session.EventInputRequested, RequestID: id, Detail: prompt, Questions: []session.Question{
+		{ID: "open", Header: "Codex", Prompt: prompt, Options: []session.PromptOption{{ID: openQueued, Label: openQueued}}, AllowCustomAnswer: &typed},
+	}}})
+}
+
+// openQueued is the fallback card's one option.
+const openQueued = "Open questions"
+
+// pressQueued opens Codex's queued questions on pane id from the card
+// syncQueued offers, and waits for the first of them to show.
+func (d *Daemon) pressQueued(id string, l paneLive, in *session.InputRequest, m proto.ChatAnswer) error {
+	if len(in.Questions) != 1 || !slices.Equal(m.Answers[in.Questions[0].ID], []string{openQueued}) {
+		return invalid("pick %s", openQueued)
+	}
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	g := l.p.Snapshot()
+	if _, ok := agent.CodexQueued(g); !ok {
+		return errResolved
+	}
+	if agent.Draft(model.ProviderCodex, g) {
+		return errors.New("Codex's input box holds a draft: send or clear it, then open the questions")
+	}
+	if err := d.sendPaneKey(id, l.p, openQueuedKey(l.p.Modes())); err != nil {
+		return err
+	}
+	if waitQuestionUntil(model.ProviderCodex, l.p, func(q *agent.Question) bool { return q != nil }) == nil {
+		return errors.New("Codex did not open its questions; press Shift+Left in the terminal")
+	}
+	return nil
 }
 
 // syncQuestion keeps pc.snap.PendingUserInputs synchronized with q, the
@@ -118,6 +210,10 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 			}
 		}
 	}
+	// why: Codex's queued questions come a page each, the next where the last was.
+	if !needNew && q.Inline && pc.ask.filled[0] && pc.ask.questions[0].Prompt != cmp.Or(q.StepPrompt, q.Prompt) {
+		needNew = true
+	}
 	if needNew {
 		if pc.ask != nil && pc.ask.synthetic {
 			pc.reduce([]session.Event{{Type: session.EventInputResolved, RequestID: pc.ask.id}})
@@ -125,6 +221,9 @@ func (pc *paneChat) syncQuestion(l paneLive, q *agent.Question) {
 		id := "tui-ask-" + q.ID
 		if !l.act.UpdatedAt.IsZero() {
 			id = "tui-ask-" + strconv.FormatInt(l.act.UpdatedAt.UnixNano(), 10)
+		}
+		if q.Inline {
+			id += "-" + q.ID[:8]
 		}
 		qs := make([]session.Question, total)
 		for i := range qs {
@@ -396,6 +495,13 @@ func (d *Daemon) paneAnswer(id string, l paneLive, m proto.ChatAnswer) error {
 	if strings.HasPrefix(in.ID, trustAsk) {
 		return d.pressTrust(id, l, in, m)
 	}
+	if strings.HasPrefix(in.ID, queuedAsk) {
+		err := d.pressQueued(id, l, in, m)
+		pc.mu.Lock()
+		pc.catchUp(l)
+		pc.mu.Unlock()
+		return err
+	}
 
 	var err error
 	switch m.Step {
@@ -637,6 +743,9 @@ func (d *Daemon) driveSingleStep(id string, p questionPane, prov model.Provider,
 	}
 	switch prov {
 	case model.ProviderCodex:
+		if q.Inline { // the Other row takes the text where it is
+			break
+		}
 		if err := d.sendPaneKey(id, p, press(key.NameTab, p.Modes())); err != nil {
 			return q.ID, err
 		}
@@ -967,6 +1076,10 @@ func verifyAfterStep(prov model.Provider, after *agent.Question, qs []session.Qu
 		// On Codex/Antigravity, if an earlier question was still unanswered, the
 		// TUI may stay open on an unanswered question rather than submitting.
 		if next := stepQuestionIndex(prov, after, qs); next >= 0 && next != step {
+			return nil
+		}
+		// Codex's next queued question takes the page the answered one had.
+		if after.Inline && !questionMatchesStep(prov, after, qs, step) {
 			return nil
 		}
 		return fmt.Errorf("%s did not advance past %q", provLabel(prov), cmp.Or(after.StepPrompt, after.Prompt))
