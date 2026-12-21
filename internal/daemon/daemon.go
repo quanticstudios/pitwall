@@ -461,10 +461,6 @@ func Defaults() Options {
 	if ls != nil {
 		loadSample = ls.sample
 	}
-	var recapGit func(context.Context, string) string
-	if os.Getenv("PITWALL_TEST_OFFLINE") == "" {
-		recapGit = handoffGit
-	}
 	return Options{
 		FleetMessages: filepath.Join(filepath.Dir(path), "fleet-messages.jsonl"),
 		KeepAwake: func() (bool, time.Duration) {
@@ -506,7 +502,7 @@ func Defaults() Options {
 		Settle:            func() config.SidebarSettings { s, _ := config.Load(); return s.Sidebar },
 		AutoSendFailures:  func() bool { s, _ := config.Load(); return s.AutoSendFailures },
 		Head:              gitHead,
-		HandoffGit:        recapGit,
+		HandoffGit:        handoffGit,
 		Failures:          forge.Failures,
 		Fleet:             func() config.Settings { s, _ := config.Load(); return s },
 		DiffStat:          diffStat,

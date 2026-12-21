@@ -1245,12 +1245,15 @@ func (c *chat) loop(d *Daemon) {
 	for {
 		select {
 		case f := <-c.cmds:
+			loaded := c.loaded
 			f()
 			if c.cut {
 				c.cut = false
 				d.chatContinue(c)
 				c.cfgDirty = true
 				c.save()
+				d.chatChanged(c)
+			} else if !loaded && c.loaded && c.snap.Usage != nil {
 				d.chatChanged(c)
 			}
 		case <-c.wake:

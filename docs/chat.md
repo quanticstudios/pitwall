@@ -353,6 +353,10 @@ how long their caches live.
 
 ## Fresh threads, handoffs and worktrees
 
+When a managed chat uses at least 75% of its context window, pitwall prepares
+a handoff recap between turns. The context meter and Hand off… dialog show
+when the recap is ready. Pitwall prepares recaps for pane chats only on request.
+
 Three actions carry a chat's work somewhere else. Each one is in the chat
 header's … menu and the command palette; none has a key by default.
 

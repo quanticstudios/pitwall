@@ -25,7 +25,7 @@ takes `--dry-run`.
 ## Unreleased
 
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
-- At 75% context usage, pitwall prepares a recap between turns. The context meter shows when the recap is ready for a fresh thread or another provider.
+- At 75% context usage, pitwall prepares a recap between turns. The context meter shows when the recap is ready for a fresh thread or another agent.
 
 ## v0.6.5
 
