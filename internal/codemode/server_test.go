@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,6 +155,8 @@ func TestLimits(t *testing.T) {
 		{"calls", `try { for(let i=0;i<51;i++) mcp.math.numbers() } catch(e) {} return true`, "ToolCallLimitExceeded", 5 * time.Second},
 		{"timeout", `while(true){}`, "Timeout", 200 * time.Millisecond},
 		{"output", `return "x".repeat(65537)`, "OutputLimitExceeded", 5 * time.Second},
+		{"memory", `const a=[]; for(;;) a.push(new Uint8Array(1<<24))`, "MemoryLimitExceeded", 20 * time.Second},
+		{"buffer", `return new Uint8Array(1<<30).fill(1).length`, "MemoryLimitExceeded", 20 * time.Second},
 		{"args", `return mcp.math.numbers(null)`, "invalid arguments", 5 * time.Second},
 		{"large args", `return mcp.math.numbers({x:"x".repeat(8388608)})`, "token too long", 15 * time.Second},
 		{"script", `throw new Error("bad input")`, "ScriptError", 5 * time.Second},
@@ -258,5 +261,27 @@ func TestLongScriptError(t *testing.T) {
 	got := run(t, `throw new Error("x"+"€".repeat(2000))`, 5*time.Second)
 	if !strings.Contains(got, "ScriptError") || strings.Contains(got, "�") || strings.Contains(got, `\ufffd`) {
 		t.Fatal("expected a script error ending on a rune boundary")
+	}
+}
+
+// An interpreter whose proxy died without killing it stops at its own deadline.
+func TestOrphanInterpreterStops(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "codemode")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(stdin, `{"Code":"for(;;){}","Timeout":%d}`+"\n", 200*time.Millisecond)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		cmd.Process.Kill()
+		t.Fatal("interpreter outlived its deadline")
 	}
 }

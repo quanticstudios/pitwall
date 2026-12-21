@@ -286,6 +286,7 @@ return open.slice(0, 5).map(item => mcp.issues.get({id: item.id}))
 Each script gets a fresh interpreter without filesystem, network or
 process APIs. **Only configure trusted commands.** Upstream commands inherit
 your environment and permissions. A script can use every tool they expose.
-The proxy enforces 50 calls and 65,536 bytes of JSON output per script.
+The proxy enforces 50 calls, 65,536 bytes of JSON output and 256 MiB of
+interpreter heap per script.
 Use `--timeout 10s` to change the 30-second deadline. Failures return
 `isError: true` and JSON text with `error` and `message` fields.
