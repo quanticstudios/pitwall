@@ -32,7 +32,7 @@ v0.6.0 answers these commands `unsupported` and leaves them out of
 | `removeWorktree` and the trash sweeper | BUILD AFTER FIXES, with cuts | BUILD AFTER FIXES | Answered, cuts made, in [worktrees.md](worktrees.md#response-to-the-reviews). Build step 5. Needs the owner's acceptance of A2, A4, A7. |
 | `deleteChat` | BUILD AFTER FIXES | BUILD AFTER FIXES | Built (step 2, PR TBD). In `welcome.capabilities` for a `git.write` connection on every OS: its tests run in the gating Linux, macOS (`other`) and Windows (`windows-test`) jobs, and passed there on PR #823. `TestWebDeleteChatUnreadableReplacement`, `TestWebDeleteChatFailedImportBumps` and `TestWebDeleteChatRemoveFails` make their failures with Unix permissions, so they skip on Windows. |
 | `worktreeSetup`, `cancelWorktreeSetup` | KEEP REFUSED | keep refused | Kept refused. |
-| `exportHandoff` | BUILD AFTER FIXES | BUILD AFTER FIXES (export only) | Answered in [handoff.md](handoff.md#response-to-the-reviews). Build step 7. Needs A1. |
+| `exportHandoff` | BUILD AFTER FIXES | BUILD AFTER FIXES (export only) | Built (step 7, PR TBD), on Linux only; see [handoff.md](handoff.md#built-step-7). Needs A1. |
 | `applyHandoff` | KEEP REFUSED | keep refused | Kept refused. |
 | `mergePR` with `deleteBranch` | BUILD AFTER FIXES | BUILD AFTER FIXES | Answered in [deleteBranch.md](deleteBranch.md#response-to-the-reviews). Build step 3. Needs A1, A8. |
 | `gitCommit` of new files | KEEP REFUSED (cut the design) | keep cut | Cut. The two-step flow stays. |

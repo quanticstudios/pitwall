@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,7 +21,8 @@ import (
 // back later, and the ones they keep refused, is still absent from
 // welcome.capabilities and answers unsupported, even to the git.write
 // token; a selective gitCommit of a new file answers "stage new files
-// first". The building blocks of step 1 change no command. It runs in
+// first". exportHandoff is served on Linux since step 7
+// (TestWebExportHandoff), and stays refused on the other OSes. It runs in
 // every OS's gating job.
 func TestRefusedCommandsAbsent(t *testing.T) {
 	dir, _ := originRepo(t)
@@ -55,6 +57,9 @@ func TestRefusedCommandsAbsent(t *testing.T) {
 		{"type": "applyHandoff", "root": dir, "handoff": "x"},
 	} {
 		typ := frame["type"].(string)
+		if typ == "exportHandoff" && runtime.GOOS == "linux" {
+			continue
+		}
 		if slices.Contains(caps, any(typ)) {
 			t.Errorf("welcome.capabilities offers %s", typ)
 		}

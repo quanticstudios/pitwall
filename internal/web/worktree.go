@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 )
 
@@ -54,9 +55,6 @@ var unservedWorktree = map[string]string{
 	// git worktree add writes by path, so an agent in the repo that swaps
 	// .worktrees for a symlink meanwhile could put the checkout anywhere.
 	"applyHandoff": "pitwall does not apply handoffs: git writes the checkout by path, which an agent in the repo could redirect while it runs",
-	// The export reads a chat's folder, which an archived import named,
-	// and git's output for it is not yet bounded as it is read.
-	"exportHandoff": "pitwall does not export handoffs: a chat's folder is not yet confined to repos a web client may read",
 	// Setup runs a shell in files an agent wrote, and the client that asks
 	// would also be the one that approves it.
 	"worktreeSetup":       setupReason,
@@ -68,6 +66,25 @@ var unservedWorktree = map[string]string{
 }
 
 const setupReason = "pitwall runs worktree setup only from this machine: a web client cannot approve a command that runs in files an agent wrote"
+
+// handoffCommands are worktree commands that need the git.write scope:
+// an export carries a chat's uncommitted files off the machine.
+var handoffCommands = []string{"exportHandoff"}
+
+// handoffCleared: exportHandoff is served on the operating systems whose
+// row of docs/designs/eng-3894/handoff.md passes in a gating job. Only
+// Linux's does so far.
+var handoffCleared = runtime.GOOS == "linux"
+
+const handoffOS = "pitwall exports handoffs only on Linux so far: its tests have not yet passed in a gating job on " + runtime.GOOS
+
+// handoffCapabilities are the handoff commands c may send.
+func (s *Server) handoffCapabilities(c *conn) []string {
+	if _, ok := s.Chats.(WorktreeControls); ok && handoffCleared && c.gitWrite {
+		return handoffCommands
+	}
+	return nil
+}
 
 func (s *Server) worktreeCapabilities() []string {
 	if _, ok := s.Chats.(WorktreeControls); ok {
@@ -93,7 +110,16 @@ func (s *Server) worktreeCommand(c *conn, typ, id string, msg []byte) bool {
 		c.reply(result(id, "unsupported", why))
 		return true
 	}
-	if !available || !slices.Contains(worktreeCommands, typ) && !slices.Contains(worktreeWrites, typ) {
+	if available && slices.Contains(handoffCommands, typ) {
+		switch {
+		case !handoffCleared:
+			c.reply(result(id, "unsupported", handoffOS))
+			return true
+		case !c.gitWrite:
+			c.reply(result(id, "refused", typ+" needs the git.write scope: connect with the token pitwall web token --grant git.write adds to web.json"))
+			return true
+		}
+	} else if !available || !slices.Contains(worktreeCommands, typ) && !slices.Contains(worktreeWrites, typ) {
 		return false
 	}
 	if slices.Contains(worktreeWrites, typ) && !c.gitWrite {

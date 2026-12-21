@@ -334,6 +334,37 @@ initialization. Export ships alone (Opus ap-7).
 | `TestExportFormatField`: `format: 1` and `objectFormat` are present; a reader given `format: 2` refuses | format | Sol ho-s1 |
 | `TestRefusedCommandsAbsent` (README): `applyHandoff` is absent from `welcome.capabilities` on every OS | refused | Sol ho-s6 |
 
+## Built (step 7)
+
+`exportHandoff` is built in `internal/gitstat/handoff.go` and served on
+Linux only: the macOS and Windows rows of [Operating systems](#operating-systems)
+have no gating job yet, so there it answers `unsupported` and stays out of
+`capabilities`. Where the build differs from the text above:
+
+- The index check (H6, `TestExportIndexNotByPath`). Step 4 lists names
+  with `ls-files --cached`, and the unmerged and sparse checks need the
+  real index too, so git reads `.git/index`; pitwall never does. An index
+  that is a symlink or a FIFO answers `invalid` at once, checked through
+  the git folder's handle, rather than leaving the export unaffected. A
+  swap after that check only makes git wait until the client leaves.
+- Binary detection for `text=auto` follows git's `convert_is_binary` over
+  the whole file (a NUL, a lone CR, or more than one nonprintable byte per
+  128 printable ones), not "a NUL in the first 8000 bytes": that is
+  `buffer_is_binary`, which git uses for diffs. `TestExportEOLMatchesGitAdd`
+  compares against `git add -A`.
+- A changed file with more than one hard link answers `refused`, fs.md's
+  rule (README A6). An unchanged one is compared with HEAD's blob and not
+  sent.
+- The bundle streams through the capped writer; there is no bundle file.
+- `core.safecrlf` is not applied: where git add would stop on an
+  irreversible conversion, the export converts.
+- Not built: `TestExportRoundTrip`, `TestExportCaseCollision` (each needs
+  the macOS or Windows job), `TestExportPinned` (the tab's walk is
+  `webTrust`'s, tested in step 1), `TestHandoffProviders`, and a reader of
+  `format: 2`, since pitwall reads no handoff while `applyHandoff` stays
+  refused. `TestExportCancel` counts handles over 20 cancelled exports,
+  not B8's 200 failing and 200 cancelled.
+
 ## Response to the reviews
 
 ### Opus review (`eng-3894-opus-design-review.md`, at `37799600`)

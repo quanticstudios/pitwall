@@ -51,6 +51,8 @@ func (h chatHub) WorktreeCommand(ctx context.Context, typ string, req web.Worktr
 		return d.webMoveWorkspace(ctx, req)
 	case "deleteChat":
 		return d.webDeleteChat(ctx, req)
+	case "exportHandoff":
+		return d.webExportHandoff(ctx, req)
 	}
 	return nil, chatError{"unsupported", "pitwall does not serve " + typ}
 }
