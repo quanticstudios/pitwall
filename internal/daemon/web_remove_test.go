@@ -789,6 +789,9 @@ func TestWebRemoveRecoveryRefFails(t *testing.T) {
 	if w, _ := out["warning"].(string); !strings.Contains(w, "step 5") {
 		t.Fatalf("warning %q", w)
 	}
+	if ref := at(out, "removal.recoveryRef"); ref != nil {
+		t.Fatalf("the answer names recovery ref %v, which was not made", ref)
+	}
 	gitIn(t, f.repo, "rev-parse", "--verify", "refs/heads/wt")
 	if got := f.record(t, "wt").State; got != treeRemoving {
 		t.Fatalf("record %s", got)
@@ -1064,4 +1067,86 @@ func TestWebRemoveTabDuringRemoval(t *testing.T) {
 	if exists(f.tree) {
 		t.Fatal("something was made at the tree's path")
 	}
+}
+
+// TestTrashPurgeGitFails: git cannot answer whether a later commit in the
+// moved tree is reached (here the sweep's context ends); the purge deletes
+// nothing and the record stays for the next sweep.
+func TestTrashPurgeGitFails(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	trash := at(out, "removal.trash").(string)
+	gitIn(t, trash, "commit", "--allow-empty", "-m", "late")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	f.d.sweepTrash(ctx, f.record(t, "wt").RemovedAt.Add(trashFor))
+	if !exists(trash) || f.record(t, "wt").Problem == "" {
+		t.Fatal("the purge went on without knowing the late commit is kept")
+	}
+}
+
+// TestTrashPurgeRetryMovedAdmin: a purge moved the admin folder to its
+// private name and stopped; the retry reads HEAD there, so a commit only
+// that HEAD reaches gets a recovery ref before anything is deleted.
+func TestTrashPurgeRetryMovedAdmin(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	trash := at(out, "removal.trash").(string)
+	gitIn(t, trash, "commit", "--allow-empty", "-m", "late")
+	late := gitIn(t, trash, "rev-parse", "HEAD")
+	rec := f.record(t, "wt")
+	rec.State, rec.PurgeAdmin = treePurging, ".pitwall-purge-test"
+	must(t, f.d.treePut(rec))
+	must(t, os.Rename(rec.Admin, filepath.Join(filepath.Dir(rec.Admin), rec.PurgeAdmin)))
+	f.d.sweepTrash(t.Context(), time.Now())
+	if exists(trash) {
+		t.Fatal("not purged")
+	}
+	if refs := gitIn(t, f.repo, "for-each-ref", "--points-at", late, "refs/pitwall/removed/"); refs == "" {
+		t.Fatal("the late commit has no recovery ref")
+	}
+}
+
+// TestWebRemoveReplaySwitchedKeepsBranch: the removal stopped after step
+// 4 detached HEAD; before the next start the moved tree switches to
+// another branch. The replay keeps the previewed branch (B5).
+func TestWebRemoveReplaySwitchedKeepsBranch(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	removeAt = func(step int) bool { return step == 5 }
+	t.Cleanup(func() { removeAt = nil })
+	req := web.WorktreeRequest{SessionID: f.chat, RemoveBranch: true}
+	req.Confirm = f.preview(t, req)
+	f.remove(req)
+	removeAt = nil
+	rec := f.record(t, "wt")
+	gitIn(t, filepath.Join(rec.trashDir(), rec.Trash), "switch", "-c", "other")
+	f.restart(t)
+	f.d.recoverRemovals(t.Context())
+	if rec := f.record(t, "wt"); rec.State != treeTrashed || rec.BranchKept == "" {
+		t.Fatalf("after a start: %+v", rec)
+	}
+	gitIn(t, f.repo, "rev-parse", "--verify", "refs/heads/wt")
+}
+
+// TestWebRemoveMovedTabKeepsBaseRef: the client tab moves to another
+// folder during the removal; it stays open, and so does its base ref.
+func TestWebRemoveMovedTabKeepsBaseRef(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	ws := tabIn(t, f.d, f.tree)
+	f.editTab(t, f.tree, func(w *model.Workspace) { w.ClientID = true })
+	base := gitstat.BaseRef(ws.ID)
+	gitIn(t, f.repo, "update-ref", base, "HEAD")
+	elsewhere := t.TempDir()
+	removeAt = func(step int) bool {
+		if step == 7 {
+			f.editTab(t, f.tree, func(w *model.Workspace) { w.Path = elsewhere })
+		}
+		return false
+	}
+	t.Cleanup(func() { removeAt = nil })
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	if w, _ := out["warning"].(string); w != "" || !f.d.workspaceExists(ws.ID) {
+		t.Fatalf("warning %q, tab open %v", w, f.d.workspaceExists(ws.ID))
+	}
+	gitIn(t, f.repo, "rev-parse", "--verify", base)
 }

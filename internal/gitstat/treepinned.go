@@ -25,8 +25,9 @@ import (
 // files through the repo's clean filters. Staged changes come from
 // diff-index --cached, untracked files from ls-files --others, and
 // unstaged ones from comparing each index entry with its file, read
-// through root: one whose size, type or time differs, or whose time is as
-// new as the index's, is hashed as git hashes it without filters. A file
+// through root: one whose size, type, mtime or ctime differs, or whose
+// mtime is as new as the index's, is hashed as git hashes it without
+// filters. A checked-out submodule counts as changed. A file
 // a clean filter rewrites (LFS, eol) that changed on disk since checkout
 // counts as changed. Key stays empty.
 func ReadTreeStatePinned(ctx context.Context, root *os.Root, r pinned.Repo) (TreeState, error) {
@@ -123,6 +124,7 @@ type indexEntry struct {
 	stage string
 	path  string
 	mtime time.Time
+	ctime time.Time
 	size  int64
 }
 
@@ -148,14 +150,18 @@ func parseIndex(out string) ([]indexEntry, error) {
 			}
 			rest = after
 			line = strings.TrimSpace(line)
-			if v, ok := strings.CutPrefix(line, "mtime: "); ok {
+			for name, t := range map[string]*time.Time{"mtime: ": &e.mtime, "ctime: ": &e.ctime} {
+				v, ok := strings.CutPrefix(line, name)
+				if !ok {
+					continue
+				}
 				sec, nsec, _ := strings.Cut(v, ":")
 				a, err1 := strconv.ParseInt(sec, 10, 64)
 				b, err2 := strconv.ParseInt(nsec, 10, 64)
 				if err1 != nil || err2 != nil {
-					return nil, fmt.Errorf("ls-files: %s: mtime %q", path, v)
+					return nil, fmt.Errorf("ls-files: %s: %s%q", path, name, v)
 				}
-				e.mtime = time.Unix(a, b)
+				*t = time.Unix(a, b)
 			}
 			if v, ok := strings.CutPrefix(line, "size: "); ok {
 				n, _, _ := strings.Cut(v, "\t")
@@ -181,8 +187,13 @@ func (e indexEntry) modified(root *os.Root, since time.Time) bool {
 		return false // skip-worktree or assume-unchanged: git status skips them too
 	case e.stage != "0":
 		return true // unmerged
-	case e.mode == "160000" || e.mode == "040000":
-		return false // a submodule (ignored when dirty) or a sparse directory
+	case e.mode == "040000":
+		return false // a sparse directory
+	case e.mode == "160000":
+		// A checked-out submodule: its commits are not read here, and its
+		// repo is in the tree's admin folder, which the purge deletes.
+		_, err := root.Lstat(e.path + "/.git")
+		return err == nil
 	}
 	fi, err := root.Lstat(e.path)
 	if err != nil {
@@ -196,7 +207,7 @@ func (e indexEntry) modified(root *os.Root, since time.Time) bool {
 		return true
 	case !link && (e.mode == "100755") != (fi.Mode().Perm()&0o100 != 0):
 		return true
-	case fi.Size() == e.size && fi.ModTime().Equal(e.mtime) && e.mtime.Before(since):
+	case fi.Size() == e.size && fi.ModTime().Equal(e.mtime) && e.mtime.Before(since) && sameCtime(fi, e.ctime):
 		return false // stat matches and is older than the index: not racy
 	}
 	h := newObjectHash(e.oid)
@@ -225,6 +236,13 @@ func (e indexEntry) modified(root *os.Root, since time.Time) bool {
 		}
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)) != e.oid
+}
+
+// sameCtime reports whether fi's ctime is the one the index recorded: a
+// same-size edit with its mtime set back still changes ctime.
+func sameCtime(fi fs.FileInfo, ctime time.Time) bool {
+	c, ok := changeTime(fi)
+	return ok && c.Equal(ctime)
 }
 
 // newObjectHash is the hash of the repo's object format, told by the

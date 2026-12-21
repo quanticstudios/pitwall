@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -381,31 +382,32 @@ func readError(err error) error {
 }
 
 // refCommit is the commit ref is at in r's main checkout, "" when there is
-// no such ref.
+// no such ref. Any other failure is an error: a purge reads "" as nothing
+// to keep.
 func refCommit(ctx context.Context, r treeRecord, ref string) (string, error) {
 	out, err := mainGit(ctx, r, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
-	if err != nil {
-		var c interface{ Code() string }
-		if errors.As(err, &c) {
-			return "", err
-		}
+	if exitedOne(ctx, err) {
 		return "", nil
 	}
-	return strings.TrimSpace(out), nil
+	return strings.TrimSpace(out), err
+}
+
+// exitedOne reports whether err is git's own exit status 1, which
+// rev-parse --verify --quiet and config --get give for a name that is not
+// there, and not a refusal, a cancel or a crash.
+func exitedOne(ctx context.Context, err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == 1 && ctx.Err() == nil
 }
 
 // reftable reports whether r's repo keeps refs in reftable, where a
 // worktree's HEAD is not the admin folder's HEAD file.
 func reftable(ctx context.Context, r treeRecord) (bool, error) {
 	out, err := mainGit(ctx, r, "config", "--get", "extensions.refStorage")
-	if err != nil {
-		var c interface{ Code() string }
-		if errors.As(err, &c) {
-			return false, err
-		}
+	if exitedOne(ctx, err) {
 		return false, nil // unset: files
 	}
-	return strings.TrimSpace(out) == "reftable", nil
+	return strings.TrimSpace(out) == "reftable", err
 }
 
 // removeTarget is the chat's tab, its trusted tree and that tree's record.
@@ -566,7 +568,10 @@ func (d *Daemon) confirmRemove(ctx context.Context, req web.WorktreeRequest, t r
 		"notice":     "processes pitwall cannot see, such as an agent's tool, an editor or a dev server, keep running in the moved tree; their writes land in the trash and are purged with it",
 	}
 	if rec.KeepCommits {
-		out["recoveryRef"] = rec.RecoveryRef
+		// Named only once it is read back at its commit: step 5 may not have run.
+		if c, err := refCommit(ctx, rec, rec.RecoveryRef); err == nil && c == cmp.Or(rec.HeadNow, rec.Head) {
+			out["recoveryRef"] = rec.RecoveryRef
+		}
 	}
 	if rec.HeadNow != "" && rec.HeadNow != rec.Head {
 		out["headMoved"] = true
@@ -775,8 +780,18 @@ func (d *Daemon) writeAdmin(ctx context.Context, rec *treeRecord, save func() er
 	if err != nil {
 		return err
 	}
-	if rec.HeadNow == "" {
+	switch {
+	case rec.HeadNow == "":
 		rec.HeadNow, rec.HeadRefNow = commit, ref
+		if err := save(); err != nil {
+			return err
+		}
+	case rec.RemoveBranch && rec.BranchKept == "" && (commit != rec.HeadNow || ref != "" && ref != rec.HeadRefNow):
+		// A replay: this step's own detachment, or HEAD still on the branch
+		// it read, is expected; anything else means the moved tree changed
+		// since, so the branch stays. Saved before HEAD is rewritten, which
+		// would hide the change from the next replay.
+		rec.BranchKept = "the worktree changed after it moved"
 		if err := save(); err != nil {
 			return err
 		}
@@ -927,18 +942,22 @@ func deleteBranch(ctx context.Context, rec *treeRecord) error {
 // closeRemovedTab is step 7: the tab closes through removeWorkspace,
 // which archives its chat, never through killSession, whose task branch
 // queues a cleanup with teardown (W6). Only while the tab is still in the
-// tree's folder: one moved to another folder since stays. A client tab's
-// base ref goes too.
+// tree's folder: one moved to another folder since stays, with its base
+// ref. A client tab's base ref goes once the tab is closed, by this step
+// or before a replay of it.
 func (d *Daemon) closeRemovedTab(ctx context.Context, rec treeRecord) error {
 	d.mu.Lock()
 	var closing []Pane
-	if w := d.workspace(rec.Tab); w != nil && filepath.Clean(w.Path) == rec.treePath() && (w.Trust == nil || w.Trust.ID == rec.Tree) {
+	w := d.workspace(rec.Tab)
+	gone := w == nil
+	if w != nil && filepath.Clean(w.Path) == rec.treePath() && (w.Trust == nil || w.Trust.ID == rec.Tree) {
 		closing = d.removeWorkspace(rec.Tab)
 		d.changed()
+		gone = true
 	}
 	d.mu.Unlock()
 	closeAll(closing)
-	if rec.ClientTab {
+	if rec.ClientTab && gone {
 		if _, err := mainGit(ctx, rec, "update-ref", "-d", gitstat.BaseRef(rec.Tab)); err != nil {
 			return fmt.Errorf("delete the tab's base ref: %w", err)
 		}
@@ -1084,7 +1103,10 @@ func (d *Daemon) purge(ctx context.Context, rec treeRecord) error {
 		return errors.New(rec.Common + " is not the repo's git folder")
 	}
 	if wts, err := openExact(common, "worktrees"); err == nil {
-		err = removeBound(wts, filepath.Base(rec.Admin), &rec.PurgeAdmin, rec.AdminID, save)
+		// Once moved, no git in the tree finds its admin folder: what HEAD
+		// holds then is final, and is kept before the folder goes.
+		moved := func() error { return preserve(ctx, &rec, save) }
+		err = removeBound(wts, filepath.Base(rec.Admin), &rec.PurgeAdmin, rec.AdminID, save, moved)
 		wts.Close()
 		if err != nil && !errors.Is(err, errNotOurs) { // another worktree took the admin name: not this tree's
 			return err
@@ -1105,7 +1127,7 @@ func (d *Daemon) purge(ctx context.Context, rec treeRecord) error {
 		return err
 	}
 	defer trash.Close()
-	if err := removeBound(trash, rec.Trash, &rec.PurgeTrash, rec.Tree, save); err != nil {
+	if err := removeBound(trash, rec.Trash, &rec.PurgeTrash, rec.Tree, save, nil); err != nil {
 		return err
 	}
 	return d.treeDrop(rec.Tree)
@@ -1140,25 +1162,35 @@ func preserve(ctx context.Context, rec *treeRecord, save func() error) error {
 
 // adminHead is the commit the trashed tree's admin HEAD is at now, ""
 // when its admin folder or HEAD is gone. Something in the moved tree may
-// have committed since the removal.
+// have committed since the removal. A purge cut short may have moved the
+// folder to PurgeAdmin already, so that name is read first.
 func adminHead(ctx context.Context, rec treeRecord) (string, error) {
-	admin, id, err := pinned.Open(rec.Admin)
-	if err != nil {
-		var pe *pinned.Error
-		if errors.As(err, &pe) && pe.Code() == "not-found" {
-			return "", nil
+	paths := []string{rec.Admin}
+	if rec.PurgeAdmin != "" {
+		paths = []string{filepath.Join(filepath.Dir(rec.Admin), rec.PurgeAdmin), rec.Admin}
+	}
+	for _, p := range paths {
+		admin, id, err := pinned.Open(p)
+		if err != nil {
+			var pe *pinned.Error
+			if errors.As(err, &pe) && pe.Code() == "not-found" {
+				continue
+			}
+			return "", err
 		}
-		return "", err
+		var commit string
+		if id == rec.AdminID { // else another tree's: this one's is not here
+			commit, _, err = resolveHead(ctx, rec, admin)
+		}
+		admin.Close()
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			// a purge that stopped part way took HEAD
+		case err != nil || commit != "":
+			return commit, err
+		}
 	}
-	defer admin.Close()
-	if id != rec.AdminID {
-		return "", nil // another tree's: this one's admin folder is gone
-	}
-	commit, _, err := resolveHead(ctx, rec, admin)
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil // a purge that stopped part way took HEAD
-	}
-	return commit, err
+	return "", nil
 }
 
 var errNotOurs = errors.New("not the folder pitwall moved")
@@ -1166,9 +1198,10 @@ var errNotOurs = errors.New("not the folder pitwall moved")
 // removeBound deletes name in dir only once it is want: it first moves it,
 // with MoveAside, to a fresh name only pitwall knows, recorded in *gone
 // and saved before the move, so a purge cut short at any point finds it
-// again. Then it empties that folder through its own handle and removes
-// it, which fails if anything was put in its place with something in it.
-func removeBound(dir *os.Root, name string, gone *string, want pinned.ID, save func() error) error {
+// again. Then it runs moved, when not nil, and empties that folder
+// through its own handle and removes it, which fails if anything was put
+// in its place with something in it.
+func removeBound(dir *os.Root, name string, gone *string, want pinned.ID, save, moved func() error) error {
 	f, err := dir.Open(".")
 	if err != nil {
 		return err
@@ -1198,6 +1231,11 @@ func removeBound(dir *os.Root, name string, gone *string, want pinned.ID, save f
 			return fmt.Errorf("%s: %w", name, errNotOurs)
 		}
 		if err := pinned.MoveAside(f, name, f, *gone, want); err != nil {
+			return err
+		}
+	}
+	if moved != nil {
+		if err := moved(); err != nil {
 			return err
 		}
 	}

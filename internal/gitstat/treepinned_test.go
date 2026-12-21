@@ -53,3 +53,32 @@ func TestReadTreeStatePinnedNoFilter(t *testing.T) {
 		t.Fatalf("head %q branch %q", st.Head, st.BranchRef)
 	}
 }
+
+// TestReadTreeStatePinnedSameStat: a same-size edit with its time set
+// back to the index's, and a submodule checked out in the tree, are both
+// listed: the edit changed ctime, and a submodule's commits are not read.
+func TestReadTreeStatePinnedSameStat(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	old := time.Now().Add(-time.Hour)
+	a := filepath.Join(root, "a.txt")
+	os.WriteFile(a, []byte("before\n"), 0o644)
+	os.Chtimes(a, old, old)
+	sub := filepath.Join(root, "sub")
+	mustPlain(t, root, "init", "-q", sub)
+	mustPlain(t, sub, "commit", "-q", "--allow-empty", "-m", "s")
+	mustPlain(t, root, "add", "a.txt", "sub")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	time.Sleep(10 * time.Millisecond) // a ctime the index did not record
+	os.WriteFile(a, []byte("after!\n"), 0o644)
+	os.Chtimes(a, old, old)
+
+	top, r := pinnedRepo(t, root)
+	st, err := ReadTreeStatePinned(context.Background(), top, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"a.txt", "sub"}; !slices.Equal(st.Changed, want) {
+		t.Fatalf("changed %q, want %q", st.Changed, want)
+	}
+}

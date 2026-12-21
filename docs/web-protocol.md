@@ -2417,10 +2417,13 @@ the worktree shows locked and `git worktree prune` keeps it, closes the
 chat's tab, which archives its chat, and runs no teardown. With
 `removeBranch` the branch is deleted only at the commit the preview saw,
 and only while the worktree was still on it when it moved; one moved, or
-left for another branch even at the same commit, is kept, and
+left for another branch even at the same commit, or changed after it
+moved and before a removal cut short is finished, is kept, and
 `branchKept` says why.
 `recoveryRef` keeps HEAD when commits only the worktree reached, when its
-branch went, or when HEAD moved since the preview (`headMoved`). A trash
+branch went, or when HEAD moved since the preview (`headMoved`). The
+answer names it only once pitwall read it back at that commit: with a
+`warning` it may be missing, and the next start makes it. A trash
 sweeper deletes the files 7 days after the removal, `purgeAfter`;
 recovery refs stay until the person deletes them.
 

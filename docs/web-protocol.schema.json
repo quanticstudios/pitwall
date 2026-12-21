@@ -8085,8 +8085,8 @@
         "removed": {"type": "boolean"},
         "trash": {"type": "string", "description": "Where the worktree is now: <repo>/.worktrees/.trash/<name>-<random>."},
         "purgeAfter": {"type": "string", "description": "When the trash sweeper deletes its files."},
-        "recoveryRef": {"type": "string", "description": "refs/pitwall/removed/<name>-<random>, at the worktree's HEAD: set when commits only it reached, its branch went, or HEAD moved since the preview. Kept until the person deletes it."},
-        "headMoved": {"type": "boolean", "description": "HEAD moved between the preview and the move; recoveryRef holds the new HEAD."},
+        "recoveryRef": {"type": "string", "description": "refs/pitwall/removed/<name>-<random>, at the worktree's HEAD: set when commits only it reached, its branch went, or HEAD moved since the preview, and only once pitwall read the ref back at that commit; absent when a warning says the removal did not get that far. Kept until the person deletes it."},
+        "headMoved": {"type": "boolean", "description": "HEAD moved between the preview and the move; recoveryRef, when the answer has it, holds the new HEAD."},
         "branchKept": {"type": "string", "description": "With removeBranch: why the branch was kept, such as it moved since the preview."},
         "movedFrom": {"type": "array", "items": {"type": "string"}, "description": "Panes whose folder, read after the move, is inside the trash."},
         "notice": {"type": "string", "description": "That processes pitwall cannot see keep running in the moved tree, and their writes are purged with it."}
