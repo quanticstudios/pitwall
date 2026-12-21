@@ -27,6 +27,12 @@ func TestMain(m *testing.M) {
 			time.Sleep(time.Minute)
 			os.Exit(1)
 		case "fake":
+			if len(os.Args) > 3 {
+				helper := exec.Command(os.Args[0], "stall")
+				if helper.Start() != nil || os.WriteFile(os.Args[3], fmt.Append(nil, helper.Process.Pid), 0600) != nil {
+					os.Exit(1)
+				}
+			}
 			dec := json.NewDecoder(os.Stdin)
 			for {
 				var q struct {
