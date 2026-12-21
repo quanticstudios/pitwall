@@ -564,3 +564,34 @@ func TestAutomationResumedWorkerSlot(t *testing.T) {
 		})
 	}
 }
+
+// A webhook body only ever reaches the worker as a later argv element,
+// passed to exec without a shell; the program always comes from config.
+func TestAutomationPayloadNeverProgram(t *testing.T) {
+	d := automationDaemon(t, "webhook='build'\nsecret_env='TEST_BUILD_KEY'")
+	t.Setenv("TEST_BUILD_KEY", "token")
+	post := func(body string) int {
+		r := httptest.NewRequest("POST", "/api/hooks/build", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer token")
+		w := httptest.NewRecorder()
+		d.automationHooks(t.Context()).ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := post("; rm -rf ~"); code != 202 {
+		t.Fatalf("got %d", code)
+	}
+	cmd := d.state().Panes[0].Cmd
+	if len(cmd) != 2 || cmd[0] != "codex" || cmd[1] != "webhook  ; rm -rf ~" {
+		t.Fatalf("argv %q", cmd)
+	}
+	// An automation that skipped config validation has no program to run;
+	// the prompt must not become one.
+	a := &d.automations.settings.Automations[0]
+	a.Name, a.Agent, a.Cooldown = "bare", "", 0
+	if err := d.startAutomation(t.Context(), *a, "webhook", "", "evil", ""); err == nil {
+		t.Fatal("started with the prompt as the program")
+	}
+	if n := len(d.state().Panes); n != 1 {
+		t.Fatalf("%d panes", n)
+	}
+}

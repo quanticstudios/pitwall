@@ -91,6 +91,12 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 	if strings.TrimSpace(prompt) == "" || strings.HasPrefix(prompt, "-") {
 		return errors.New("automation needs a prompt that does not start with a flag")
 	}
+	// The prompt can carry a webhook body. It only ever goes in as the last
+	// argv element, which exec passes on without a shell. The program is
+	// always config's agent or the preset's agent, never the prompt.
+	if (a.Agent == "") == (a.Preset == "") {
+		return errors.New("automation needs one agent or preset")
+	}
 	args := []string{prompt}
 	if a.Agent != "" {
 		args = []string{a.Agent, prompt}
@@ -99,6 +105,9 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 	cmd, vars, err := control.Launch(r.settings, a.Preset, a.Guarded, args)
 	if err != nil {
 		return err
+	}
+	if len(cmd) < 2 || cmd[0] == "" {
+		return errors.New("automation preset has no agent to run")
 	}
 	if argvLimit > 0 && windowsArgv(cmd) > argvLimit {
 		return errLongArgv
