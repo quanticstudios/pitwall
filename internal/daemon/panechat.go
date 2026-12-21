@@ -86,6 +86,10 @@ type paneChat struct {
 	// and how far each was read.
 	agents  map[string]*agentFile
 	scanned time.Time // when subagents last looked for transcripts it lacked
+	// queuedOpened is whether the batch of questions under Codex's queued
+	// banner was open, and queuedAt when syncQueued pressed Shift+Left.
+	queuedOpened bool
+	queuedAt     time.Time
 	// lineAt is the offset of each line of the conversation read, by its
 	// uuid, and tip the last one's: a prompt whose parent is not the tip
 	// branches off, as after a rewind (branched).
@@ -295,6 +299,7 @@ type paneLive struct {
 	queued []session.QueuedInput
 	held   bool
 	reason string
+	key    time.Time // the user's last keystroke in the pane (tuiKeyAt)
 }
 
 // paneChatOf is pane id's chat, made on first use, and its pane's state;
@@ -332,6 +337,7 @@ func (d *Daemon) paneChatOf(id string) (*paneChat, paneLive, bool) {
 	}
 	l.sl, _ = d.liveStatusline(id)
 	l.queued, l.held, l.reason = d.chatQueued(id)
+	l.key = d.live.tuiKeyAt[id]
 	pc := d.paneChats[id]
 	if p.Provider != model.ProviderClaude {
 		l.conf = ""
@@ -524,6 +530,7 @@ func (pc *paneChat) catchUp(l paneLive) (rerr error) {
 	}
 	pc.syncQuestion(l, liveQ)
 	pc.syncTrust(l, g, liveQ != nil)
+	pc.syncQueued(l, g, liveQ)
 	pc.offers(l, g)
 	// Claude Code marks a turn's end in the transcript; a hook saying the
 	// agent stopped after the turn began ends one it did not mark.

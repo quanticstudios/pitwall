@@ -50,15 +50,28 @@ func (trace *ScreenTrace) emptyPlan(kind, line, low string) bool {
 	return false
 }
 
+// asking is whether provider prov's screen g shows its question form, or,
+// for Codex, the banner of questions it holds until they are opened.
+func asking(prov model.Provider, g vt.Grid) bool {
+	if ReadQuestion(prov, g) != nil {
+		return true
+	}
+	if prov != model.ProviderCodex {
+		return false
+	}
+	_, queued := CodexQueued(g)
+	return queued
+}
+
 func (p *screenPatterns) readScreen(g vt.Grid, trace *ScreenTrace) Screen {
-	if ReadQuestion(model.ProviderClaude, g) != nil || ReadQuestion(model.ProviderCodex, g) != nil {
+	if asking(model.ProviderClaude, g) || asking(model.ProviderCodex, g) {
 		return ScreenForm
 	}
 	return p.readCommonScreen(true, g, trace)
 }
 
 func (p *screenPatterns) readScreenFor(prov model.Provider, g vt.Grid, trace *ScreenTrace) Screen {
-	if ReadQuestion(prov, g) != nil {
+	if asking(prov, g) {
 		return ScreenForm
 	}
 	if _, ok := WaitingPopup(prov, g); ok {
@@ -103,7 +116,7 @@ func (rules *screenPatterns) readScreenOf(p model.Provider, g vt.Grid, trace *Sc
 func State(g vt.Grid) model.AgentState { return activePatterns.Load().state(g, nil) }
 
 func (p *screenPatterns) state(g vt.Grid, trace *ScreenTrace) model.AgentState {
-	if ReadQuestion(model.ProviderClaude, g) != nil || ReadQuestion(model.ProviderCodex, g) != nil {
+	if asking(model.ProviderClaude, g) || asking(model.ProviderCodex, g) {
 		trace.decide("input")
 		return model.StateAwaitingInput
 	}
@@ -111,7 +124,7 @@ func (p *screenPatterns) state(g vt.Grid, trace *ScreenTrace) model.AgentState {
 }
 
 func (p *screenPatterns) stateFor(prov model.Provider, g vt.Grid, trace *ScreenTrace) model.AgentState {
-	if ReadQuestion(prov, g) != nil {
+	if asking(prov, g) {
 		trace.decide("input")
 		return model.StateAwaitingInput
 	}
@@ -193,6 +206,9 @@ func ScreenDetail(p model.Provider, state model.AgentState, g vt.Grid) string {
 	if state == model.StateAwaitingInput {
 		if q := ReadQuestion(p, g); q != nil {
 			return Summary(q.Prompt)
+		}
+		if n, ok := CodexQueued(g); ok && p == model.ProviderCodex {
+			return n
 		}
 		if pp, ok := WaitingPopup(p, g); ok {
 			return Summary(pp.Title)

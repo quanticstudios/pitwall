@@ -2,6 +2,7 @@ package agent
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -470,5 +471,77 @@ func TestClaudeQuestion21339Header(t *testing.T) {
 	)
 	if got := ReadQuestion(model.ProviderClaude, arrowOnly); got != nil {
 		t.Fatalf("arrow-only header without Submit or footer matched as review: %+v", got)
+	}
+}
+
+// Codex 0.179 holds the questions request_user_input_async asks under its
+// "Queued follow-up inputs" panel, above the input box, until Shift+Left.
+func TestCodexQueuedQuestions(t *testing.T) {
+	const prov = model.ProviderCodex
+	g := screenFixture(t, "codex-ask-queued.txt")
+	if s := StateOf(prov, g); s != model.StateAwaitingInput || ScreenDetail(prov, s, g) != "2 questions" {
+		t.Fatalf("queued banner: %q %q", s, ScreenDetail(prov, s, g))
+	}
+	if n, ok := CodexQueued(g); !ok || n != "2 questions" {
+		t.Fatalf("CodexQueued = %q %v", n, ok)
+	}
+	const banner = "• Queued follow-up inputs\r\n  ? 1 question · 3s\r\n    shift+← to answer"
+	for _, tc := range []struct{ screen, want string }{
+		{banner, "1 question"},
+		{banner + "\r\n\r\n› Ask Codex to do anything", "1 question"},
+		// Back from the questions with Shift+Right, the banner has no timer.
+		{"• Queued follow-up inputs\r\n  ? 2 questions\r\n    shift+← to answer\r\n\r\n› ", "2 questions"},
+		{"• Queued follow-up inputs\r\n  ? 2 questionsx\r\n    shift+← to answer\r\n\r\n› ", ""},
+		{"• Queued follow-up inputs\r\n  ↳ check the tests too\r\n  ? 3 questions · 1m 2s\r\n    shift+← to answer\r\n\r\n› ", "3 questions"},
+		// A banner quoted in the transcript has more transcript under it.
+		{banner + "\r\nMore transcript text\r\n› ", ""},
+		{"> Queued follow-up inputs\r\n> ? 1 question · 3s\r\n> shift+← to answer", ""},
+		// Quoted, then a later prompt of the user's, then the input box.
+		{banner + "\r\n\r\n› ok, thanks\r\n\r\n• Done.\r\n\r\n› ", ""},
+		{banner + "\r\n\r\n» Ask Codex to do anything", "1 question"},
+		{"  ? 1 question · 3s\r\n    shift+← to answer", ""},
+	} {
+		e := vt.New(100, 30, nil)
+		e.Write([]byte(tc.screen))
+		g := e.Snapshot()
+		s := StateOf(prov, g)
+		if (s == model.StateAwaitingInput) != (tc.want != "") || ScreenDetail(prov, s, g) != tc.want {
+			t.Errorf("%q: %q %q", tc.screen, s, ScreenDetail(prov, s, g))
+		}
+	}
+}
+
+// After Shift+Left Codex shows the queued questions one page at a time: "1
+// of 2" over all but the last, an Other row that takes typed text in place.
+func TestCodexQueuedQuestionPages(t *testing.T) {
+	for _, tc := range []struct {
+		file, prompt, step string
+		opts               []string
+		cursor             int
+		draft              bool
+	}{
+		{"codex-ask-queued-open.txt", "1 of 2\nFavorite color?", "Favorite color?", []string{"Red", "Blue"}, 0, false},
+		{"codex-ask-queued-last.txt", "Favorite fruit?", "Favorite fruit?", []string{"Apple", "Pear"}, 0, false},
+		{"codex-ask-queued-typed.txt", "Favorite fruit?", "Favorite fruit?", []string{"Apple", "Pear"}, 2, true},
+	} {
+		q := ReadQuestion(model.ProviderCodex, screenFixture(t, tc.file))
+		if q == nil {
+			t.Fatalf("%s: no question", tc.file)
+		}
+		var labels []string
+		for _, o := range q.Options {
+			labels = append(labels, o.Label)
+		}
+		if q.Prompt != tc.prompt || q.StepPrompt != tc.step || !slices.Equal(labels, tc.opts) || q.Cursor != tc.cursor ||
+			q.OtherIndex != 2 || !q.Other || !q.Inline || q.Draft != tc.draft || q.Total != 1 || q.Index != 0 || q.Notes || q.ID == "" {
+			t.Errorf("%s: %+v", tc.file, q)
+		}
+	}
+	// The same page quoted in the transcript, the input box under it.
+	g := screenFixture(t, "codex-ask-queued-last.txt")
+	e := vt.New(100, 30, nil)
+	e.Write([]byte(strings.ReplaceAll(ScreenText(g, 30), "\n", "\r\n") + "\r\n\r\n› Ask Codex to do anything"))
+	if q := ReadQuestion(model.ProviderCodex, e.Snapshot()); q != nil {
+		t.Errorf("transcript page read as a question: %+v", q)
 	}
 }

@@ -74,6 +74,7 @@ func TestPhoneQuestion(t *testing.T) {
 		{"codex-ask-single.txt", 1, "", "\x1b[B\r"},
 		{"codex-ask-several.txt", 0, "", "\r"},
 		{"codex-ask-notes.txt", -2, "Water", "\t\x1b[B\x1b[B\tWater\r"},
+		{"codex-ask-queued-open.txt", -2, "Teal", "\x1b[B\x1b[BTeal\r"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			d, f, _ := remoteDaemon(t)
