@@ -177,6 +177,9 @@ func TestPaneChatOpensCodexQueuedQuestions(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := in[0].ID
+	pc.mu.Lock()
+	batch := pc.queuedID // the id the batch's Open questions card shows under
+	pc.mu.Unlock()
 	in = catchUpInputs(pc, l)
 	if len(in) != 1 || in[0].Questions[0].Prompt != "Favorite fruit?" || in[0].Done[0] || in[0].ID == first {
 		t.Fatalf("card for the second page, not %s: %+v", first, in)
@@ -199,6 +202,12 @@ func TestPaneChatOpensCodexQueuedQuestions(t *testing.T) {
 	f.pane(0).mu.Unlock()
 	catchUpInputs(pc, l)
 	waitOpens(t, tui, 2)
+	pc.mu.Lock()
+	again := pc.queuedID
+	pc.mu.Unlock()
+	if again == "" || again == batch {
+		t.Fatalf("second batch's card id %q, first batch's %q", again, batch)
+	}
 }
 
 // Shift+Left goes only to a pane that waits on the banner with an empty
@@ -402,6 +411,21 @@ func TestPaneChatCodexQueuedBatch(t *testing.T) {
 			t.Fatalf("Shift+Left typed past a delivery holding the pane")
 		}
 		waitOpens(t, tui, 1)
+	})
+
+	// A delivery that typed into Codex's box while Shift+Left waited for it
+	// keeps Shift+Left out: the screen is read again after the wait.
+	t.Run("draft typed while waiting", func(t *testing.T) {
+		d, f, pc, l := queuedChat(t, model.StateAwaitingInput)
+		tui := newFakeQueuedTUI(f.pane(0), []string{"Favorite color?", "Red", "Other"})
+		d.sendMu.Lock()
+		catchUpInputs(pc, l)
+		setScreen(f, tui, func() { tui.draft = "half a message" })
+		d.sendMu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		if opens, _, _ := tui.state(); opens != 0 {
+			t.Fatalf("Shift+Left sent %d times over a draft", opens)
+		}
 	})
 
 	// Opened from the terminal under the card, the page gets its own card

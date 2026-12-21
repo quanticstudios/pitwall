@@ -96,7 +96,10 @@ func (pc *paneChat) syncQueued(l paneLive, g vt.Grid, q *agent.Question) {
 	// why: keys just typed in the terminal are the user's; the next read tries again.
 	if !pc.queuedOpened && l.input != nil && l.act.State == model.StateAwaitingInput && !agent.Draft(pc.prov, g) && time.Since(l.key) >= userMenuWindow.get() {
 		pc.queuedOpened, pc.queuedAt = true, time.Now()
-		l.input(openQueuedKey(l.p.Modes()))
+		l.input(openQueuedKey(l.p.Modes()), func(g vt.Grid) bool { // why: a delivery may have typed or started a turn meanwhile
+			_, banner := agent.CodexQueued(g)
+			return banner && !agent.Draft(model.ProviderCodex, g)
+		})
 		return
 	}
 	if time.Since(pc.queuedAt) < queuedOpenWait.get() || slices.ContainsFunc(pc.snap.PendingUserInputs, func(in session.InputRequest) bool { return in.ID == id }) {

@@ -302,9 +302,10 @@ type paneLive struct {
 	held   bool
 	reason string
 	key    time.Time // the user's last keystroke in the pane (tuiKeyAt)
-	// input types into the pane in the background through its input queue,
-	// after any delivery typing now; nil where nothing may type.
-	input func([]byte)
+	// input types b into the pane in the background through its input
+	// queue, after any delivery typing now, if ok still holds for the
+	// pane's screen then; nil where nothing may type.
+	input func(b []byte, ok func(vt.Grid) bool)
 }
 
 // paneChatOf is pane id's chat, made on first use, and its pane's state;
@@ -343,10 +344,14 @@ func (d *Daemon) paneChatOf(id string) (*paneChat, paneLive, bool) {
 	l.sl, _ = d.liveStatusline(id)
 	l.queued, l.held, l.reason = d.chatQueued(id)
 	l.key = d.live.tuiKeyAt[id]
-	l.input = func(b []byte) {
+	pn := l.p
+	l.input = func(b []byte, ok func(vt.Grid) bool) {
 		go func() {
 			d.sendMu.Lock()
 			defer d.sendMu.Unlock()
+			if !ok(pn.Snapshot()) {
+				return
+			}
 			if err := d.handle(context.Background(), proto.Input{Pane: id, Data: b}); err != nil {
 				log.Printf("pane chat %s: type %q: %v", id, b, err)
 			}
