@@ -249,6 +249,18 @@ func ReadTreeState(ctx context.Context, path string) (TreeState, error) {
 // branch except, would leave behind. Checkpoint and base refs do not
 // count: closing the worktree's tab deletes them.
 func Unreached(ctx context.Context, root, head, except string) ([]string, error) {
+	args, err := unreachedArgs(head, except)
+	if err != nil {
+		return nil, err
+	}
+	out, err := git(ctx, root, args...)
+	if err != nil {
+		return nil, err
+	}
+	return commitLines(out), nil
+}
+
+func unreachedArgs(head, except string) ([]string, error) {
 	if !isCommitID(head) {
 		return nil, fmt.Errorf("head %q is not a commit id", head)
 	}
@@ -259,18 +271,17 @@ func Unreached(ctx context.Context, root, head, except string) ([]string, error)
 	if except != "" {
 		args = append(args, "--exclude="+except)
 	}
-	args = append(args, "--exclude=refs/pitwall/turns/*", "--exclude=refs/pitwall/base/*", "--single-worktree", "--all")
-	out, err := git(ctx, root, args...)
-	if err != nil {
-		return nil, err
-	}
+	return append(args, "--exclude=refs/pitwall/turns/*", "--exclude=refs/pitwall/base/*", "--single-worktree", "--all"), nil
+}
+
+func commitLines(out string) []string {
 	var commits []string
 	for line := range strings.Lines(out) {
 		if line = strings.TrimSpace(line); line != "" {
 			commits = append(commits, line)
 		}
 	}
-	return commits, nil
+	return commits
 }
 
 // KeepCommits points refs/pitwall/recovered/<name>-<head> at head, so

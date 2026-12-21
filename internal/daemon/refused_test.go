@@ -44,18 +44,21 @@ func TestRefusedCommandsAbsent(t *testing.T) {
 	if chat == "" {
 		t.Fatalf("start: %v", r)
 	}
-	for _, frame := range []map[string]any{
+	refused := []map[string]any{
 		{"type": "fsListDir", "sessionId": chat, "path": "."},
 		{"type": "fsReadFile", "sessionId": chat, "path": "a.txt"},
 		{"type": "fsSearchContent", "sessionId": chat, "query": "x"},
 		{"type": "fsWriteFile", "sessionId": chat, "path": "a.txt", "text": "x"},
 		{"type": "gitClone", "url": "https://example.invalid/r.git", "dir": dir},
-		{"type": "removeWorktree", "sessionId": chat},
 		{"type": "worktreeSetup", "sessionId": chat},
 		{"type": "cancelWorktreeSetup", "sessionId": chat},
 		{"type": "exportHandoff", "sessionId": chat},
 		{"type": "applyHandoff", "root": dir, "handoff": "x"},
-	} {
+	}
+	if runtime.GOOS != "linux" { // removeWorktree is served on Linux (web_remove_test.go)
+		refused = append(refused, map[string]any{"type": "removeWorktree", "sessionId": chat})
+	}
+	for _, frame := range refused {
 		typ := frame["type"].(string)
 		if typ == "exportHandoff" && runtime.GOOS == "linux" {
 			continue

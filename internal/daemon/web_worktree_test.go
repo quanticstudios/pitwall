@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -67,8 +68,8 @@ func okData(t *testing.T, r map[string]any) map[string]any {
 }
 
 // TestWebWorktreeQuery: queryWorktree says what a chat's worktree holds.
-// removeWorktree answers unsupported, is not in the capabilities and
-// leaves the worktree. listOrphanWorktrees reads only, and skips a
+// Without the git.write scope removeWorktree is not in the capabilities,
+// is refused (unsupported off Linux) and leaves the worktree. listOrphanWorktrees reads only, and skips a
 // worktree a live pane is in but not one an exited pane was in (threads
 // PG-02).
 func TestWebWorktreeQuery(t *testing.T) {
@@ -100,7 +101,11 @@ func TestWebWorktreeQuery(t *testing.T) {
 		{"type": "removeWorktree", "sessionId": id, "removeBranch": true, "force": true, "confirm": "3f9c2a7e5b1d4c8f9a0b6e2d7c4f1a3b"},
 		{"type": "removeWorktree", "root": repo, "path": path},
 	} {
-		if r := c.call(f); r["code"] != "unsupported" {
+		want := "refused"
+		if runtime.GOOS != "linux" {
+			want = "unsupported"
+		}
+		if r := c.call(f); r["code"] != want {
 			t.Fatalf("%v: %v", f, r)
 		}
 	}
@@ -162,7 +167,7 @@ func TestWebWorktreeSetup(t *testing.T) {
 	if !slices.Contains(caps, any("queryWorktree")) {
 		t.Fatalf("capabilities %v", caps)
 	}
-	for _, typ := range []string{"worktreeSetup", "cancelWorktreeSetup", "applyHandoff", "removeWorktree"} {
+	for _, typ := range []string{"worktreeSetup", "cancelWorktreeSetup", "applyHandoff"} {
 		if r := c.call(map[string]any{"type": typ, "sessionId": id, "confirm": "any"}); r["code"] != "unsupported" {
 			t.Fatalf("%s: %v", typ, r)
 		}

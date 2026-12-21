@@ -237,6 +237,10 @@ func (d *Daemon) prepareNewWorktree(ctx context.Context, root, name string, from
 	if err := gitstat.MarkOwned(ctx, root, path); err != nil {
 		log.Printf("worktree %s: not marked as pitwall's: %v", path, err)
 	}
+	// The record web removal goes by (web_remove.go), before a tab shows it.
+	if err := d.recordTree(path); err != nil && !isUnsupported(err) {
+		log.Printf("worktree %s: not recorded as pitwall's: %v", path, err)
+	}
 	if d.o.Worktrees != nil {
 		if err := prepareWorktreeFiles(root, path, wt, created); err != nil {
 			problems = append(problems, err)

@@ -101,8 +101,9 @@ func TestWebGit(t *testing.T) {
 
 	d.mu.Lock()
 	w := d.st.Chats[slices.IndexFunc(d.st.Chats, func(c model.Chat) bool { return c.ID == chat })].WorkspaceID
-	d.st.Workspaces = append(d.st.Workspaces, model.Workspace{ID: "other", Path: dir, Label: "the reviewer"})
+	d.st.Workspaces = append(d.st.Workspaces, model.Workspace{ID: "other", Path: dir, Label: "the reviewer", Name: "the reviewer", NameSet: true})
 	d.st.Activities = append(d.st.Activities, model.Activity{PaneID: "p", WorkspaceID: "other", State: model.StateWorking})
+	d.changed() // why: retitle renames an unnamed tab to its folder, as a late event did on Windows CI
 	d.mu.Unlock()
 	r = g.call(map[string]any{"type": "switchBranch", "sessionId": chat, "branch": "main"})
 	if r["code"] != "busy" || !strings.Contains(r["message"].(string), "the reviewer") {

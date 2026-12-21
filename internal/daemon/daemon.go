@@ -281,6 +281,10 @@ type Options struct {
 	// Queues is the file that keeps pane chats' queues (panequeue.go);
 	// "" keeps them in memory only.
 	Queues string
+	// Trees is the file of the daemon's records of the worktrees it made,
+	// which web removal goes by (web_remove.go); "" keeps none, and a web
+	// client can then remove no worktree.
+	Trees string
 	// Monitor reads the machine for Monitor tabs (monitor.go); nil reads
 	// nothing and answers each watch with an Err. Defaults sets sector's
 	// sample and procs.
@@ -394,6 +398,7 @@ type Daemon struct {
 	// over its folder.
 	unarchiveMu sync.Mutex
 	wt          webWorktrees // worktree setups web clients run
+	trees       trees        // the worktrees it made (web_remove.go)
 	// listSinks are the web connections watching the chat list; see web.go.
 	listSinks map[web.Sink]bool
 	lim       limitResumes          // see resume.go
@@ -558,6 +563,7 @@ func Defaults() Options {
 		},
 		Chats:       eventlog.Root(),
 		Queues:      filepath.Join(config.StateDir(), "chat-queues.json"),
+		Trees:       filepath.Join(config.StateDir(), "worktree-records.json"),
 		Monitor:     sectorReader(),
 		LoadSample:  loadSample,
 		loadSampler: ls,
@@ -619,6 +625,9 @@ func NewWith(o Options) (*Daemon, error) {
 	d.loadHistory()
 	d.restoreRepoRoots()
 	d.recheckTrust()
+	d.trees.mu.Lock()
+	d.treesLoad() // at start, so a file that does not parse is logged then
+	d.trees.mu.Unlock()
 	d.devProxyStop = d.serveDevProxy()
 	d.mu.Lock() // watchers of already started panes read d.panes
 	defer d.mu.Unlock()
@@ -816,6 +825,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	wg.Go(func() { d.settleLoop(ctx) })
 	wg.Go(func() { d.noteOrphans(ctx) })
+	wg.Go(func() { d.trashLoop(ctx) })
 	if d.o.UpdateScreenPatterns != nil {
 		wg.Go(func() { d.o.UpdateScreenPatterns(ctx) })
 	}
