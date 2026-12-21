@@ -90,6 +90,10 @@ jobs:
       - name: Vet the vendored terminal module
         if: matrix.shard == 'lint'
         run: go -C third_party/x-vt vet ./...
+      - name: Check TypeScript SDK
+        if: matrix.shard == 'rest'
+        working-directory: sdk/ts
+        run: npm ci && npm test
       - name: Scripts
         if: matrix.shard == 'lint'
         run: |

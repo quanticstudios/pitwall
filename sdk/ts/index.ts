@@ -24,7 +24,7 @@ export class ConnectionError extends Error {
   }
 }
 
-class Connection extends Commands {
+export class Connection extends Commands {
   private constructor(private readonly options: ConnectOptions) { super(); }
 
   private socket!: WebSocket;
@@ -62,26 +62,23 @@ class Connection extends Commands {
     select: (frame: Server) => T | undefined): AsyncIterable<T> {
     if (!this.welcome) throw new ConnectionError("Disconnected");
     if (this.subscriptions.has(key)) throw new Error("Already subscribed to " + key);
-    let controller: ReadableStreamDefaultController<T>;
+    const abort = () => { void reader.cancel(); };
+    let active = true;
     const cleanup = () => {
+      if (!active) return false;
+      active = false;
       signal?.removeEventListener("abort", abort);
       this.subscriptions.delete(key);
+      return true;
     };
     const cancel = () => {
-      cleanup();
-      void unsubscribe().catch(() => {});
+      if (cleanup()) void unsubscribe().catch(() => {});
     };
-    const abort = () => {
-      cancel();
-      controller.close();
-    };
-    return new ReadableStream<T>({
-      start: stream => {
-        controller = stream;
+    const reader = new ReadableStream<T>({
+      start: controller => {
         if (signal?.aborted) return controller.close();
         const finish = (error?: Error) => {
-          if (this.subscriptions.get(key)?.finish !== finish) return;
-          cleanup();
+          if (!cleanup()) return;
           if (error) controller.error(error);
           else controller.close();
         };
@@ -103,7 +100,19 @@ class Connection extends Commands {
         resume();
       },
       cancel,
-    });
+    }).getReader();
+    return {
+      [Symbol.asyncIterator]: () => ({
+        async next() {
+          const result = await reader.read();
+          return result.done ? { done: true, value: undefined } : result;
+        },
+        async return() {
+          await reader.cancel();
+          return { done: true, value: undefined };
+        },
+      }),
+    };
   }
 
   static connect(options: ConnectOptions) {
@@ -124,8 +133,7 @@ class Connection extends Commands {
         this.welcome = undefined;
         const error = new ConnectionError(reason || "WebSocket closed", code);
         reject(error);
-        for (const request of this.pending.values()) request.reject(error);
-        this.pending.clear();
+        this.rejectPending(error);
         if (canRetry) {
           this.retryTimer = setTimeout(() => {
             void this.open().catch(() => {}); // onclose schedules the next attempt.
@@ -136,16 +144,21 @@ class Connection extends Commands {
         }
       };
       socket.onmessage = ({ data }) => {
+        if (this.closed || this.socket !== socket) return;
         let frame: Server;
         try {
           frame = JSON.parse(data);
           if (typeof frame?.type !== "string") throw new Error();
         } catch {
+          reject(new ConnectionError("Invalid frame"));
           this.close();
           return;
         }
         if (!this.welcome) {
-          if (frame.type !== "welcome" || frame.protocol !== 1) return this.close();
+          if (frame.type !== "welcome" || frame.protocol !== 1) {
+            reject(new ConnectionError("Expected protocol 1 welcome"));
+            return this.close();
+          }
           this.welcome = frame;
           this.retryDelay = 100;
           for (const subscription of this.subscriptions.values()) subscription.resume();
@@ -168,16 +181,27 @@ class Connection extends Commands {
     return new Promise((resolve, reject) => {
       if (!this.welcome) throw new ConnectionError("Disconnected");
       const id = String(++this.nextId);
+      if ((frame.type === "subscribeEvents" || frame.type === "unsubscribeEvents") &&
+          !this.welcome.capabilities.includes(frame.type)) {
+        throw new CommandError({ type: "result", id, ok: false, code: "unsupported",
+          message: frame.type + " requires the local control socket" });
+      }
       this.socket.send(JSON.stringify({ ...frame, id }));
       // The protocol identifies the reply shape by the original command id.
       this.pending.set(id, { resolve: reply => resolve(reply as Reply<T["type"]>), reject });
     });
   }
 
+  private rejectPending(error: ConnectionError) {
+    for (const request of this.pending.values()) request.reject(error);
+    this.pending.clear();
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.retryTimer);
+    this.rejectPending(new ConnectionError("Connection closed"));
     for (const subscription of this.subscriptions.values()) subscription.finish();
     this.welcome = undefined;
     this.socket.close();

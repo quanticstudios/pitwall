@@ -9,6 +9,7 @@ const typeName = name => name[0].toUpperCase() + name.slice(1);
 const literal = value => JSON.stringify(value);
 
 function render(schema, indent = "") {
+  if (typeof schema === "boolean") return schema ? "unknown" : "never";
   if (schema.$ref) return typeName(nameOf(schema.$ref));
   if ("const" in schema) return literal(schema.const);
   if (schema.enum) return schema.enum.map(literal).join(" | ") || "never";
