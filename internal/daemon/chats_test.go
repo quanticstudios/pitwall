@@ -111,6 +111,10 @@ func (s *stubDriver) Interrupt(context.Context) error {
 	return nil
 }
 func (s *stubDriver) Approve(_ context.Context, id string, d session.Decision) error {
+	if d.OptionID != "" {
+		s.call(fmt.Sprintf("approve %s %v option %s", id, d.Allow, d.OptionID))
+		return nil
+	}
 	s.call(fmt.Sprintf("approve %s %v", id, d.Allow))
 	return nil
 }
@@ -186,10 +190,20 @@ func TestChatFlow(t *testing.T) {
 	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: id, Request: "r1", Decision: "deny"}); r.Code != "conflict" {
 		t.Fatalf("second answer: %+v", r)
 	}
+	// A prompt's own options: one it offers reaches the driver, any other is refused.
+	drv.event(session.Event{Type: session.EventRequestOpened, RequestID: "r2", RequestType: session.RequestCommand, Options: []session.ApprovalOption{
+		{ID: "o1", Label: "Allow", Kind: "allow"}, {ID: "o2", Label: "Always allow", Kind: "allow-always"}}})
+	waitChat(gui, "option approval pending", func(s model.State) bool { return chatOf(s).Pending == 1 })
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: id, Request: "r2", Option: "o9"}); r.Code != "invalid" {
+		t.Fatalf("approve an option not offered: %+v", r)
+	}
+	if r := chatCall[proto.ChatResult](gui, proto.ChatApprove{Chat: id, Request: "r2", Option: "o2"}); r.Code != "" {
+		t.Fatalf("approve by option: %+v", r)
+	}
 
 	drv.end(session.TurnCompleted) // the queued message starts the next turn
 	waitChat(gui, "queued turn", func(s model.State) bool { c := chatOf(s); return c.Turns == 2 && c.Queued == 0 })
-	if got, want := drv.got(), []string{"send Fix the build\nplease", "approve r1 true", "send and the tests"}; !slices.Equal(got, want) {
+	if got, want := drv.got(), []string{"send Fix the build\nplease", "approve r1 true", "approve r2 true option o2", "send and the tests"}; !slices.Equal(got, want) {
 		t.Fatalf("driver calls %q, want %q", got, want)
 	}
 

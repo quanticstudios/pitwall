@@ -150,15 +150,16 @@ type Event struct {
 	// loop keeps it in Config.Points; it never reaches a delta.
 	Point string `json:"point,omitempty"`
 
-	RequestID          string       `json:"requestId,omitempty"`
-	RequestType        RequestType  `json:"requestType,omitempty"`
-	Request            *ToolRequest `json:"request,omitempty"`
-	NoSession          bool         `json:"noSession,omitempty"` // a request.opened that offers no Allow for this session
-	FullAccessOverride string       `json:"fullAccessOverride,omitempty"`
-	AppName            string       `json:"appName,omitempty"`
-	PushHooks          *PushHooks   `json:"pushHooks,omitempty"`
-	Dismissible        bool         `json:"dismissible,omitempty"`
-	Questions          []Question   `json:"questions,omitempty"`
+	RequestID          string           `json:"requestId,omitempty"`
+	RequestType        RequestType      `json:"requestType,omitempty"`
+	Request            *ToolRequest     `json:"request,omitempty"`
+	NoSession          bool             `json:"noSession,omitempty"` // a request.opened that offers no Allow for this session
+	Options            []ApprovalOption `json:"options,omitempty"`   // a request.opened's own choices, in the prompt's order
+	FullAccessOverride string           `json:"fullAccessOverride,omitempty"`
+	AppName            string           `json:"appName,omitempty"`
+	PushHooks          *PushHooks       `json:"pushHooks,omitempty"`
+	Dismissible        bool             `json:"dismissible,omitempty"`
+	Questions          []Question       `json:"questions,omitempty"`
 
 	ItemID string    `json:"itemId,omitempty"`
 	Kind   ItemKind  `json:"kind,omitempty"`
