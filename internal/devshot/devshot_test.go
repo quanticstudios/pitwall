@@ -18,8 +18,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -37,6 +39,8 @@ type fakeCDP struct {
 	// until Page.handleJavaScriptDialog.
 	dialog bool
 	held   []string
+	// reply, when set, answers first; ok false falls back to answers.
+	reply func(method, session string, params json.RawMessage) (res string, ok bool)
 }
 
 // send writes s, or holds it while a dialog is open.
@@ -82,7 +86,13 @@ func (f *fakeCDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.calls = append(f.calls, strings.TrimSpace(m.Method+" "+string(m.Params)))
 		f.mu.Unlock()
-		res, ok := f.answers[m.Method]
+		res, ok := "", false
+		if f.reply != nil {
+			res, ok = f.reply(m.Method, m.SessionID, m.Params)
+		}
+		if !ok {
+			res, ok = f.answers[m.Method]
+		}
 		if !ok {
 			res = `"result":{}`
 		}
@@ -480,13 +490,20 @@ func TestManagedBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
+		browser := lockOwner(t, project)
 		nc, _, err := dialWS(ctx, ws)
 		if err == nil {
 			writeFrame(nc, opText, []byte(`{"id":1,"method":"Browser.close"}`), true)
 			nc.Close()
 		}
-		// Chromium writes the profile for a while after DevTools goes quiet,
-		// which fails t.TempDir's one-shot cleanup.
+		// Chromium writes the profile until it exits, which fails t.TempDir's one-shot cleanup.
+		for i := 0; browser != nil && browser.Signal(syscall.Signal(0)) == nil; i++ {
+			if i == 250 {
+				t.Fatal("the browser is still running 5s after Browser.close")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		// Windows has no SingletonLock to read the process from, so retry there.
 		for range 250 {
 			if os.RemoveAll(state) == nil {
 				return
@@ -510,6 +527,29 @@ func TestManagedBrowser(t *testing.T) {
 	if status, err := Status(ctx, project); err != nil || status.Endpoint != ws {
 		t.Fatal(status, err)
 	}
+}
+
+// lockOwner is the browser holding project's profile, from its SingletonLock
+// link ("host-PID"), or nil where there is none (Windows).
+func lockOwner(t *testing.T, project string) *os.Process {
+	t.Helper()
+	dir, err := ProfilePath(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := os.Readlink(filepath.Join(dir, "SingletonLock"))
+	if err != nil {
+		return nil
+	}
+	pid, err := strconv.Atoi(link[strings.LastIndex(link, "-")+1:])
+	if err != nil {
+		t.Fatal(link, err)
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestCaptureRemovedFolder(t *testing.T) {
@@ -541,6 +581,28 @@ func TestSharedTargetCleanup(t *testing.T) {
 				"Target.attachToTarget":  `"result":{"sessionId":"S1"}`,
 				"Page.captureScreenshot": `"result":{"data":"YQ=="}`,
 			}}
+			// The user's P0 is in front until the capture's T1 closes and Chromium shows P1.
+			closed := false
+			f.reply = func(method, session string, params json.RawMessage) (string, bool) {
+				switch method {
+				case "Target.getTargets":
+					return `"result":{"targetInfos":[{"targetId":"W1","type":"service_worker"},{"targetId":"P0","type":"page"},{"targetId":"P1","type":"page"}]}`, true
+				case "Target.attachToTarget":
+					var p struct{ TargetID string }
+					json.Unmarshal(params, &p)
+					if p.TargetID != "T1" {
+						return `"result":{"sessionId":"S` + p.TargetID + `"}`, true
+					}
+				case "Target.closeTarget":
+					closed = true
+				case "Runtime.evaluate":
+					if session == "SP0" && !closed || session == "SP1" && closed {
+						return `"result":{"result":{"type":"string","value":"visible"}}`, true
+					}
+					return `"result":{"result":{"type":"string","value":"hidden"}}`, true
+				}
+				return "", false
+			}
 			limit := 5 * time.Second
 			if mode == "timeout" {
 				limit = 200 * time.Millisecond
@@ -568,6 +630,9 @@ func TestSharedTargetCleanup(t *testing.T) {
 			}
 			if a := slices.Index(f.calls, `Target.activateTarget {"targetId":"T1"}`); mode == "success" && (a < 0 || a > slices.Index(f.calls, `Page.captureScreenshot {"format":"png"}`)) {
 				t.Fatal("screenshot of a tab that was not brought to the front:", f.calls)
+			}
+			if back := slices.Index(f.calls, `Target.activateTarget {"targetId":"P0"}`); back < slices.Index(f.calls, `Target.closeTarget {"targetId":"T1"}`) || slices.Contains(f.calls, `Target.activateTarget {"targetId":"P1"}`) {
+				t.Fatal("the user's tab was not brought back after the capture:", f.calls)
 			}
 		})
 	}
