@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 
+- Approval cards show every option the agent's prompt offers, with the URL or file it asks about: Antigravity's six URL choices, its Persist to settings.json rows, Claude's and Codex's extra rows and ACP's options. Number keys 1 to 9 and clicks pick them.
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
 
 ## v0.6.5

@@ -377,7 +377,8 @@ func (d *cdraw) ledgerPrompt(gtx layout.Context, it *session.Item) layout.Dimens
 
 // ledgerApprovalCard is the Ledger direction's compact approval card (.ask):
 // shield + question and mono command on the left, Allow / Allow for session /
-// Deny with keycaps on the right (wrapping underneath when narrow).
+// Deny with keycaps on the right (wrapping underneath when narrow), or the
+// prompt's own options: short ones as those buttons, more as rows under it.
 func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layout.Dimensions {
 	th := d.th
 	bs := d.t.answer[a.ID]
@@ -440,6 +441,13 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 			return d.keyButton(gtx, &bs[2], false, "Deny", d.t.capFor(a.ID, denyKey(a)), true)
 		},
 	}
+	rows := len(a.Options) > 0 && !inlineOptions(a.Options)
+	if len(a.Options) > 0 {
+		btns = d.optionButtons(a, danger, e != nil)
+	}
+	if rows {
+		btns = []layout.Widget{func(gtx layout.Context) layout.Dimensions { return d.optionRows(gtx, a, e != nil) }}
+	}
 
 	g := gtx
 	g.Constraints = layout.Constraints{Max: image.Pt(innerW, gtx.Constraints.Max.Y)}
@@ -448,7 +456,7 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 	})
 	colGap := gtx.Dp(theme.SpaceL)
 	diff := d.requestDiffBox(a)
-	sideBySide := e == nil && diff == nil && innerW-actDims.Size.X-colGap >= gtx.Dp(180)
+	sideBySide := !rows && e == nil && diff == nil && innerW-actDims.Size.X-colGap >= gtx.Dp(180)
 
 	bodyCall, bodyDims := measure(g, func(gtx layout.Context) layout.Dimensions {
 		if sideBySide {
@@ -468,7 +476,12 @@ func (d *cdraw) ledgerApprovalCard(gtx layout.Context, a session.Approval) layou
 				}
 				return diff(gtx)
 			},
-			func(gtx layout.Context) layout.Dimensions { return wrapRow(gtx, gtx.Dp(6), btns...) },
+			func(gtx layout.Context) layout.Dimensions {
+				if rows {
+					return btns[0](gtx)
+				}
+				return wrapRow(gtx, gtx.Dp(6), btns...)
+			},
 			func(gtx layout.Context) layout.Dimensions {
 				if e == nil {
 					return layout.Dimensions{}
