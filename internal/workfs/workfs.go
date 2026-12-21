@@ -114,12 +114,6 @@ func New(root *os.Root, repo pinned.Repo, chain []pinned.ID, g Guard) (*Root, er
 // Close closes the root's handle.
 func (r *Root) Close() error { return r.root.Close() }
 
-// Repo is the trust record the root was opened for.
-func (r *Root) Repo() pinned.Repo { return r.repo }
-
-// Handle is the root's folder handle, for git through pinned.Git.
-func (r *Root) Handle() *os.Root { return r.root }
-
 // split checks p, a slash-separated path below the root, and answers its
 // elements; "" and "." are the root itself, which only folder may be.
 func split(p string, folder, write bool) ([]string, error) {

@@ -116,8 +116,7 @@ func ReadFile(r *workfs.Root, root, cwd, name string) ([]byte, string, error) {
 	return b, ctype, nil
 }
 
-// fileErr is workfs's err as the phone's: a missing file, one too large,
-// a hard link.
+// fileErr is workfs's err as the phone's: a missing file, one too large.
 func fileErr(err error) error {
 	var c interface{ Code() string }
 	if errors.As(err, &c) {
@@ -126,8 +125,6 @@ func fileErr(err error) error {
 			return fs.ErrNotExist
 		case c.Code() == "tooLarge":
 			return errLarge
-		case err.Error() == errLinked.Error():
-			return errLinked
 		}
 	}
 	return err
@@ -154,15 +151,25 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request, d Device) {
 		b, ctype, err = ReadFile(wr, root, cwd, name)
 		wr.Close()
 	}
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		http.Error(w, "no such file", http.StatusNotFound)
-		return
-	case errors.Is(err, errLarge):
-		http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
-		return
-	case err != nil:
-		http.Error(w, err.Error(), http.StatusForbidden)
+	if err != nil {
+		code, status, msg := cmp.Or(workfs.Code(err), "refused"), http.StatusForbidden, err.Error()
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			code, status, msg = "not-found", http.StatusNotFound, "no such file"
+		case errors.Is(err, errLarge):
+			code, status = "tooLarge", http.StatusRequestEntityTooLarge
+		case code == "busy":
+			status = http.StatusServiceUnavailable
+		case code == "conflict":
+			status = http.StatusConflict
+		case code == "invalid":
+			status = http.StatusBadRequest
+		case code == "unsupported":
+			status = http.StatusNotImplemented
+		}
+		// why: the web protocol's code for the same verdict, so the phone and /ws agree (fs.md).
+		w.Header().Set("X-Pitwall-Code", code)
+		http.Error(w, msg, status)
 		return
 	}
 	log.Printf("remote: %q read %d bytes from tab %s", d.Name, len(b), tab) // never the path

@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/quanticstudios/pitwall/internal/pinned"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,15 +34,14 @@ func filesDaemon(t *testing.T, profiles *map[string]config.Profile, mu *sync.Mut
 		t.Skip("the fs commands are served on Linux only")
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
-	var o0 Options
 	for _, f := range setup {
-		f(&o0, &home)
+		f(&Options{}, &home)
 	}
 	t.Setenv("HOME", home)
 	d, sock, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
 		chatProvider(fake.Options{})(o)
-		if o0.Providers != nil {
-			o.Providers = o0.Providers
+		for _, f := range setup {
+			f(o, new(string)) // each setup runs twice: here for Options, above for the home folder
 		}
 		o.Chats = t.TempDir()
 		o.RepoRoot, o.Branch = gitstat.RepoRoot, gitBranch
@@ -267,13 +268,14 @@ func TestFSHomeRefused(t *testing.T) {
 }
 
 // TestFSPolicyWebAndPhone: one table through /ws's fsReadFile and the
-// phone's /api/file gate and reader: an untrusted tab, an account folder,
+// phone's GET /api/file over HTTP: an untrusted tab, an account folder,
 // a hard link, a .git alias, a reserved name and a swapped tab folder get
-// the same verdict, with the same reason, from both (TestPhoneFileUsesGate).
+// the same verdict, code and reason from both (TestPhoneFileUsesGate).
 func TestFSPolicyWebAndPhone(t *testing.T) {
 	var mu sync.Mutex
 	profiles := map[string]config.Profile{}
-	d, gui, c, _ := filesDaemon(t, &profiles, &mu)
+	remoteDir := t.TempDir()
+	d, gui, c, _ := filesDaemon(t, &profiles, &mu, func(o *Options, _ *string) { o.RemoteDir = remoteDir })
 	repo := realRepo(t)
 	for _, f := range []string{"ok.md", "acct/a.md", ".git/x.md", "nul.md"} {
 		os.MkdirAll(filepath.Join(repo, filepath.Dir(f)), 0o700)
@@ -293,42 +295,57 @@ func TestFSPolicyWebAndPhone(t *testing.T) {
 	var strangerTab, sidTab string
 	(chatHub{d}).on(stranger, func(ch *chat) { strangerTab = ch.cfg.Workspace })
 	(chatHub{d}).on(sid, func(ch *chat) { sidTab = ch.cfg.Workspace })
-	phone := d.remoteServer()
-	both := func(sess, tab, dir, p string) (web, ph map[string]any) {
+	code, err := remote.Pair(remoteDir, "pixel", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := d.remoteServer().Handler()
+	token := ""
+	get := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, strings.NewReader(""))
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		} else {
+			r = httptest.NewRequest("POST", path, strings.NewReader(`{"code":"`+code+`"}`))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	pr := get("/api/pair")
+	var paired struct{ Token string }
+	if json.Unmarshal(pr.Body.Bytes(), &paired); paired.Token == "" {
+		t.Fatalf("pair: %d %s", pr.Code, pr.Body)
+	}
+	token = paired.Token
+	both := func(sess, tab, p string) (web, ph map[string]any) {
 		t.Helper()
 		web = fsCall(c, "fsReadFile", sess, p)
-		ph = map[string]any{"ok": true}
-		r, err := phone.Files(tab)
-		if err == nil {
-			_, _, err = remote.ReadFile(r, dir, dir, p)
-			r.Close()
-		}
-		if err != nil {
-			ph = map[string]any{"ok": false, "message": err.Error()}
-		}
+		w := get("/api/file?" + url.Values{"tab": {tab}, "path": {p}}.Encode())
+		ph = map[string]any{"ok": w.Code == 200, "status": w.Code, "code": w.Header().Get("X-Pitwall-Code"), "message": strings.TrimSpace(w.Body.String())}
 		return web, ph
 	}
-	for _, x := range []struct{ name, sess, tab, dir, path string }{
-		{"untrusted tab", stranger, strangerTab, other, "ok.md"},
-		{"account folder", sid, sidTab, repo, "acct/a.md"},
-		{"hard link", sid, sidTab, repo, "hard.md"},
-		{".git alias", sid, sidTab, repo, ".GIT/x.md"},
-		{"reserved name", sid, sidTab, repo, "nul.md"},
+	for _, x := range []struct{ name, sess, tab, path string }{
+		{"untrusted tab", stranger, strangerTab, "ok.md"},
+		{"account folder", sid, sidTab, "acct/a.md"},
+		{"hard link", sid, sidTab, "hard.md"},
+		{".git alias", sid, sidTab, ".GIT/x.md"},
+		{"reserved name", sid, sidTab, "nul.md"},
 	} {
-		web, ph := both(x.sess, x.tab, x.dir, x.path)
-		if web["ok"] != false || ph["ok"] != false || web["message"] != ph["message"] {
-			t.Errorf("%s: /ws %v, phone %v; want the same refusal", x.name, web, ph)
+		web, ph := both(x.sess, x.tab, x.path)
+		if web["ok"] != false || ph["ok"] != false || web["code"] != ph["code"] || web["message"] != ph["message"] {
+			t.Errorf("%s: /ws %v, phone %v; want the same refusal and code", x.name, web, ph)
 		}
 	}
-	if web, ph := both(sid, sidTab, repo, "ok.md"); web["ok"] != true || ph["ok"] != true {
+	if web, ph := both(sid, sidTab, "ok.md"); web["ok"] != true || ph["ok"] != true {
 		t.Fatalf("ok.md: /ws %v, phone %v", web, ph)
 	}
 	// The tab folder swapped for another repo after it was trusted.
 	os.Rename(repo, repo+".away")
 	t.Cleanup(func() { os.RemoveAll(repo + ".away") })
 	os.Rename(other, repo)
-	web, ph := both(sid, sidTab, repo, "ok.md")
-	if web["code"] != "refused" || ph["ok"] != false || web["message"] != ph["message"] {
+	web, ph := both(sid, sidTab, "ok.md")
+	if web["code"] != "refused" || ph["code"] != "refused" || ph["status"] != 403 || web["message"] != ph["message"] {
 		t.Errorf("swapped folder: /ws %v, phone %v; want the same refusal", web, ph)
 	}
 }
