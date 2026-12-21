@@ -184,6 +184,8 @@ const usage = `usage:
   pitwall tab new            open a tab next to the calling pane's tab
   pitwall tab rename [name...]  name the calling pane's tab (empty clears)
   pitwall tab close          close the calling pane's tab
+  pitwall automations ls      list configured automations
+  pitwall automations trigger <name> [--dry-run]
   pitwall queue <cmd>        ls, add, rm: tasks that start when a running
                              agent finishes (see pitwall queue)
   pitwall chat <cmd>         new, ls, send, approve, interrupt, set, read, wait, archive: agents
@@ -201,6 +203,7 @@ const usage = `usage:
   pitwall worktree <cmd>     ls, new, lanes, rm, prune: this repo's git worktrees and the fleet lanes (see pitwall worktree)
   pitwall fleet <cmd>        set, ls, choose, cast, clear, ask: manage fleet plans (see pitwall fleet --help)
   pitwall agents <cmd>       ls, why: list named agents and explain model casting (see pitwall agents --help)
+  pitwall codemode --config FILE [--timeout 30s]  serve a sandboxed JavaScript MCP tool on stdio
   pitwall models [--sources] print model scores per axis (--sources: boards behind each score)
   pitwall completion <shell>  bash, zsh, fish: print the shell's completion script, e.g.
                              source <(pitwall completion bash)
@@ -300,13 +303,15 @@ func main() {
 		os.Exit(runFleet(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "agents":
 		os.Exit(runAgents(os.Args[2:], os.Stdout, os.Stderr))
+	case "codemode":
+		err = runCodeMode(os.Args[2:], os.Stdin, os.Stdout)
 	case "models":
 		os.Exit(runModels(os.Args[2:], os.Stdout, os.Stderr))
 	case "completion":
 		err = runCompletion(os.Args[2:], os.Stdout)
 	case "tmux-shim":
 		os.Exit(runTmuxShim(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "council", "attach", "detach", "kill", "rename", "tab", "session", "queue", "status", "away", "chat", "agent", "form":
+	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "council", "attach", "detach", "kill", "rename", "tab", "session", "automations", "queue", "status", "away", "chat", "agent", "form":
 		os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		fmt.Fprint(os.Stderr, usage)

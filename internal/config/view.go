@@ -12,7 +12,7 @@ import (
 
 // secretKeys are the keys whose values are secrets. An env entry keeps its
 // NAME and loses its value; any other loses its whole value.
-var secretKeys = map[string]bool{"auth_key": true, "env": true}
+var secretKeys = map[string]bool{"auth_key": true, "env": true, "secret_env": true}
 
 // Effective is the config at path as TOML keys and values: what the daemon
 // runs with, so the file's values over the defaults, and in place of a
@@ -30,6 +30,12 @@ func Effective(path string) (cfg map[string]any, problems, notes []Problem) {
 		take func()
 	}
 	kept := []list{
+		{"automations", func() {
+			c.Automations = nil
+			for _, a := range s.Automations {
+				c.Automations = append(c.Automations, a.AutomationConfig)
+			}
+		}},
 		{"agents.preset", func() { c.Agents.Preset = s.Presets }},
 		{"agents.acp", func() { c.Agents.ACP = s.ACPAgents }},
 		{"agents.skills", func() { c.Agents.Skills = s.AgentSkills }},

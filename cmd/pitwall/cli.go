@@ -103,7 +103,7 @@ func syncMsg(conn *cliConn, requests ...any) (proto.StateMsg, error) {
 		switch request.(type) {
 		case proto.DeleteWorkspace, proto.DeleteWorktree:
 			wait = teardown.Timeout + time.Minute
-		case proto.NewWorkspace:
+		case proto.NewWorkspace, proto.TriggerAutomation:
 			wait = max(wait, time.Minute) // git worktree add of a large repository
 		}
 	}
@@ -862,6 +862,9 @@ func sessionCommand(args []string, in *os.File, out, errOut io.Writer) error {
 	}
 	if command == "tab" {
 		return tabCommand(args[1:])
+	}
+	if command == "automations" {
+		return automationsCommand(args[1:], out, errOut)
 	}
 	if command == "queue" {
 		return queueCommand(args[1:], out)

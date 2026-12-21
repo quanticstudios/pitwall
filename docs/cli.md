@@ -80,6 +80,7 @@ optional name act on the pane's own tab.
 | `pitwall web open`                    | Open the web client (`[web] bundle`) in the default browser, with a link that works once, within a minute (see [Web client](remote.md#web-client)) |
 | `pitwall web token --rotate`          | Give local web clients a new token in `web.json`; the old one stops working at once (see [Web protocol](web-protocol.md#connection)) |
 | `pitwall web token --grant git.write` / `--revoke git.write` | Add a second token to `web.json` that may also commit, push and open pull requests, or take it away (see [Git](web-protocol.md#git)) |
+| `pitwall codemode --config FILE [--timeout 30s]` | [Run Code Mode](#code-mode) as an MCP server on stdio |
 | `pitwall tmux-shim -- <cmd...>` | Run a command with tmux calls mapped to split panes in its tab; see [Claude Code agent teams](usage.md#claude-code-agent-teams) |
 | `pitwall --version`                   | Print the version                                             |
 
@@ -205,7 +206,6 @@ For now chats live in the daemon's memory: a daemon restart closes them and
 their tabs. An older window or CLI, from before chats, does not see chat tabs.
 [managed-sessions.md](managed-sessions.md) is the design.
 
-
 ## Browser profiles
 
 Run these commands in the tab's folder or pass that folder as `dir`.
@@ -236,3 +236,65 @@ with permissions `0700` on Unix.
 Concurrent captures for the same folder wait for one another. The
 `[browser]` setting `persistent_profile = false` affects captures only.
 It leaves saved profiles and explicit browser commands available.
+
+## Code Mode
+
+Run `pitwall codemode --config /work/upstreams.json` to expose one MCP tool,
+`execute`. Pitwall starts each command in the file, reads its tool schemas
+and includes TypeScript-style signatures in the tool description. Use a
+separate file for upstream servers. Including the proxy itself starts a
+recursive chain of processes.
+
+For example, if your issue tracker provides a stdio server, put its command
+and arguments in `/work/upstreams.json`.
+
+```json
+{"mcpServers":{"issues":{"command":"/work/bin/issue-server","args":["stdio"]}}}
+```
+
+Register the proxy in the client you use. For Claude Code, add this entry
+to the project's `.mcp.json`.
+
+```json
+{"mcpServers":{"codemode":{"command":"pitwall","args":["codemode","--config","/work/upstreams.json"]}}}
+```
+
+For Codex, add this table to the trusted project's `.codex/config.toml`.
+
+```toml
+[mcp_servers.codemode]
+command = "pitwall"
+args = ["codemode", "--config", "/work/upstreams.json"]
+```
+
+For Antigravity CLI, register the same command with `agy`.
+
+```sh
+agy mcp add codemode -- pitwall codemode --config /work/upstreams.json
+```
+
+Pass a JavaScript function body as `execute`'s `code` string. Calls run
+synchronously and return the server's `structuredContent` or its `content`
+array. For a server whose `list` returns an `items` array, a script could be
+
+```js
+const open = mcp.issues.list({}).items.filter(item => item.open)
+return open.slice(0, 5).map(item => mcp.issues.get({id: item.id}))
+```
+
+Each script gets a fresh interpreter without filesystem, network or
+process APIs. **Only configure trusted commands.** Upstream commands inherit
+your environment and permissions. A script can use every tool they expose.
+The proxy enforces 50 calls, 65,536 bytes of JSON output, 256 MiB of
+interpreter heap and 64 MiB of interpreter stack per script. On Linux and
+Windows the operating system also refuses the interpreter more than 512 MiB
+beyond its start, so one large allocation fails at once. The interpreter
+starts with an empty environment. Use `--timeout 10s` to change the
+30-second deadline.
+
+A failed script returns `isError: true` and JSON text with `error` and
+`message` fields. A `tools/call` that is not `execute` with a `code` string
+gets JSON-RPC error `-32602` instead. A tool call that fails, including a
+server that cannot be restarted after it exits, throws an error the script
+can catch. A server that fails to start is logged on stderr and left out of
+the catalog; the other servers still work.

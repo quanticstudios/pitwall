@@ -253,6 +253,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 	changed := false
 	var archive []string
 	var notes []prNote
+	polled := map[string]bool{}
 	for _, w := range d.st.Workspaces {
 		old, had := d.st.PRs[w.ID]
 		k := keys[w.ID]
@@ -260,6 +261,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 		s := d.prs.seen[k]
 		if s != nil {
 			pr = s.pr
+			polled[w.ID] = s.err == nil || d.automations.polled[w.ID]
 		}
 		switch {
 		case pr == nil && had:
@@ -268,6 +270,10 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			changed = true
 		case pr != nil && (!had || !reflect.DeepEqual(old, *pr)):
 			d.prMilestones(w, old, had, *pr, now)
+			// PRs start empty after a restart: a PR red at the tab's first answer is not news.
+			if pr.State == model.PROpen && pr.CI() == model.CheckFail && (had && (old.Number != pr.Number || old.CI() != model.CheckFail || old.Head != pr.Head) || !had && d.automations.polled[w.ID]) {
+				d.automationEvent("pr_failed", w)
+			}
 			merged := had && old.Number == pr.Number && old.State == model.PROpen && pr.State == model.PRMerged
 			closed := had && old.Number == pr.Number && old.State == model.PROpen && pr.State == model.PRClosed
 			if merged && w.WorktreeRoot != "" && !w.Pinned {
@@ -288,6 +294,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 			changed = true
 		}
 	}
+	d.automations.polled = polled
 	if changed {
 		d.changed()
 	}

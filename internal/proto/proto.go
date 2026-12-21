@@ -399,7 +399,12 @@ const Version = 18
 // daemon at this level fills Approval.Options.
 //
 // Level 153 added model.Chat.HandoffRecap.
-const Level = 153
+//
+// Level 154 added TriggerAutomation and model.Workspace.Automation.
+const Level = 154
+
+// AutomationLevel added TriggerAutomation.
+const AutomationLevel = 154
 
 // TrustLevel added AllowWebAccess.
 const TrustLevel = 151
@@ -912,6 +917,8 @@ func Since(msg any) int {
 		return 14
 	case Text, TextResult:
 		return 13
+	case TriggerAutomation:
+		return AutomationLevel
 	case NewTask:
 		if m.Task.FreshWorktree {
 			return TaskWorktreeLevel

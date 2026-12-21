@@ -11,6 +11,8 @@ sessions design, so the socket and the web never disagree.
 for every frame. `internal/web/schema_test.go` checks it against aide's
 delta fixtures (`internal/session/testdata/session-deltas/`) and against
 every `json` example in this file.
+`sdk/ts` generates its TypeScript types from the schema: run `npm run
+generate` there after changing it, or CI fails.
 
 Who builds it: ENG-2694 the listener, the token file and the handshake;
 ENG-2695 subscriptions, resync and backpressure; ENG-2696 the commands;

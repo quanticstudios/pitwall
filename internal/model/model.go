@@ -57,11 +57,14 @@ type Tab struct {
 // Workspace is one tab of a Session: a split tree of panes started in Path.
 // Name is set only when a person chose one, and is unique in its session.
 type Workspace struct {
-	Profile   string // account profile name, "" for the default environment
-	ID        string
-	SessionID string // the Session that owns this tab
-	ProjectID string // "" while the session is ungrouped
-	Name      string
+	// Automation names the [[automations]] entry that started this tab as
+	// its worker, "" for other tabs. Its events start no automations.
+	Automation string `json:",omitempty"`
+	Profile    string // account profile name, "" for the default environment
+	ID         string
+	SessionID  string // the Session that owns this tab
+	ProjectID  string // "" while the session is ungrouped
+	Name       string
 	// NameSet is true when the user or the CLI chose Name (NewSession.Name,
 	// RenameWorkspace, RenameTab, NewWorkspace.Name) and false when pitwall
 	// generated it.

@@ -113,6 +113,9 @@ func typeSchema(t reflect.Type) map[string]any {
 
 func fieldSchema(f field) map[string]any {
 	s := typeSchema(f.typ)
+	if f.typ == reflect.TypeFor[[]AutomationConfig]() {
+		s = map[string]any{"oneOf": []any{s, s["items"]}}
+	}
 	if f.typ == colorType && f.tag.Get("empty") == "ok" {
 		s = map[string]any{"anyOf": []any{map[string]any{"$ref": "#/$defs/color"}, map[string]any{"enum": []string{""}}}}
 	}

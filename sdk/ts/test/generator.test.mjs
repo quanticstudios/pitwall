@@ -1,0 +1,33 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("generator renders schema constraints and detects stale output", t => {
+  const root = mkdtempSync(join(tmpdir(), "pitwall-sdk-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const dir of ["scripts", "docs", "sdk/ts"]) mkdirSync(join(root, dir), { recursive: true });
+  const script = "scripts/gen-ts-sdk.mjs";
+  copyFileSync(new URL("../../../" + script, import.meta.url), join(root, script));
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: "utf8" });
+  const schema = JSON.parse(readFileSync(new URL("../../../docs/web-protocol.schema.json", import.meta.url)));
+  schema.$defs.labels = { type: "object", additionalProperties: { type: ["string", "null"] } };
+  schema.$defs.attributes = { type: "object", additionalProperties: true };
+  schema.$defs.noChoices = { enum: [] };
+  writeFileSync(join(root, "docs/web-protocol.schema.json"), JSON.stringify(schema));
+  const generation = run();
+  assert.equal(generation.status, 0, generation.stderr);
+  const output = join(root, "sdk/ts/protocol.ts");
+  const types = readFileSync(output, "utf8");
+  assert.ok(types.includes("type Labels = Record<string, string | null>;"));
+  assert.ok(types.includes("type Attributes = Record<string, unknown>;"));
+  assert.ok(types.includes("type NoChoices = never;"));
+  assert.equal(run("--check").status, 0);
+  writeFileSync(output, "stale");
+  const check = run("--check");
+  assert.equal(check.status, 1);
+  assert.match(check.stderr, /Run npm run generate/);
+  assert.equal(readFileSync(output, "utf8"), "stale");
+});
