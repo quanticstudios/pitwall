@@ -287,6 +287,10 @@ func withBrowser(ctx context.Context, ws string, fn func(*cdp) (Shot, error)) (S
 }
 
 func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
+	var shown []string
+	if shared {
+		shown = c.shownPages(ctx, nil)
+	}
 	var target struct {
 		TargetID string `json:"targetId"`
 	}
@@ -299,6 +303,13 @@ func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
 			cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			c.call(cleanup, "Target.closeTarget", map[string]string{"targetId": target.TargetID}, nil)
+			// Chromium shows the closed tab's neighbour, so bring back the user's tab.
+			still := c.shownPages(cleanup, shown)
+			for _, id := range shown {
+				if !slices.Contains(still, id) {
+					c.call(cleanup, "Target.activateTarget", map[string]string{"targetId": id}, nil)
+				}
+			}
 		}()
 	}
 	var att struct {
@@ -352,6 +363,54 @@ func (c *cdp) run(ctx context.Context, page string, shared bool) (Shot, error) {
 	}
 	c.shot.PNG = b
 	return c.shot, nil
+}
+
+// shownPages is which of ids, or of all pages when ids is nil, are on
+// screen: DevTools has no flag for a window's front tab, so each page is asked.
+func (c *cdp) shownPages(ctx context.Context, ids []string) []string {
+	session := c.session
+	defer func() { c.session = session }()
+	c.session = ""
+	if ids == nil {
+		var list struct {
+			TargetInfos []struct {
+				TargetID string `json:"targetId"`
+				Type     string `json:"type"`
+			} `json:"targetInfos"`
+		}
+		if c.call(ctx, "Target.getTargets", nil, &list) != nil {
+			return nil
+		}
+		for _, t := range list.TargetInfos {
+			if t.Type == "page" {
+				ids = append(ids, t.TargetID)
+			}
+		}
+	}
+	var shown []string
+	for _, id := range ids {
+		var att struct {
+			SessionID string `json:"sessionId"`
+		}
+		if c.call(ctx, "Target.attachToTarget", map[string]any{"targetId": id, "flatten": true}, &att) != nil {
+			continue
+		}
+		var r struct {
+			Result struct {
+				Value string `json:"value"`
+			} `json:"result"`
+		}
+		c.session = att.SessionID
+		ask, cancel := context.WithTimeout(ctx, 500*time.Millisecond) // a frozen tab never answers
+		err := c.call(ask, "Runtime.evaluate", map[string]any{"expression": "document.visibilityState", "returnByValue": true}, &r)
+		cancel()
+		c.session = ""
+		c.call(ctx, "Target.detachFromTarget", map[string]string{"sessionId": att.SessionID}, nil)
+		if err == nil && r.Result.Value == "visible" {
+			shown = append(shown, id)
+		}
+	}
+	return shown
 }
 
 // Interrupt a blocked write without closing the connection needed by Target.closeTarget.
