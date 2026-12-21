@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -58,26 +59,47 @@ func TestReadProgress(t *testing.T) {
 	}
 }
 
-// serveRepo serves a bare clone of a one-commit repo over https, git's dumb
-// protocol, and trusts its certificate in git for the test.
-func serveRepo(t *testing.T) *httptest.Server {
+// serveRepo serves a bare clone of a one-commit repo over https with git
+// http-backend, git's smart protocol, and trusts its certificate in git
+// for the test. With user set, it asks for that user and password.
+func serveRepo(t *testing.T, user, password string) *httptest.Server {
 	t.Helper()
 	src := repo(t)
 	bare := filepath.Join(t.TempDir(), "r.git")
 	runGit(t, src, "clone", "--bare", src, bare)
-	runGit(t, bare, "update-server-info")
-	hs := httptest.NewTLSServer(http.FileServer(http.Dir(filepath.Dir(bare))))
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &cgi.Handler{Path: gitPath, Args: []string{"http-backend"},
+		Env: []string{"GIT_PROJECT_ROOT=" + filepath.Dir(bare), "GIT_HTTP_EXPORT_ALL=1"}}
+	hs := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, _ := r.BasicAuth(); user != "" && (u != user || p != password) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
 	t.Cleanup(hs.Close)
+	trustServer(t, hs)
+	return hs
+}
+
+// trustServer makes git trust hs's test certificate.
+func trustServer(t *testing.T, hs *httptest.Server) {
+	t.Helper()
 	ca := filepath.Join(t.TempDir(), "ca.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hs.Certificate().Raw}), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("GIT_SSL_CAINFO", ca)
-	return hs
 }
 
+// TestClone, TestCloneHTTPSLocal in clone.md: a clone from a local git
+// http-backend over https succeeds, and nothing switches its transport.
 func TestClone(t *testing.T) {
-	hs := serveRepo(t)
+	hs := serveRepo(t, "", "")
 	dir := t.TempDir()
 	if err := cloneIn(t, context.Background(), dir, hs.URL+"/r.git", "r", func(string, int) {}); err != nil {
 		t.Fatal(err)
@@ -251,11 +273,7 @@ func TestCloneAuthFailsWithoutPrompt(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	t.Cleanup(hs.Close)
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hs.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_SSL_CAINFO", ca)
+	trustServer(t, hs)
 	bin := t.TempDir()
 	asked := filepath.Join(bin, "asked")
 	askpass := filepath.Join(bin, "askpass")
@@ -420,11 +438,7 @@ func TestCloneHelperHangs(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	t.Cleanup(hs.Close)
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hs.Certificate().Raw}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_SSL_CAINFO", ca)
+	trustServer(t, hs)
 	bin := t.TempDir()
 	pidFile := filepath.Join(bin, "pid")
 	helper := filepath.Join(bin, "helper")
@@ -450,5 +464,27 @@ func TestCloneHelperHangs(t *testing.T) {
 	if p, err := os.FindProcess(pid); err == nil && p.Signal(syscall.Signal(0)) == nil {
 		p.Kill()
 		t.Errorf("the helper's child %d outlived the deadline", pid)
+	}
+}
+
+// TestCloneCredentialHelper: a configured credential helper that answers,
+// as one that honours credential.interactive=never does, gets the clone
+// through a server that asks for a password (clone.md's prompt matrix).
+func TestCloneCredentialHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the helper is a shell function")
+	}
+	hs := serveRepo(t, "u", "p")
+	bin := t.TempDir()
+	writeFile(t, bin, "gitconfig", "[credential]\n\thelper = \"!f() { echo username=u; echo password=p; }; f\"\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(bin, "gitconfig"))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	if err := cloneIn(t, ctx, dir, hs.URL+"/r.git", "r", func(string, int) {}); err != nil {
+		t.Fatalf("Clone with a helper that answers: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "r", "file.txt")); err != nil {
+		t.Error(err)
 	}
 }

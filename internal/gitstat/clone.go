@@ -115,6 +115,7 @@ func cloneCommand(ctx context.Context, dir *os.File, source, dest string) (*pinn
 	if cmd.Err != nil {
 		return nil, cmd.Err
 	}
+	noTerminal(cmd.Cmd)
 	cmd.Env = append(append(env, ceiling...), "GIT_ALLOW_PROTOCOL="+transport,
 		// An empty GIT_ASKPASS stops git falling back to core.askPass and
 		// SSH_ASKPASS, and GIT_TERMINAL_PROMPT=0 then fails the prompt.
