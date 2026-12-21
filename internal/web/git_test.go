@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net/http/httptest"
 	"path/filepath"
@@ -26,6 +27,9 @@ func (f *fakeGit) Git(_ context.Context, r GitRequest) (map[string]any, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.got = append(f.got, r)
+	if r.Type == "mergePR" && r.DeleteBranch {
+		return map[string]any{"merged": true, "branchDeleted": true, "warning": "the repo's config changed"}, nil
+	}
 	if r.Type == "mergePR" {
 		return nil, nil // as the daemon's merge answers
 	}
@@ -290,5 +294,87 @@ func TestGrant(t *testing.T) {
 	}
 	if f, _ := Grant(path, false); f.GitWrite != "" || f.Token != r.Token {
 		t.Fatalf("revoke: %+v", f)
+	}
+}
+
+// fakeDeleter is fakeGit whose mergePR serves deleteBranch when on.
+type fakeDeleter struct {
+	*fakeGit
+	on bool
+}
+
+func (f fakeDeleter) DeletesBranches() bool { return f.on }
+
+// TestDeleteBranchCapability: deleteBranch is offered only to the git.write
+// token, and only by a server whose mergePR serves it; the plain token is
+// refused it whatever the server.
+func TestDeleteBranchCapability(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		f, s, hs := gitServer(t)
+		s.GitWrite = fixed(gitToken)
+		s.Chats = fakeDeleter{f, on}
+		for _, tok := range []string{goodToken, gitToken} {
+			c, _ := dial(t, hs, "", "")
+			c.send(t, hi(tok, Protocol))
+			caps := c.json(t)["capabilities"].([]any)
+			if want := on && tok == gitToken; slices.Contains(caps, any(DeleteBranch)) != want {
+				t.Fatalf("server serving deleteBranch %v, git.write %v: capabilities %v", on, tok == gitToken, caps)
+			}
+		}
+	}
+	_, s, hs := gitServer(t)
+	s.GitWrite = fixed(gitToken)
+	c, _ := dial(t, hs, "", "")
+	c.send(t, hi(gitToken, Protocol))
+	if caps := c.json(t)["capabilities"].([]any); slices.Contains(caps, any(DeleteBranch)) {
+		t.Fatalf("a Git with no DeletesBranches offers deleteBranch: %v", caps)
+	}
+	// A warning after the commit point is the result's, not its data's (B9).
+	var v viewer
+	c.send(t, map[string]any{"type": "mergePR", "id": "1", "sessionId": "chat-1", "expectedHead": "abc", "deleteBranch": true})
+	m := expectResult(t, &v, c, "1", true)
+	if d, _ := m["data"].(map[string]any); m["warning"] != "the repo's config changed" || d["warning"] != nil || d["branchDeleted"] != true {
+		t.Fatalf("mergePR with a warning: %v", m)
+	}
+}
+
+// fakeBlocker is fakeGit whose mergePR with deleteBranch waits until its
+// context ends, and says how it ended.
+type fakeBlocker struct {
+	*fakeGit
+	ended chan error
+}
+
+func (f fakeBlocker) DeletesBranches() bool { return true }
+
+func (f fakeBlocker) Git(ctx context.Context, r GitRequest) (map[string]any, error) {
+	if !r.DeleteBranch {
+		return f.fakeGit.Git(ctx, r)
+	}
+	select {
+	case <-ctx.Done():
+		f.ended <- ctx.Err()
+	case <-time.After(5 * time.Second):
+		f.ended <- nil
+	}
+	return nil, ctx.Err()
+}
+
+// TestDeleteBranchCancelOnClose: a connection that closes while mergePR
+// with deleteBranch runs cancels it, so the branch is kept unless its push
+// already started (deleteBranch.md, Cancellation).
+func TestDeleteBranchCancelOnClose(t *testing.T) {
+	f, s, hs := gitServer(t)
+	s.GitWrite = fixed(gitToken)
+	b := fakeBlocker{f, make(chan error, 1)}
+	s.Chats = b
+	c, _ := dial(t, hs, "", "")
+	c.send(t, hi(gitToken, Protocol))
+	c.json(t)
+	c.send(t, map[string]any{"type": "mergePR", "id": "1", "sessionId": "chat-1", "expectedHead": "abc", "deleteBranch": true})
+	time.Sleep(50 * time.Millisecond)
+	c.nc.Close()
+	if err := <-b.ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the request's context ended with %v, want cancelled when the connection closed", err)
 	}
 }

@@ -278,6 +278,32 @@ func TestCommitKeepsIndex(t *testing.T) {
 	}
 }
 
+// TestCommitTwoStep: a new file is committed in the two steps the web
+// serves, gitStage and then gitCommit with paths, and the rest of the
+// index stays as it was (deleteBranch.md, Sol db-s9).
+func TestCommitTwoStep(t *testing.T) {
+	gitIdentity(t)
+	dir := repo(t)
+	writeFile(t, dir, "file.txt", "staged\n")
+	runGit(t, dir, "add", "file.txt")
+	writeFile(t, dir, "new.txt", "new\n")
+	if _, err := CommitPaths(context.Background(), dir, "main", "m\n", []string{"new.txt"}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a new file before gitStage: %v, want invalid", err)
+	}
+	if err := StageFiles(context.Background(), dir, []string{"new.txt"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CommitPaths(context.Background(), dir, "main", "Add new\n", []string{"new.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := runGit(t, dir, "show", "--name-only", "--format=", "HEAD"); got != "new.txt" {
+		t.Fatalf("committed %q, want new.txt alone", got)
+	}
+	if st := runGit(t, dir, "status", "--porcelain"); !strings.Contains(st, "M  file.txt") {
+		t.Fatalf("status %q, want file.txt still staged", st)
+	}
+}
+
 // TestCommitRefusesPaths: a blank message, a folder, a new file under a
 // replaced file, an untracked or ignored file, a file a sparse checkout
 // skips and a file in a merge conflict are invalid, and nothing is

@@ -2032,6 +2032,11 @@
             "hits": {"type": "array", "items": {"$ref": "#/$defs/chatHit"}, "description": "findInChat: the hits, oldest first."},
             "results": {"type": "array", "items": {"$ref": "#/$defs/chatSearchResult"}, "description": "searchChats: the chats, best first."},
             "approved": {"type": "integer", "minimum": 0, "description": "approveWorkflows: the runs approved."},
+            "merged": {"type": "boolean", "description": "mergePR with deleteBranch: true once GitHub reports the pull request merged; false when gh pr merge only queued it; absent when the gh pr view after the merge failed or the request ended first."},
+            "alreadyMerged": {"const": true, "description": "mergePR with deleteBranch: the pull request was already merged at expectedHead, so pitwall merged nothing and only tried the deletion again."},
+            "branchDeleted": {"const": true, "description": "mergePR with deleteBranch: the remote has no such branch now."},
+            "branchKept": {"type": "string", "description": "mergePR with deleteBranch: the branch is on the remote and pitwall did not delete it, and why: queued, fork, default branch, base of open pull requests (with their numbers), could not check for pull requests based on it, moved, no single push URL, cancelled, unexpected answer from gh, or git's own words."},
+            "branchUnknown": {"type": "string", "description": "mergePR with deleteBranch: the push or the ls-remote after it failed, so pitwall cannot say whether the branch is there; git's words."},
             "path": {
               "type": "string",
               "description": "gitClone: the new folder, relative to the workspace. getConfig: the config.toml the daemon reads."
@@ -4241,7 +4246,7 @@
         },
         "deleteBranch": {
           "type": "boolean",
-          "description": "true answers unsupported, and nothing merges: GitHub's REST delete-ref endpoint takes no expected commit."
+          "description": "After the merge, delete the branch from the base repository by a push with a lease at expectedHead. Only when welcome.capabilities has deleteBranch; else unsupported, and nothing merges. With auto, unsupported. Answers data.merged and exactly one of branchDeleted, branchKept, branchUnknown."
         },
         "expectedHead": {
           "type": "string",

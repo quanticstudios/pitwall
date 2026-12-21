@@ -80,6 +80,12 @@ changes from main.
    `pushInsteadOf` and `credential.<url>.helper` are subsection keys B7
    cannot reset by name; `GIT_ALLOW_PROTOCOL` makes the first harmless,
    and the second is caught by B7's tripwire after the push.
+   Built differently (step 3's Codex review): `GIT_ALLOW_PROTOCOL` does
+   not stop an `insteadOf` or `pushInsteadOf` to another repository over
+   the same transport, added after the push URL is read. So only the push
+   URL is read from the tab's repo; the push and both `ls-remote` calls
+   run through `PinnedGit` in an empty repo the daemon makes for them,
+   where no repo config applies. A leased delete needs no objects.
 7. Read the outcome from `--porcelain`'s status flag, never git's text
    (R3, Sol db-s6): `-` (deleted) is success. Anything else, a `!` line
    or a push that exits non-zero with no line for the ref (a transport

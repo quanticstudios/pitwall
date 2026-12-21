@@ -443,7 +443,7 @@ CLI only.
 | `readUsage` | `internal/flow`, as Settings, Usage reads it | `usage` |
 | `reviewThreads` | the window's Send review comments, without the send | `threads`, `changeRequests` |
 | `prPrompt` | Send failures or Send review comments, without the send | `text` |
-| `mergePR` | the merge dialog's `gh pr merge` | none |
+| `mergePR` | the merge dialog's `gh pr merge`; with `deleteBranch`, a push with a lease that deletes the branch | none; with `deleteBranch`, `merged`, `alreadyMerged`, and one of `branchDeleted`, `branchKept`, `branchUnknown` |
 | `approveWorkflows` | `gh api` on the head's runs that wait for approval | `approved` |
 | `findInChat`, `searchChats` | the window's chat find (`session.Find`), over the text `read` serves | `hits`, `results`, `truncated` |
 | `queryWorktree` | `gitstat.ReadTreeState` on the chat's worktree | `worktree` |
@@ -1516,12 +1516,7 @@ nothing merges. It also takes options:
 
 `method` is `merge`, `squash` or `rebase` in place of `[git]
 merge_method`. `auto` merges once the checks pass (`gh pr merge --auto`).
-`deleteBranch: true` answers `unsupported`, and nothing merges: GitHub's
-REST endpoint that deletes a ref takes no expected commit, so it cannot
-delete a branch only while it is still at the merged
-commit, and a push after the merge would be lost. Turn on the
-repository's automatic branch deletion, or delete the branch after the
-merge.
+`deleteBranch: true` also deletes the branch, as below.
 
 Every merge runs the [git write](#git) checks and pins the pull request
 as [editPR](#createpr-editpr-and-refreshpr) does. It also pins its head
@@ -1529,6 +1524,69 @@ commit: GitHub's head must be `expectedHead`, else `conflict`, so a push
 after the client looked does not merge unseen. pitwall passes that commit to
 `--match-head-commit`. GitHub's branch rules decide whether it merges:
 pitwall never passes `--admin`, and a refused merge deletes nothing.
+
+#### deleteBranch
+
+```json
+{"type": "mergePR", "id": "26", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "expectedHead": "eb7213d2f00d4e1c9a0b5c6d7e8f9a0b1c2d3e4f", "deleteBranch": true}
+```
+
+```json
+{"type": "result", "id": "26", "ok": true, "data": {"merged": true, "branchDeleted": true}}
+```
+
+A server that serves it lists `deleteBranch` in `welcome.capabilities`
+of a connection with the git.write scope; pitwall v0.6.x does on Linux
+only. Elsewhere `deleteBranch: true` answers `unsupported`, and nothing
+merges. With `auto` it answers `unsupported` too: pitwall would have
+nothing to wait on, and a later deletion would act on a branch nobody
+looked at. It needs the tab trusted for web access, as a tab the local
+user opened in a repo top is; else `refused`, and nothing merges.
+
+After the merge, pitwall:
+
+1. Asks `gh pr view <number> --repo <owner/name> --json
+   state,headRefName,headRefOid,isCrossRepository`. A pull request still
+   open was only queued; it keeps the branch. One from a fork keeps it
+   too: the branch is the contributor's.
+2. Takes the remote whose one push URL is `<owner/name>` on GitHub, and
+   keeps the branch when it is that repository's default branch, `main`
+   or `master`.
+3. Asks `gh pr list --repo <owner/name> --base <branch> --state open`,
+   and keeps a branch other open pull requests are based on. GitHub
+   decides what a deletion does to them, so this check is best effort.
+4. Deletes it with `git push --porcelain
+   --force-with-lease=refs/heads/<branch>:<expectedHead> <url>
+   :refs/heads/<branch>`, the guard's deny list checking that exact
+   command. The remote deletes it only while it is at `expectedHead`, so
+   a push since the merge is never lost. The local branch stays. Only the
+   push URL comes from the tab's repo: the push, and the `git ls-remote`
+   calls that read the default branch and the outcome, run from an empty
+   repo of pitwall's own, so an `insteadOf`, `pushInsteadOf` or
+   credential helper the repo gains later cannot move or answer them.
+   Only the person's global and system git config applies.
+
+The merge is the commit point: once GitHub reports it merged, the
+answer is `ok` with `merged: true`, whatever happens to the branch.
+`merged` is `false` when the merge was only queued, and absent when the
+`gh pr view` after the merge failed or the request ended first, so
+pitwall cannot say. The answer has exactly one of:
+
+| Key | Means |
+| --- | --- |
+| `branchDeleted: true` | the remote has no such branch now: this push deleted it, or GitHub did first |
+| `branchKept: "<why>"` | the branch is on the remote, and pitwall did not delete it: `queued` (with `merged: false`), `fork`, `default branch`, `base of open pull requests: #12, #14`, `could not check for pull requests based on it`, `moved`, `no single push URL: ...`, `cancelled`, `unexpected answer from gh`, or git's words |
+| `branchUnknown: "<why>"` | the push, or the `git ls-remote` after it, failed, so pitwall cannot say; check on GitHub or send the request again |
+
+The request can be sent again. A pull request already merged at
+`expectedHead` merges nothing; the answer adds `alreadyMerged: true` and
+tries the deletion again. A connection that closes before the merge
+merges nothing (`canceled`, or the error of the step it stopped); one
+that closes during the merge lets it finish; one that closes after it,
+before the push, keeps the branch (`cancelled`); once started, the push
+runs to its 30 s deadline. When the
+repository's config gained a program-valued key while git ran, the
+answer stands and the result carries a `warning`.
 
 ### approveWorkflows
 

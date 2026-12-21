@@ -194,7 +194,8 @@ func prRepo(t *testing.T, name string) string {
 // checkout that moved to another branch and a merge GitHub refuses all
 // stop before anything is merged, and so does a merge with no
 // expectedHead, even when pitwall's own cache moved to GitHub's head.
-// deleteBranch is unsupported: nothing merges and no branch is deleted.
+// deleteBranch with auto is unsupported, and in a tab not trusted for web
+// access refused: nothing merges and no branch is deleted.
 func TestGitPRWrites(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	a, b := prRepo(t, "a"), prRepo(t, "b")
@@ -252,11 +253,13 @@ func TestGitPRWrites(t *testing.T) {
 	if !slices.Equal(calls, want) {
 		t.Fatalf("gh calls\n%q\nwant\n%q", calls, want)
 	}
-	for _, r := range []web.GitRequest{{Type: "mergePR", DeleteBranch: true, ExpectedHead: "abc"}, {Type: "mergePR", Auto: true, DeleteBranch: true, ExpectedHead: "abc"}} {
-		calls = nil
-		if _, err := h.prWrite(ctx, r, a, "w", nil); code(err) != "unsupported" || len(calls) != 0 {
-			t.Fatalf("deleteBranch %+v: %v, gh %q", r, err, calls)
-		}
+	calls = nil
+	if _, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", Auto: true, DeleteBranch: true, ExpectedHead: "abc"}, a, "w", nil); code(err) != "unsupported" || len(calls) != 0 {
+		t.Fatalf("deleteBranch with auto: %v, gh %q", err, calls)
+	}
+	wantCode := map[bool]string{true: "refused", false: "unsupported"}[deletesBranches]
+	if _, err := h.prWrite(ctx, web.GitRequest{Type: "mergePR", DeleteBranch: true, ExpectedHead: "abc"}, a, "w", nil); code(err) != wantCode || strings.Contains(strings.Join(calls, "\n"), "pr merge") {
+		t.Fatalf("deleteBranch in an untrusted tab: %v, gh %q, want %s", err, calls, wantCode)
 	}
 
 	// The client saw abc; the poller and GitHub both moved on to def.
