@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -182,17 +181,18 @@ func TestLinesTooBig(t *testing.T) {
 // holds at most maxFrames replies; the server stops reading it, and once
 // it reads, every reply arrives.
 func TestLinesFlood(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		// why: Windows loopback can buffer every reply despite the 16 KB socket buffers, so the queue it checks never fills; Linux and macOS run the same code
-		t.Skip("needs a writer that blocks on a full loopback buffer")
-	}
 	s := &Server{Version: "test"}
 	t.Cleanup(s.Close)
-	c := dialLines(t, s)
+	// why: a pipe buffers nothing, so the writer blocks on the first unread reply and the queue fills on every platform; over loopback TCP, under load, the socket stalled the flood before the queue filled (ENG-3977)
+	sc, cc := net.Pipe()
+	t.Cleanup(func() { cc.Close() })
+	go s.ServeLines(sc)
+	cc.SetDeadline(time.Now().Add(20 * time.Second))
+	c := &lineClient{cc, bufio.NewReaderSize(cc, 1<<20)}
 	c.send(t, linesHello(1))
 	c.json(t)
 	const n = 10_000
-	frame := []byte(`{"type":"listTabs"` + strings.Repeat(" ", 1000) + "}\n") // 10 MB in all, past what loopback buffers
+	frame := []byte(`{"type":"listTabs"` + strings.Repeat(" ", 1000) + "}\n") // 10 MB in all
 	wrote := make(chan error, 1)
 	go func() {
 		for range n {

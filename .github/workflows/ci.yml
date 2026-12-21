@@ -450,6 +450,12 @@ jobs:
           if ((Get-Volume -DriveLetter R).FileSystemType -ne 'ReFS') { Get-Volume -DriveLetter R; exit 1 }
           New-Item -ItemType Directory 'R:\pitwall' | Out-Null
           "PITWALL_TEST_REFS=R:\pitwall" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      # why: TestCwdFollowsCd timed out on powershell.exe's first start on a
+      # fresh VM (ENG-3977). Run first and with -v, it logs on every run how
+      # long each shell took outside the pane and pitwall took inside it.
+      - name: Test cwd reporting on a fresh VM
+        if: matrix.shard == 'rest'
+        run: go test -v -count=1 -run '^TestCwdFollowsCd$' ./internal/pane
       - name: Test the rest
         if: matrix.shard == 'rest'
         run: go test -timeout 5m $(go list ./... | grep -Ev -e '/internal/daemon$' -e '/internal/gitstat$' -e '/cmd/pitwall$' -e '/internal/ui(/|$)' -e '/internal/e2e$')

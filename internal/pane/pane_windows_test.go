@@ -2,6 +2,7 @@ package pane
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -140,7 +141,20 @@ func TestCwdFollowsCd(t *testing.T) {
 			if _, err := exec.LookPath(shell); err != nil {
 				t.Skip(shell + " is not installed")
 			}
+			// why: a shell's first start on a fresh VM can outlast the 30 s wait below (powershell.exe in CI, ENG-3977), so it starts once outside the pane and only pitwall's part is timed
+			args := []string{"-NoLogo", "-Command", "exit"}
+			if shell == "cmd.exe" {
+				args = []string{"/c", "exit"}
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+			start := time.Now()
+			if out, err := exec.CommandContext(ctx, shell, args...).CombinedOutput(); err != nil {
+				t.Fatalf("%s outside a pane: %v after %v: %q", shell, err, time.Since(start), out)
+			}
+			t.Logf("%s started outside a pane in %v", shell, time.Since(start).Round(time.Millisecond))
 			t.Setenv("SHELL", shell)
+			start = time.Now()
 			p, err := Start(Config{ID: "cwd", Cwd: t.TempDir(), Cols: 80, Rows: 24, NewVT: vt.New})
 			if err != nil {
 				t.Fatal(err)
@@ -150,11 +164,19 @@ func TestCwdFollowsCd(t *testing.T) {
 				t.Helper()
 				for deadline := time.Now().Add(30 * time.Second); !ok(p.Cwd()); time.Sleep(100 * time.Millisecond) {
 					if time.Now().After(deadline) {
-						t.Fatalf("%s: Cwd = %q; screen:\n%s", what, p.Cwd(), screen(p))
+						state := "still running"
+						select {
+						case <-p.Done():
+							state = fmt.Sprintf("exited with %d", p.ExitCode())
+						default:
+						}
+						t.Fatalf("%s: Cwd = %q %v after the pane started; the shell is %s, emulator write seq %d; screen:\n%s",
+							what, p.Cwd(), time.Since(start).Round(time.Millisecond), state, p.WriteSeq(), screen(p))
 					}
 				}
 			}
 			wait("first prompt", func(c string) bool { return c != "" })
+			t.Logf("first prompt %v after the pane started", time.Since(start).Round(time.Millisecond))
 			if _, err := p.Write([]byte(`cd C:\Windows` + "\r")); err != nil {
 				t.Fatal(err)
 			}
