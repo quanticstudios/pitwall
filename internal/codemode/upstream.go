@@ -81,8 +81,18 @@ func (p *process) kill() {
 
 func (p *process) close() {
 	p.in.Close()
-	timer := time.AfterFunc(2*time.Second, p.cancel)
-	defer timer.Stop()
+	// The command gets 2 seconds to exit on EOF. Its tree ends before Wait reaps it,
+	// so the process group (Unix) or job (Windows) still reaches what it left running.
+	eof := make(chan struct{})
+	go func() {
+		io.Copy(io.Discard, p.out)
+		close(eof)
+	}()
+	select {
+	case <-eof:
+	case <-time.After(2 * time.Second):
+	}
+	p.cmd.Cancel()
 	p.cmd.Wait()
 	p.cancel()
 	p.release()

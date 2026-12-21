@@ -53,6 +53,8 @@ func runCodeMode(args []string, in io.Reader, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A second signal ends the proxy even if a reply write blocks; children end on the first.
+	context.AfterFunc(ctx, stop)
 	// Closing inherited stdin may leave a pipe read blocked until process exit.
 	reader, writer := io.Pipe()
 	defer reader.Close()
