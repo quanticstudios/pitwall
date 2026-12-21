@@ -200,7 +200,7 @@ const usage = `usage:
   pitwall worktree <cmd>     ls, new, lanes, rm, prune: this repo's git worktrees and the fleet lanes (see pitwall worktree)
   pitwall fleet <cmd>        set, ls, choose, cast, clear, ask: manage fleet plans (see pitwall fleet --help)
   pitwall agents <cmd>       ls, why: list named agents and explain model casting (see pitwall agents --help)
-  pitwall codemode --config FILE  serve a sandboxed JavaScript MCP tool on stdio
+  pitwall codemode --config FILE [--timeout 30s]  serve a sandboxed JavaScript MCP tool on stdio
   pitwall models [--sources] print model scores per axis (--sources: boards behind each score)
   pitwall completion <shell>  bash, zsh, fish: print the shell's completion script, e.g.
                              source <(pitwall completion bash)
@@ -299,7 +299,7 @@ func main() {
 	case "agents":
 		os.Exit(runAgents(os.Args[2:], os.Stdout, os.Stderr))
 	case "codemode":
-		err = runCodeMode(os.Args[2:])
+		err = runCodeMode(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
 	case "models":
 		os.Exit(runModels(os.Args[2:], os.Stdout, os.Stderr))
 	case "completion":

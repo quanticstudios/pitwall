@@ -14,37 +14,50 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/childproc"
+	"github.com/quanticstudios/pitwall/internal/nowindow"
 )
 
+// Server describes a trusted stdio MCP command.
 type Server struct {
-	Command string
-	Args    []string
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
 }
 
 type process struct {
-	cmd   *exec.Cmd
-	in    io.WriteCloser
-	out   io.ReadCloser
-	lines *bufio.Scanner
-	id    int
+	cmd     *exec.Cmd
+	cancel  context.CancelFunc
+	release func()
+	in      io.WriteCloser
+	out     io.ReadCloser
+	lines   *bufio.Scanner
+	id      int
 }
 
 func start(ctx context.Context, s Server) (*process, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, s.Command, s.Args...)
+	childproc.Bound(cmd)
+	nowindow.Set(cmd)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		in.Close()
+		cancel()
 		return nil, err
 	}
-	if err = cmd.Start(); err != nil {
+	release, err := childproc.Start(cmd)
+	if err != nil {
+		cancel()
 		return nil, err
 	}
-	return &process{cmd: cmd, in: in, out: out, lines: scanner(out)}, nil
+	return &process{cmd: cmd, cancel: cancel, release: release, in: in, out: out, lines: scanner(out)}, nil
 }
 
 func scanner(r io.Reader) *bufio.Scanner {
@@ -54,7 +67,7 @@ func scanner(r io.Reader) *bufio.Scanner {
 }
 
 func (p *process) kill() {
-	p.cmd.Process.Kill()
+	p.cancel()
 	// A grandchild may still hold the other end of a pipe.
 	p.out.Close()
 	p.in.Close()
@@ -62,9 +75,11 @@ func (p *process) kill() {
 
 func (p *process) close() {
 	p.in.Close()
-	timer := time.AfterFunc(2*time.Second, func() { p.cmd.Process.Kill() })
+	timer := time.AfterFunc(2*time.Second, p.cancel)
 	defer timer.Stop()
 	p.cmd.Wait()
+	p.cancel()
+	p.release()
 }
 
 type object = map[string]any
@@ -72,6 +87,10 @@ type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
+
+func (e *rpcError) Error() string { return e.Message }
+
+var methodNotFound = rpcError{-32601, "method not found"}
 
 func (p *process) request(method string, params object, result any) error {
 	p.id++
@@ -95,7 +114,7 @@ func (p *process) request(method string, params object, result any) error {
 			reply := object{"jsonrpc": "2.0", "id": r.ID, "result": object{}}
 			if r.Method != "ping" {
 				delete(reply, "result")
-				reply["error"] = rpcError{-32601, "method not found"}
+				reply["error"] = methodNotFound
 			}
 			if err := json.NewEncoder(p.in).Encode(reply); err != nil {
 				return err
@@ -106,7 +125,7 @@ func (p *process) request(method string, params object, result any) error {
 			return fmt.Errorf("unexpected response id")
 		}
 		if r.Error != nil {
-			return fmt.Errorf("%s: %s", method, r.Error.Message)
+			return fmt.Errorf("%s: %w", method, r.Error)
 		}
 		return json.Unmarshal(r.Result, result)
 	}

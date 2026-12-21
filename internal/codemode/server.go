@@ -3,6 +3,7 @@ package codemode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,14 +13,13 @@ import (
 )
 
 type proxy struct {
-	ctx      context.Context
 	servers  map[string]Server
 	tools    catalog
 	children map[string]*process
 }
 
-func (p proxy) connect(ctx context.Context, name string) error {
-	child, err := start(p.ctx, p.servers[name])
+func (p *proxy) connect(lifetime, ctx context.Context, name string) error {
+	child, err := start(lifetime, p.servers[name])
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func (p proxy) connect(ctx context.Context, name string) error {
 
 // Serve handles one request at a time and reaps all children at EOF.
 func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration, in io.Reader, out io.Writer) error {
-	p := proxy{ctx, servers, catalog{}, map[string]*process{}}
+	p := proxy{servers, catalog{}, map[string]*process{}}
 	defer func() {
 		for _, child := range p.children {
 			child.close()
@@ -47,7 +47,7 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 	}()
 	for name := range servers {
 		startup, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err := p.connect(startup, name)
+		err := p.connect(ctx, startup, name)
 		cancel()
 		if err != nil {
 			return err
@@ -62,9 +62,9 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 			Params  json.RawMessage
 		}
 		reply := object{"jsonrpc": "2.0", "id": nil}
-		if json.Unmarshal(lines.Bytes(), &q) != nil {
+		if err := json.Unmarshal(lines.Bytes(), &q); err != nil && !json.Valid(lines.Bytes()) {
 			reply["error"] = rpcError{-32700, "parse error"}
-		} else if q.JSONRPC != "2.0" || q.Method == "" {
+		} else if err != nil || q.JSONRPC != "2.0" || q.Method == "" {
 			reply["error"] = rpcError{-32600, "invalid request"}
 		} else if q.ID == nil {
 			continue
@@ -109,11 +109,11 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 					reply["error"] = rpcError{-32602, "expected execute with arguments.code"}
 				} else {
 					run, cancel := context.WithTimeout(ctx, timeout)
-					reply["result"] = p.execute(run, call.Arguments.Code)
+					reply["result"] = p.execute(ctx, run, call.Arguments.Code)
 					cancel()
 				}
 			default:
-				reply["error"] = rpcError{-32601, "method not found"}
+				reply["error"] = methodNotFound
 			}
 		}
 		if err := json.NewEncoder(out).Encode(reply); err != nil {
@@ -123,25 +123,26 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 	return lines.Err()
 }
 
+func errorText(msg string) string { return msg[:min(len(msg), 4096)] }
+
 func failure(kind, msg string) object {
-	msg = msg[:min(len(msg), 4096)]
-	b, _ := json.Marshal(object{"error": kind, "message": msg})
+	b, _ := json.Marshal(object{"error": kind, "message": errorText(msg)})
 	return object{"isError": true, "content": []object{{"type": "text", "text": string(b)}}}
 }
 
-func (p proxy) execute(ctx context.Context, code string) object {
+func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 	exe, err := os.Executable()
 	if err != nil {
-		return failure("WorkerError", err.Error())
+		return failure("InterpreterError", err.Error())
 	}
-	w, err := start(ctx, Server{exe, []string{"codemode", "--worker"}})
+	w, err := start(ctx, Server{exe, []string{"codemode", "--interpreter"}})
 	if err != nil {
-		return failure("WorkerError", err.Error())
+		return failure("InterpreterError", err.Error())
 	}
 	defer w.close()
 	enc := json.NewEncoder(w.in)
 	if err = enc.Encode(job{code, p.tools}); err != nil {
-		return failure("WorkerError", err.Error())
+		return failure("InterpreterError", err.Error())
 	}
 	calls := 0
 	for w.lines.Scan() {
@@ -150,11 +151,11 @@ func (p proxy) execute(ctx context.Context, code string) object {
 		}
 		var m message
 		if err = json.Unmarshal(w.lines.Bytes(), &m); err != nil {
-			return failure("WorkerError", err.Error())
+			return failure("InterpreterError", err.Error())
 		}
 		if m.Tool == "" {
 			if m.TooLarge {
-				return failure("OutputLimitExceeded", "maximum 65536 bytes")
+				return failure("OutputLimitExceeded", fmt.Sprintf("maximum %d bytes", maxOutput))
 			}
 			if m.Error != "" {
 				return failure("ScriptError", m.Error)
@@ -166,7 +167,7 @@ func (p proxy) execute(ctx context.Context, code string) object {
 			return failure("ToolCallLimitExceeded", "maximum 50 calls")
 		}
 		if p.children[m.Server] == nil && p.tools[m.Server] != nil {
-			if err := p.connect(ctx, m.Server); err != nil {
+			if err := p.connect(lifetime, ctx, m.Server); err != nil {
 				if ctx.Err() != nil {
 					break
 				}
@@ -193,6 +194,10 @@ func (p proxy) execute(ctx context.Context, code string) object {
 			r.Text = string(result.Content)
 		}
 		if err != nil {
+			if _, ok := errors.AsType[*rpcError](err); !ok {
+				child.close()
+				delete(p.children, m.Server)
+			}
 			r.Error = err.Error()
 		} else if result.IsError {
 			r.Error = r.Text
@@ -204,5 +209,5 @@ func (p proxy) execute(ctx context.Context, code string) object {
 	if ctx.Err() != nil {
 		return failure("Timeout", "execution deadline exceeded")
 	}
-	return failure("WorkerError", "worker exited without a result")
+	return failure("InterpreterError", "interpreter exited without a result")
 }

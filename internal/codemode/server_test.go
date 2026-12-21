@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ func TestMain(m *testing.M) {
 					ID     int
 					Method string
 					Params struct {
+						Cursor    string
 						Name      string
 						Arguments struct{ N int }
 					}
@@ -37,13 +39,54 @@ func TestMain(m *testing.M) {
 				var result any
 				switch q.Method {
 				case "initialize":
+					if _, err := os.Stat(os.Args[2] + ".offline"); err == nil {
+						os.Exit(1)
+					}
 					result = map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{}}}
 				case "notifications/initialized":
 					continue
 				case "tools/list":
-					result = json.RawMessage(`{"tools":[{"name":"numbers","inputSchema":{"type":"object"}},{"name":"double","inputSchema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}}]}`)
+					if _, err := os.Stat(os.Args[2] + ".removed"); err == nil {
+						result = json.RawMessage(`{"tools":[]}`)
+						break
+					}
+					if q.Params.Cursor == "second" {
+						result = json.RawMessage(`{"tools":[{"name":"read-text","inputSchema":{"type":"object","properties":{"line-ids":{"type":"array","items":{"type":"integer"}},"n":{"type":"number"}}}}]}`)
+						break
+					}
+					fmt.Fprintln(os.Stdout, `{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}
+{"jsonrpc":"2.0","method":"ping","id":"ping"}
+{"jsonrpc":"2.0","method":"roots/list","id":"roots"}`)
+					for _, id := range []string{"ping", "roots"} {
+						var reply struct {
+							ID     string
+							Result json.RawMessage
+							Error  struct{ Code int }
+						}
+						if dec.Decode(&reply) != nil || reply.ID != id || (id == "ping" && string(reply.Result) != "{}") || (id == "roots" && reply.Error.Code != -32601) {
+							os.Exit(1)
+						}
+					}
+					result = json.RawMessage(`{"nextCursor":"second","tools":[{"name":"numbers","inputSchema":{"type":"object"}},{"name":"double","inputSchema":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"]}}]}`)
 				case "tools/call":
 					value := any([]int{1, 2, 3})
+					if q.Params.Name == "read-text" {
+						result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "sample"}}, "isError": q.Params.Arguments.N < 0}
+						break
+					}
+					if q.Params.Arguments.N == -3 || q.Params.Arguments.N == -4 {
+						suffix := ".offline"
+						if q.Params.Arguments.N == -4 {
+							suffix = ".removed"
+						}
+						if os.WriteFile(os.Args[2]+suffix, nil, 0600) != nil {
+							os.Exit(1)
+						}
+						os.Exit(0)
+					}
+					if q.Params.Arguments.N == -2 {
+						q.ID++
+					}
 					if q.Params.Name == "double" {
 						if q.Params.Arguments.N == -1 {
 							os.WriteFile(os.Args[2]+".blocked", nil, 0600)
@@ -62,7 +105,7 @@ func TestMain(m *testing.M) {
 
 func run(t *testing.T, code string, timeout time.Duration) string {
 	t.Helper()
-	marker := t.TempDir() + "/closed"
+	marker := filepath.Join(t.TempDir(), "closed")
 	var in, out bytes.Buffer
 	in.WriteString(`{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-06-18"}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
@@ -79,6 +122,14 @@ func run(t *testing.T, code string, timeout time.Duration) string {
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if len(lines) != 3 || !strings.Contains(lines[0], `"id":"a"`) || !strings.Contains(lines[1], "mcp.math.double") || !strings.Contains(lines[1], "n: number") {
 		t.Fatal(out.String())
+	}
+	var list struct {
+		Result struct {
+			Tools []struct{ Description string }
+		}
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &list); err != nil || len(list.Result.Tools) != 1 || !strings.Contains(list.Result.Tools[0].Description, `mcp.math["read-text"](args: {"line-ids"?: number[], n?: number}): unknown`) {
+		t.Fatal(lines[1])
 	}
 	return lines[2]
 }
@@ -112,7 +163,7 @@ func TestLimits(t *testing.T) {
 }
 
 func TestTimeoutDuringCall(t *testing.T) {
-	marker := t.TempDir() + "/closed"
+	marker := filepath.Join(t.TempDir(), "closed")
 	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:-1})"}}}
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:21}).value"}}}
 `)
@@ -126,5 +177,63 @@ func TestTimeoutDuringCall(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "Timeout") || !strings.Contains(out.String(), `"text":"42"`) {
 		t.Fatal(out.String())
+	}
+}
+
+func TestProtocol(t *testing.T) {
+	in := strings.NewReader(`{
+[]
+{"jsonrpc":"1.0","method":"ping","id":1}
+{"jsonrpc":"2.0","method":"other","id":2}
+{"jsonrpc":"2.0","method":"tools/call","id":3,"params":{"name":"execute"}}
+{"jsonrpc":"2.0","method":"ping","id":4}
+{"jsonrpc":"2.0","method":"initialize","id":5,"params":{"protocolVersion":"future"}}
+`)
+	var out bytes.Buffer
+	if err := codemode.Serve(t.Context(), nil, time.Second, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	want := []string{`"code":-32700`, `"code":-32600`, `"code":-32600`, `"code":-32601`, `"code":-32602`, `"result":{}`, `"protocolVersion":"2025-06-18"`}
+	if len(lines) != len(want) {
+		t.Fatal(out.String())
+	}
+	for i, w := range want {
+		if !strings.Contains(lines[i], w) {
+			t.Errorf("want %s in %s", w, lines[i])
+		}
+	}
+}
+
+func TestToolResponses(t *testing.T) {
+	for _, tc := range []struct{ code, want string }{
+		{`return mcp.math["read-text"]({}).map(x=>x.text).join("")`, "sample"},
+		{`try { mcp.math["read-text"]({n:-1}) } catch(e) { return e.message.includes("sample") }`, `"text":"true"`},
+		{`return mcp.math.double({n:-2})`, "unexpected response id"},
+	} {
+		got := run(t, tc.code, 5*time.Second)
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %s", tc.code, got)
+		}
+	}
+}
+
+func TestReconnectAfterDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		n    int
+		want string
+	}{{-3, "UpstreamError"}, {-4, "UnknownTool"}} {
+		marker := filepath.Join(t.TempDir(), "closed")
+		in := strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:%d})"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:21})"}}}
+`, tc.n))
+		var out bytes.Buffer
+		if err := codemode.Serve(t.Context(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, 5*time.Second, in, &out); err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != 2 || !strings.Contains(lines[1], tc.want) || !strings.Contains(lines[1], `"isError":true`) {
+			t.Error(out.String())
+		}
 	}
 }

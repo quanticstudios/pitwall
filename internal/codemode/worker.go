@@ -8,6 +8,8 @@ import (
 	"github.com/dop251/goja/parser"
 )
 
+const maxOutput = 65536
+
 type job struct {
 	Code  string
 	Tools catalog
@@ -69,15 +71,14 @@ func Worker(in io.Reader, out io.Writer) {
 		v, err = stringify(goja.Undefined(), v)
 	}
 	if err != nil {
-		msg := err.Error()
-		enc.Encode(message{Error: msg[:min(len(msg), 4096)]})
+		enc.Encode(message{Error: errorText(err.Error())})
 		return
 	}
 	text := "null"
 	if !goja.IsUndefined(v) {
 		text = v.String()
 	}
-	if len(text) > 65536 {
+	if len(text) > maxOutput {
 		enc.Encode(message{TooLarge: true})
 		return
 	}
