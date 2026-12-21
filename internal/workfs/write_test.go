@@ -29,7 +29,7 @@ func TestFSWriteParentSwapToGit(t *testing.T) {
 		},
 		"write new": func() error { _, err := r.Write(context.Background(), "src/new", "x"); return err },
 		"read":      func() error { _, err := r.Read("src/config"); return err },
-		"list":      func() error { _, err := r.List("src", 0); return err },
+		"list":      func() error { _, err := r.List(context.Background(), "src", 0); return err },
 	} {
 		swapped := false
 		afterCheck = func(part string) {

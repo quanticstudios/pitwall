@@ -91,7 +91,7 @@ func TestFSListAndRead(t *testing.T) {
 	write(t, filepath.Join(dir, "b.txt"), "bee\n")
 	write(t, filepath.Join(dir, "a", "x.md"), "# x\n")
 	os.Symlink("b.txt", filepath.Join(dir, "link"))
-	l, err := r.List(".", 0)
+	l, err := r.List(context.Background(), ".", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestFSListAndRead(t *testing.T) {
 	if _, err := r.Read("../x"); codeOf(err) != "invalid" {
 		t.Fatalf("Read of ../x = %v, want invalid", err)
 	}
-	l, err = r.List(".", 1)
+	l, err = r.List(context.Background(), ".", 1)
 	if err != nil || len(l.Entries) != 1 || l.TruncatedBy != "entries" {
 		t.Fatalf("List limit 1 = %+v, %v", l, err)
 	}
@@ -127,7 +127,7 @@ func TestFSListAndRead(t *testing.T) {
 func TestFSEmptyDir(t *testing.T) {
 	dir, r := repo(t, Guard{})
 	os.Mkdir(filepath.Join(dir, "e"), 0o700)
-	l, err := r.List("e", 0)
+	l, err := r.List(context.Background(), "e", 0)
 	if err != nil || l.Entries == nil || len(l.Entries) != 0 {
 		t.Fatalf("List(e) = %#v, %v", l, err)
 	}
@@ -141,7 +141,7 @@ func TestFSInvalidUTF8Names(t *testing.T) {
 	dir, r := repo(t, Guard{})
 	write(t, filepath.Join(dir, "bad\xff"), "x")
 	write(t, filepath.Join(dir, "good"), "x")
-	l, err := r.List(".", 0)
+	l, err := r.List(context.Background(), ".", 0)
 	if err != nil || !slices.Equal(names(l), []string{"good"}) || l.Skipped != 1 {
 		t.Fatalf("List = %+v, %v; want good, skipped 1", l, err)
 	}
@@ -155,7 +155,7 @@ func TestFSGitAliases(t *testing.T) {
 			t.Errorf("Read(%q) = %v, want refused", p, err)
 		}
 	}
-	if _, err := r.List(".git", 0); codeOf(err) != "refused" {
+	if _, err := r.List(context.Background(), ".git", 0); codeOf(err) != "refused" {
 		t.Errorf("List(.git) = %v, want refused", err)
 	}
 }
@@ -169,7 +169,7 @@ func TestFSNestedDotGit(t *testing.T) {
 			t.Errorf("Read(%q) = %v, want refused", p, err)
 		}
 	}
-	l, err := r.List("vendor/x", 0)
+	l, err := r.List(context.Background(), "vendor/x", 0)
 	if err != nil || len(l.Entries) != 0 {
 		t.Fatalf("List(vendor/x) = %+v, %v; want no .git", l, err)
 	}
@@ -214,10 +214,10 @@ func TestFSTrashHidden(t *testing.T) {
 	if _, err := r.Read(".worktrees/.trash/old/f.txt"); codeOf(err) != "refused" {
 		t.Errorf("Read in the trash = %v, want refused", err)
 	}
-	if _, err := r.List(".worktrees/.Trash", 0); codeOf(err) != "refused" {
+	if _, err := r.List(context.Background(), ".worktrees/.Trash", 0); codeOf(err) != "refused" {
 		t.Errorf("List of the trash = %v, want refused", err)
 	}
-	l, err := r.List(".worktrees", 0)
+	l, err := r.List(context.Background(), ".worktrees", 0)
 	if err != nil || !slices.Equal(names(l), []string{"wt"}) {
 		t.Fatalf("List(.worktrees) = %+v, %v; want wt only", l, err)
 	}
@@ -273,7 +273,7 @@ func TestFSListDirReadError(t *testing.T) {
 	}
 	duringList = func() { os.RemoveAll(filepath.Join(dir, "big")) }
 	t.Cleanup(func() { duringList = nil })
-	l, err := r.List("big", 0)
+	l, err := r.List(context.Background(), "big", 0)
 	if codeOf(err) != "conflict" || l.Entries != nil {
 		t.Fatalf("List = %d entries, %v; want conflict, no list", len(l.Entries), err)
 	}
@@ -295,7 +295,7 @@ func TestFSAllCommandsKeepHandle(t *testing.T) {
 	if text, err := r.Read("f.txt"); err != nil || text != "original" {
 		t.Fatalf("Read = %q, %v; want original", text, err)
 	}
-	l, err := r.List(".", 0)
+	l, err := r.List(context.Background(), ".", 0)
 	if err != nil || slices.Contains(names(l), "only-impostor") {
 		t.Fatalf("List = %v, %v", names(l), err)
 	}
@@ -347,7 +347,7 @@ func TestFSGuard(t *testing.T) {
 		if _, err := root.Read("acct/creds"); codeOf(err) != "refused" {
 			t.Errorf("%s: Read = %v, want refused", name, err)
 		}
-		if _, err := root.List("acct", 0); codeOf(err) != "refused" {
+		if _, err := root.List(context.Background(), "acct", 0); codeOf(err) != "refused" {
 			t.Errorf("%s: List = %v, want refused", name, err)
 		}
 		if _, err := root.Read("ok.txt"); err != nil {
@@ -384,7 +384,40 @@ func TestFSGitRenamed(t *testing.T) {
 	if _, err := r.Read("src/HEAD"); codeOf(err) != "refused" {
 		t.Fatalf("Read src/HEAD: %v, want refused", err)
 	}
-	if _, err := r.List("src", 0); codeOf(err) != "refused" {
+	if _, err := r.List(context.Background(), "src", 0); codeOf(err) != "refused" {
 		t.Fatalf("List src: %v, want refused", err)
+	}
+}
+
+// TestFSListScanCap: a listing scans at most maxListScan names, exactly,
+// and a scan cut short says so even when the entries limit is hit too.
+func TestFSListScanCap(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	for i := range 2000 {
+		write(t, filepath.Join(dir, "d", strconv.Itoa(i)), "")
+	}
+	s0 := maxListScan
+	t.Cleanup(func() { maxListScan = s0 })
+	maxListScan = 1500
+	l, err := r.List(context.Background(), "d", 5000)
+	if err != nil || len(l.Entries) != 1500 || l.TruncatedBy != "scan" {
+		t.Fatalf("List = %d entries, %q, %v; want 1500 and scan", len(l.Entries), l.TruncatedBy, err)
+	}
+	if l, err = r.List(context.Background(), "d", 10); err != nil || len(l.Entries) != 10 || l.TruncatedBy != "scan" {
+		t.Fatalf("List limit 10 = %d entries, %q, %v; want 10 and scan", len(l.Entries), l.TruncatedBy, err)
+	}
+	maxListScan = 2000
+	if l, err = r.List(context.Background(), "d", 5000); err != nil || len(l.Entries) != 2000 || l.TruncatedBy != "" {
+		t.Fatalf("List of exactly the cap = %d entries, %q, %v; want 2000, not truncated", len(l.Entries), l.TruncatedBy, err)
+	}
+}
+
+// TestFSListCanceled: a listing whose client left answers ctx's error.
+func TestFSListCanceled(t *testing.T) {
+	_, r := repo(t, Guard{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.List(ctx, ".", 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("List = %v, want canceled", err)
 	}
 }

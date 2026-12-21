@@ -37,7 +37,7 @@ func TestFSSearch(t *testing.T) {
 	write(t, filepath.Join(dir, ".gitignore"), "*.log\n")
 	write(t, filepath.Join(dir, ".worktrees", ".trash", "x", "t.txt"), "needle")
 	git(t, dir, "add", "a.txt")
-	m, err := r.Search(context.Background(), ".", "needle", 0)
+	m, err := r.Search(context.Background(), ".", "needle", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,11 +52,11 @@ func TestFSSearch(t *testing.T) {
 		t.Fatalf("a.txt's first match %+v", m.Matches[i])
 	}
 	if untracked {
-		if m, err := r.Search(context.Background(), "sub", "needle", 0); err != nil || !slices.Equal(paths(m), []string{"sub/b.go"}) {
+		if m, err := r.Search(context.Background(), "sub", "needle", 0, 0); err != nil || !slices.Equal(paths(m), []string{"sub/b.go"}) {
 			t.Fatalf("Search(sub) = %v, %v", paths(m), err)
 		}
 	}
-	if _, err := r.Search(context.Background(), ".", "a\nb", 0); codeOf(err) != "invalid" {
+	if _, err := r.Search(context.Background(), ".", "a\nb", 0, 0); codeOf(err) != "invalid" {
 		t.Fatalf("a two-line query: %v", err)
 	}
 }
@@ -66,7 +66,7 @@ func TestFSSearch(t *testing.T) {
 func TestFSMacUntrackedNotSearched(t *testing.T) {
 	dir, r := repo(t, Guard{})
 	write(t, filepath.Join(dir, "new.txt"), "needle\n")
-	m, err := r.Search(context.Background(), ".", "needle", 0)
+	m, err := r.Search(context.Background(), ".", "needle", 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestFSSearchBounds(t *testing.T) {
 	git(t, dir, "add", ".")
 	search := func() Matches {
 		t.Helper()
-		m, err := r.Search(context.Background(), ".", "x", 0)
+		m, err := r.Search(context.Background(), ".", "x", 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,16 +101,16 @@ func TestFSSearchBounds(t *testing.T) {
 		}
 	}()
 	maxSearchFiles = 20000
-	if m, _ := r.Search(context.Background(), ".", "x", 3); m.TruncatedBy != "matches" || len(m.Matches) != 3 {
+	if m, _ := r.Search(context.Background(), ".", "x", 3, 0); m.TruncatedBy != "matches" || len(m.Matches) != 3 {
 		t.Errorf("matches cap: %+v", m)
 	}
 	func() {
-		set(t, &maxSearchReply, 100)
+		set(t, &MaxSearchReply, 100)
 		if m := search(); m.TruncatedBy != "reply" || len(m.Matches) == 0 || len(m.Matches) >= 8 {
 			t.Errorf("reply cap: %+v", m)
 		}
 	}()
-	maxSearchReply = 2 << 20
+	MaxSearchReply = 2 << 20
 	func() {
 		set(t, &searchTimeout, 150*time.Millisecond)
 		set(t, &searched, func(string) { time.Sleep(60 * time.Millisecond) })
@@ -128,12 +128,12 @@ func TestFSByteBudgetBoundary(t *testing.T) {
 	write(t, filepath.Join(dir, "b"), "x\n1234")
 	git(t, dir, "add", ".")
 	set(t, &maxSearchBytes, 10)
-	if m, err := r.Search(context.Background(), ".", "x", 0); err != nil || m.TruncatedBy != "" || len(m.Matches) != 2 {
+	if m, err := r.Search(context.Background(), ".", "x", 0, 0); err != nil || m.TruncatedBy != "" || len(m.Matches) != 2 {
 		t.Fatalf("at the budget: %+v, %v", m, err)
 	}
 	write(t, filepath.Join(dir, "c"), "x")
 	git(t, dir, "add", "c")
-	if m, err := r.Search(context.Background(), ".", "x", 0); err != nil || m.TruncatedBy != "bytes" || len(m.Matches) != 2 {
+	if m, err := r.Search(context.Background(), ".", "x", 0, 0); err != nil || m.TruncatedBy != "bytes" || len(m.Matches) != 2 {
 		t.Fatalf("one byte over: %+v, %v", m, err)
 	}
 }
@@ -147,7 +147,7 @@ func TestFSSearchMemoryCap(t *testing.T) {
 	dir, r := repo(t, Guard{})
 	write(t, filepath.Join(dir, "a"), "x")
 	set(t, &listingMemory, 1<<20)
-	m, err := r.Search(context.Background(), ".", "x", 0)
+	m, err := r.Search(context.Background(), ".", "x", 0, 0)
 	if err != nil || m.TruncatedBy != "memory" {
 		t.Fatalf("Search = %+v, %v; want truncated by memory", m, err)
 	}
@@ -173,7 +173,7 @@ func TestFSCancelLargeListing(t *testing.T) {
 		n = 0
 		ctx, cancel := context.WithCancel(context.Background())
 		stop = cancel
-		_, err := r.Search(ctx, ".", "x", 0)
+		_, err := r.Search(ctx, ".", "x", 0, 0)
 		cancel()
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Search after cancel = %v, want canceled", err)
@@ -183,7 +183,7 @@ func TestFSCancelLargeListing(t *testing.T) {
 	if after := fds(t); after > before {
 		t.Fatalf("%d handles open after, %d before", after, before)
 	}
-	if m, err := r.Search(context.Background(), ".", "x", 1); err != nil || len(m.Matches) != 1 {
+	if m, err := r.Search(context.Background(), ".", "x", 1, 0); err != nil || len(m.Matches) != 1 {
 		t.Fatalf("the next search = %+v, %v", m, err)
 	}
 }
@@ -212,7 +212,7 @@ func TestFSGitDirRedirect(t *testing.T) {
 	git(t, other, "add", ".")
 
 	git(t, dir, "config", "core.worktree", other)
-	m, err := r.Search(context.Background(), ".", "needle", 0)
+	m, err := r.Search(context.Background(), ".", "needle", 0, 0)
 	if err != nil || !slices.Equal(paths(m), []string{"mine.txt"}) {
 		t.Fatalf("with core.worktree: %v, %v", paths(m), err)
 	}
@@ -224,7 +224,7 @@ func TestFSGitDirRedirect(t *testing.T) {
 		os.Rename(filepath.Join(dir, ".git-away"), filepath.Join(dir, ".git"))
 	})
 	write(t, filepath.Join(dir, ".git"), "gitdir: "+filepath.Join(other, ".git")+"\n")
-	m, err = r.Search(context.Background(), ".", "needle", 0)
+	m, err = r.Search(context.Background(), ".", "needle", 0, 0)
 	if codeOf(err) != "refused" || strings.Contains(errString(err), "theirs") || len(m.Matches) != 0 {
 		t.Fatalf("with a gitfile to another repo: %+v, %v; want refused", m, err)
 	}
@@ -250,5 +250,20 @@ func TestNextNameSkipsLongNames(t *testing.T) {
 	}
 	if !slices.Equal(got, []string{"a", "", "c"}) {
 		t.Fatalf("names %q", got)
+	}
+}
+
+// TestFSSearchGitErrorHidden: git's diagnostics, which can name files of
+// another tree, never reach the reply.
+func TestFSSearchGitErrorHidden(t *testing.T) {
+	dir, r := repo(t, Guard{})
+	write(t, filepath.Join(dir, "a"), "x")
+	git(t, dir, "add", "a")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "index"), []byte("DIRC garbage, not an index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.Search(context.Background(), "", "x", 0, 0)
+	if Code(err) != "provider" || strings.Contains(err.Error(), "index") || strings.Contains(err.Error(), "signature") {
+		t.Fatalf("Search over a broken index = %v (%s); want provider, without git's text", err, Code(err))
 	}
 }

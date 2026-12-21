@@ -56,8 +56,8 @@ func Trust(dir string) (Repo, error) {
 // git folders r recorded: refused, with the reason, if not.
 func (r Repo) Open() (*os.Root, error) {
 	root, id, err := Open(r.Path)
-	if isCode(err, "unsupported") {
-		return nil, err // a capability missing here, not a folder that changed
+	if isCode(err, "unsupported") || isCode(err, "busy") {
+		return nil, err // a capability missing here, or the OS out of handles, not a folder that changed
 	}
 	if err != nil {
 		return nil, errors.Join(errorf("refused", "%s is not the folder this tab was trusted with", r.Path), err)
@@ -88,7 +88,7 @@ func (r Repo) Verify() error {
 // GitDirID, and whose admin folder's commondir reaches CommonDirID.
 func CheckGitDir(root *os.Root, r Repo) error {
 	got := Repo{Path: r.Path}
-	if err := gitDirs(root, &got, false); isCode(err, "unsupported") {
+	if err := gitDirs(root, &got, false); isCode(err, "unsupported") || isCode(err, "busy") {
 		return err
 	} else if err != nil {
 		return errors.Join(errGitDir, err)
@@ -241,7 +241,9 @@ func absPath(base, p string, resolve bool) (string, error) {
 // and replaced at its path. Run it before any other git for r, such as a
 // config read.
 func (r Repo) Check(root *os.Root) error {
-	if id, err := RootID(root); err != nil || id != r.ID {
+	if id, err := RootID(root); outOf(err) != nil {
+		return outOf(err)
+	} else if err != nil || id != r.ID {
 		return errorf("refused", "%s is not the folder this tab was trusted with", r.Path)
 	}
 	return r.Verify()

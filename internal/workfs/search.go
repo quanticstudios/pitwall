@@ -21,7 +21,7 @@ import (
 var (
 	maxSearchFiles = 20000
 	maxSearchBytes = 64 << 20
-	maxSearchReply = 2 << 20 // a search's matches, encoded
+	MaxSearchReply = 2 << 20 // a search's whole reply, encoded
 	searchTimeout  = 10 * time.Second
 	listingMemory  = uint64(2 << 30) // git ls-files' address space, on Linux
 )
@@ -53,7 +53,10 @@ type Matches struct {
 // so a listing of another tree can only name files that fail to open, or
 // the file of that name here. A bound pitwall sets ends it with what it
 // found and TruncatedBy; ctx ending (the client left) answers ctx's error.
-func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches, error) {
+//
+// overhead is the encoded size of the reply around its matches: the
+// matches fill at most MaxSearchReply less that.
+func (r *Root) Search(ctx context.Context, p, query string, limit, overhead int) (Matches, error) {
 	if query == "" || len(query) > 1024 || strings.ContainsAny(query, "\r\n") {
 		return Matches{}, errorf("invalid", "fsSearchContent needs a query of one line, at most 1024 bytes")
 	}
@@ -61,6 +64,8 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 	if err != nil {
 		return Matches{}, err
 	}
+	lctx, cancel := context.WithTimeout(ctx, searchTimeout) // from the first element's open
+	defer cancel()
 	dir, err := r.openDir(parts, false)
 	if err != nil {
 		return Matches{}, err
@@ -68,9 +73,7 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 	dir.Close()
 	out := Matches{Matches: []Match{}, UntrackedSearched: untracked}
 	limit = limitOrDefault(limit, 100, 1000)
-
-	lctx, cancel := context.WithTimeout(ctx, searchTimeout)
-	defer cancel()
+	room := MaxSearchReply - overhead
 	args := []string{"ls-files", "-z", "--cached"}
 	if untracked {
 		args = append(args, "--others", "--exclude-standard")
@@ -81,7 +84,7 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 	cmd := gitstat.PinnedGit(lctx, r.root, r.repo, args...)
 	if cmd.Err != nil {
 		cmd.Close()
-		return deadlineOr(ctx, lctx, out, cmd.Err)
+		return deadlineOr(ctx, lctx, out, osErr(cmd.Err, "git"))
 	}
 	if untracked {
 		pinned.LimitMemory(cmd, listingMemory)
@@ -181,7 +184,7 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 				stop("matches")
 				break
 			}
-			if size+len(enc)+1 > maxSearchReply {
+			if size+len(enc)+1 > room {
 				stop("reply")
 				break
 			}
@@ -208,7 +211,8 @@ func (r *Root) Search(ctx context.Context, p, query string, limit int) (Matches,
 		if errors.As(werr, &pe) {
 			return Matches{}, werr
 		}
-		return Matches{}, errorf("provider", "git could not list the repo's files: %s", strings.TrimSpace(stderr.String()))
+		// why: git's text can name another tree's files (fs.md), so only its exit status is sent.
+		return Matches{}, errorf("provider", "git could not list the repo's files (%v)", unwrap(werr))
 	}
 	return out, nil
 }
@@ -273,7 +277,6 @@ func pinnedConflict(err error) bool {
 	var pe *pinned.Error
 	return errors.As(err, &pe) && pe.Code() == "conflict"
 }
-
 
 // limitedBuffer keeps the first n bytes written to it.
 type limitedBuffer struct {

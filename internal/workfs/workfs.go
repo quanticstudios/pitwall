@@ -9,6 +9,7 @@
 package workfs
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -91,7 +92,9 @@ type Root struct {
 // root, and closes it on error too.
 func New(root *os.Root, repo pinned.Repo, chain []pinned.ID, g Guard) (*Root, error) {
 	id, err := pinned.RootID(root)
-	if err == nil && (len(chain) == 0 || chain[len(chain)-1] != id || id != repo.ID) {
+	if err != nil {
+		err = osErr(err, repo.Path)
+	} else if len(chain) == 0 || chain[len(chain)-1] != id || id != repo.ID {
 		err = errorf("refused", "%s is not the folder this tab was trusted with", repo.Path)
 	}
 	switch {
@@ -286,6 +289,9 @@ func (r *Root) openElem(dir *os.Root, part, p string, mkdir bool) (*os.Root, err
 	got, err := pinned.RootID(next)
 	if err != nil || got != want {
 		next.Close()
+		if err != nil {
+			return nil, osErr(err, p) // out of handles is busy, not a change
+		}
 		return nil, changed(p)
 	}
 	if r.guard.protects(got) {
@@ -400,8 +406,9 @@ var afterOpen func(base string)
 // beforeCommit runs in tests just before Write's commit point.
 var beforeCommit func(tmp string)
 
-// List lists folder p, at most limit entries (1000 when 0, at most 5000).
-func (r *Root) List(p string, limit int) (Listing, error) {
+// List lists folder p, at most limit entries (1000 when 0, at most 5000),
+// of at most maxListScan names scanned. ctx ending answers its error.
+func (r *Root) List(ctx context.Context, p string, limit int) (Listing, error) {
 	parts, err := split(p, true, false)
 	if err != nil {
 		return Listing{}, err
@@ -420,20 +427,24 @@ func (r *Root) List(p string, limit int) (Listing, error) {
 	var des []fs.DirEntry
 	out := Listing{Entries: []Entry{}}
 	for {
-		batch, err := d.ReadDir(1024)
+		if err := ctx.Err(); err != nil {
+			return Listing{}, err
+		}
+		// why: one past the cap, so a folder of exactly maxListScan names is not truncated.
+		batch, err := d.ReadDir(min(1024, maxListScan+1-len(des)))
 		des = append(des, batch...)
 		if duringList != nil {
 			duringList()
+		}
+		if len(des) > maxListScan {
+			des, out.TruncatedBy = des[:maxListScan], "scan"
+			break
 		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return Listing{}, listErr(err, p)
-		}
-		if len(des) >= maxListScan {
-			out.TruncatedBy = "scan"
-			break
 		}
 	}
 	// why: getdents on a folder removed part way reads as a short list, not
@@ -452,7 +463,7 @@ func (r *Root) List(p string, limit int) (Listing, error) {
 			continue
 		}
 		if len(out.Entries) == limit {
-			out.TruncatedBy = "entries"
+			out.TruncatedBy = cmp.Or(out.TruncatedBy, "entries") // a short scan says more
 			break
 		}
 		e := Entry{Name: de.Name(), Kind: "other"}

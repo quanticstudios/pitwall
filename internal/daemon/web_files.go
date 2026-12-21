@@ -50,6 +50,9 @@ func (d *Daemon) workspaceRoot(ws string) (*workfs.Root, error) {
 	again, chain, err := pinned.OpenChain(repo.Path)
 	if err != nil {
 		root.Close()
+		if c := workfs.Code(err); c == "busy" || c == "unsupported" {
+			return nil, err // the OS ran out, or the file system cannot: not a trust answer
+		}
 		return nil, chatError{"refused", "this tab is not trusted for web access: " + err.Error()}
 	}
 	again.Close()

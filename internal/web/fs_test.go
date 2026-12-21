@@ -1,12 +1,14 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,4 +147,38 @@ func TestFSAuthOffReader(t *testing.T) {
 		t.Fatal("the next frame waited on the fs command's gate")
 	}
 	close(release)
+}
+
+// TestFSSearchReplyCap: the whole fsSearchContent reply, envelope and a
+// long id included, stays at most MaxSearchReply bytes encoded.
+func TestFSSearchReplyCap(t *testing.T) {
+	if !fsServed {
+		t.Skip("the fs commands are not served on " + runtime.GOOS)
+	}
+	isolateGit(t)
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	writeT(t, filepath.Join(dir, "a.txt"), strings.Repeat("the needle\n", 500))
+	repo, err := pinned.Trust(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m0 := workfs.MaxSearchReply
+	t.Cleanup(func() { workfs.MaxSearchReply = m0 })
+	workfs.MaxSearchReply = 4096
+	s, hs := newServer(t, fixed(goodToken))
+	s.Chats = &fakeWorkspace{fakeChats: newFakeChats(t), repo: repo}
+	c, _ := dial(t, hs, "", "")
+	c.send(t, hi(goodToken, Protocol))
+	c.json(t)
+	var v viewer
+	id := strings.Repeat("i", 1000)
+	c.send(t, map[string]any{"type": "fsSearchContent", "id": id, "sessionId": "chat-1", "query": "needle", "limit": 1000})
+	r := expectResult(t, &v, c, id, true)
+	b, _ := json.Marshal(r)
+	if d := r["data"].(map[string]any); len(b) > 4096 || d["truncatedBy"] != "reply" {
+		t.Fatalf("reply of %d bytes, truncatedBy %v; want at most 4096 and reply", len(b), d["truncatedBy"])
+	}
 }

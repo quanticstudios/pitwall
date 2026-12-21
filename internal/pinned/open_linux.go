@@ -1,6 +1,7 @@
 package pinned
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -50,6 +51,9 @@ func walk(top string, parts []string, abs string, ids *[]ID) (*os.Root, error) {
 		opened(part, &got)
 		if err != nil || got != want {
 			unix.Close(next)
+			if e := outOf(err); e != nil {
+				return nil, e
+			}
 			return nil, changed(abs)
 		}
 		if ids != nil {
@@ -73,6 +77,9 @@ func walk(top string, parts []string, abs string, ids *[]ID) (*os.Root, error) {
 	}
 	if err != nil || err2 != nil || got != want {
 		root.Close()
+		if e := cmp.Or(outOf(err), outOf(err2)); e != nil {
+			return nil, e
+		}
 		return nil, changed(abs)
 	}
 	return root, nil

@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"runtime"
 	"slices"
 	"sync/atomic"
@@ -106,7 +107,7 @@ func (s *Server) workspaceCommand(c *conn, typ, id string, msg []byte) bool {
 		if hook := fsBlocked.Load(); hook != nil {
 			(*hook)()
 		}
-		data, warning, err := fsRun(ctx, wf, typ, f)
+		data, warning, err := fsRun(ctx, wf, id, typ, f)
 		switch {
 		case ctx.Err() != nil:
 		case err != nil:
@@ -122,15 +123,18 @@ func (s *Server) workspaceCommand(c *conn, typ, id string, msg []byte) bool {
 	return true
 }
 
-func fsRun(ctx context.Context, wf WorkspaceFiles, typ string, f fsRequest) (data map[string]any, warning string, err error) {
+func fsRun(ctx context.Context, wf WorkspaceFiles, id, typ string, f fsRequest) (data map[string]any, warning string, err error) {
 	root, err := wf.WorkspaceRoot(f.SessionID)
 	if err != nil {
 		return nil, "", err
 	}
 	defer root.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, "", err // the client left during the gate
+	}
 	switch typ {
 	case "fsListDir":
-		l, err := root.List(f.Path, f.Limit)
+		l, err := root.List(ctx, f.Path, f.Limit)
 		if err != nil {
 			return nil, "", err
 		}
@@ -145,12 +149,19 @@ func fsRun(ctx context.Context, wf WorkspaceFiles, typ string, f fsRequest) (dat
 		warning, err := root.Write(ctx, f.Path, *f.Text)
 		return nil, warning, err
 	}
-	m, err := root.Search(ctx, f.Path, f.Query, f.Limit)
+	m, err := root.Search(ctx, f.Path, f.Query, f.Limit, len(mustJSON(searchReply(id, workfs.Matches{Skipped: math.MaxInt32, TruncatedBy: "deadline"}))))
 	if err != nil {
 		return nil, "", err
 	}
-	data = map[string]any{"matches": m.Matches, "skipped": m.Skipped, "untrackedSearched": m.UntrackedSearched}
-	return truncated(data, m.TruncatedBy), "", nil
+	return searchReply(id, m)["data"].(map[string]any), "", nil
+}
+
+// searchReply is fsSearchContent's result for m.
+func searchReply(id string, m workfs.Matches) map[string]any {
+	if m.Matches == nil {
+		m.Matches = []workfs.Match{}
+	}
+	return ok(id, "", truncated(map[string]any{"matches": m.Matches, "skipped": m.Skipped, "untrackedSearched": m.UntrackedSearched}, m.TruncatedBy))
 }
 
 // truncated is data with truncated and, when a bound was hit, which.

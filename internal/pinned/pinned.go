@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // ID names a file or folder. It is not reused while pitwall can hold it:
@@ -153,7 +154,24 @@ func walkError(abs, part string, err error) error {
 	case errors.Is(err, fs.ErrPermission):
 		return errorf("refused", "pitwall may not open %s: permission denied at %s", abs, part)
 	}
+	if e := outOf(err); e != nil {
+		return e
+	}
 	return errorf("invalid", "pitwall cannot open %s: %v", abs, err)
+}
+
+// outOf is busy when err is the OS out of file handles or memory, which
+// is no answer about a folder (fs.md): else nil.
+func outOf(err error) error {
+	switch {
+	case isCode(err, "busy"):
+		return err
+	case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE):
+		return errorf("busy", "the daemon is out of file handles; try again")
+	case errors.Is(err, syscall.ENOMEM):
+		return errorf("busy", "the daemon is out of memory; try again")
+	}
+	return nil
 }
 
 func notFolder(abs, part string, mode fs.FileMode) error {
