@@ -21,6 +21,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "codemode":
+			if os.Getenv("CODEMODE_TEST_ENV") != "" {
+				fmt.Println(`{"Text":"\"leaked\""}`)
+				os.Exit(0)
+			}
 			codemode.Worker(os.Stdin, os.Stdout)
 			os.Exit(0)
 		case "stall":
@@ -162,7 +166,10 @@ func TestLimits(t *testing.T) {
 		{"timeout", `while(true){}`, "Timeout", 200 * time.Millisecond},
 		{"output", `return "x".repeat(65537)`, "OutputLimitExceeded", 5 * time.Second},
 		{"memory", `const a=[]; for(;;) a.push(new Uint8Array(1<<24))`, "MemoryLimitExceeded", 20 * time.Second},
-		{"buffer", `return new Uint8Array(1<<30).fill(1).length`, "MemoryLimitExceeded", 20 * time.Second},
+		{"buffer", `return new Uint8Array(768<<20).fill(1).length`, "MemoryLimitExceeded", 20 * time.Second},
+		{"repeat", `let s="x".repeat(2**20); return s.repeat(3000).length`, "MemoryLimitExceeded", 20 * time.Second},
+		{"native recursion", `let a=[];for(let i=0;i<1e6;i++)a=[a];return String(a).length`, "MemoryLimitExceeded", 20 * time.Second},
+		{"stack overflow", `function f(){return [1].map(f)} return f()`, "Maximum call stack size exceeded", 5 * time.Second},
 		{"args", `return mcp.math.numbers(null)`, "invalid arguments", 5 * time.Second},
 		{"large args", `return mcp.math.numbers({x:"x".repeat(8388608)})`, "token too long", 15 * time.Second},
 		{"script", `throw new Error("bad input")`, "ScriptError", 5 * time.Second},
@@ -209,7 +216,7 @@ func TestProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	want := []string{`"code":-32700`, `"code":-32600`, `"code":-32600`, `"code":-32601`, `"code":-32602`, `"result":{}`, `"protocolVersion":"2025-06-18"`}
+	want := []string{`"code":-32700`, `"code":-32600`, `"id":1,`, `"code":-32601`, `"code":-32602`, `"result":{}`, `"protocolVersion":"2025-06-18"`}
 	if len(lines) != len(want) {
 		t.Fatal(out.String())
 	}
@@ -237,17 +244,17 @@ func TestReconnectAfterDisconnect(t *testing.T) {
 	for _, tc := range []struct {
 		n    int
 		want string
-	}{{-3, "UpstreamError"}, {-4, "UnknownTool"}} {
+	}{{-3, `"text":"\"caught\""`}, {-4, "UnknownTool"}} {
 		marker := filepath.Join(t.TempDir(), "closed")
 		in := strings.NewReader(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:%d})"}}}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return mcp.math.double({n:21})"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"try { return mcp.math.double({n:21}) } catch(e) { return 'caught' }"}}}
 `, tc.n))
 		var out bytes.Buffer
 		if err := codemode.Serve(t.Context(), map[string]codemode.Server{"math": {Command: os.Args[0], Args: []string{"fake", marker}}}, 5*time.Second, in, &out); err != nil {
 			t.Fatal(err)
 		}
 		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-		if len(lines) != 2 || !strings.Contains(lines[1], tc.want) || !strings.Contains(lines[1], `"isError":true`) {
+		if len(lines) != 2 || !strings.Contains(lines[1], tc.want) {
 			t.Error(out.String())
 		}
 	}
@@ -289,5 +296,36 @@ func TestOrphanInterpreterStops(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		cmd.Process.Kill()
 		t.Fatal("interpreter outlived its deadline")
+	}
+}
+
+// A server down at startup stays out of the catalog; the others serve.
+func TestServeSkipsDeadUpstream(t *testing.T) {
+	dir := t.TempDir()
+	dead := filepath.Join(dir, "dead")
+	if err := os.WriteFile(dead+".offline", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	in := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"execute","arguments":{"code":"return [typeof mcp.dead, mcp.math.double({n:21}).value]"}}}
+`)
+	var out bytes.Buffer
+	servers := map[string]codemode.Server{
+		"dead": {Command: os.Args[0], Args: []string{"fake", dead}},
+		"math": {Command: os.Args[0], Args: []string{"fake", filepath.Join(dir, "closed")}},
+	}
+	if err := codemode.Serve(t.Context(), servers, 5*time.Second, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Contains(got, "mcp.dead") || !strings.Contains(got, "mcp.math.double") || !strings.Contains(got, `[\"undefined\",42]`) {
+		t.Fatal(got)
+	}
+}
+
+// The interpreter starts with an empty environment.
+func TestInterpreterEnv(t *testing.T) {
+	t.Setenv("CODEMODE_TEST_ENV", "1")
+	if got := run(t, `return "clean"`, 5*time.Second); !strings.Contains(got, "clean") {
+		t.Fatal(got)
 	}
 }

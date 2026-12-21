@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -33,14 +32,17 @@ type process struct {
 	out     io.ReadCloser
 	lines   *bufio.Scanner
 	id      int
+	closed  bool
 }
 
-func start(ctx context.Context, s Server) (*process, error) {
+// start runs s with stderr going to stderr; a nil env inherits the proxy's.
+func start(ctx context.Context, s Server, stderr io.Writer, env []string) (*process, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, s.Command, s.Args...)
 	childproc.Bound(cmd)
 	nowindow.Set(cmd)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = stderr
+	cmd.Env = env
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
@@ -66,6 +68,14 @@ func start(ctx context.Context, s Server) (*process, error) {
 	return &process{cmd: cmd, cancel: cancel, release: release, in: in, out: out, lines: scanner(out)}, nil
 }
 
+// head keeps the first 4 KiB written to it, where Go prints a fatal error's cause.
+type head []byte
+
+func (h *head) Write(b []byte) (int, error) {
+	*h = append(*h, b[:min(len(b), 4096-len(*h))]...)
+	return len(b), nil
+}
+
 func scanner(r io.Reader) *bufio.Scanner {
 	s := bufio.NewScanner(r)
 	s.Buffer(nil, 8<<20)
@@ -80,6 +90,10 @@ func (p *process) kill() {
 }
 
 func (p *process) close() {
+	if p.closed {
+		return
+	}
+	p.closed = true
 	p.in.Close()
 	// The command gets 2 seconds to exit on EOF. Its tree ends before Wait reaps it,
 	// so the process group (Unix) or job (Windows) still reaches what it left running.
