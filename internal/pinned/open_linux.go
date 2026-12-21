@@ -125,3 +125,15 @@ func links(f *os.File) (uint64, error) {
 
 // plain: Lstat refused links, and a folder on Linux is no reparse point.
 func plain(*os.Root) bool { return true }
+
+// rawIDOf is IDOf with no birth time required.
+func rawIDOf(f *os.File) (ID, error) {
+	id, _, err := statID(int(f.Fd()), "", unix.AT_EMPTY_PATH)
+	return id, err
+}
+
+// rawIDAt is IDAt with no birth time required.
+func rawIDAt(dir *os.File, name string) (ID, error) {
+	id, _, err := statID(int(dir.Fd()), name, unix.AT_SYMLINK_NOFOLLOW)
+	return id, err
+}

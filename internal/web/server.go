@@ -277,6 +277,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 		caps = append(caps, refsCapability)
 	}
 	caps = append(caps, s.worktreeWriteCapabilities(c)...)
+	caps = append(caps, s.handoffCapabilities(c)...)
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},

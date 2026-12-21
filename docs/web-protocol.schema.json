@@ -1666,6 +1666,7 @@
             "orphans": {"type": "array", "items": {"$ref": "#/$defs/orphanWorktree"}, "description": "listOrphanWorktrees"},
             "issues": {"type": "array", "items": {"type": "string"}, "description": "listOrphanWorktrees: repos that could not be read."},
             "worktreeConfig": {"$ref": "#/$defs/worktreeConfigResult", "description": "worktreeConfig and setWorktreeConfig"},
+            "handoff": {"$ref": "#/$defs/handoffExport", "description": "exportHandoff"},
             "transcripts": {"type": "array", "items": {"$ref": "#/$defs/transcript"}, "description": "listTranscripts"},
             "chats": {
               "type": "array",
@@ -7983,7 +7984,7 @@
       "additionalProperties": false
     },
     "exportHandoff": {
-      "description": "Would give a chat as an import command takes it, with its folder's commits and uncommitted changes (threads PG-13). pitwall answers unsupported and does not list it in capabilities: a chat's folder is not yet confined to repos a web client may read.",
+      "description": "Gives a live chat as an import command takes it, with its trusted repo's commits and uncommitted changes (threads PG-13). Needs the git.write scope. Served on Linux only; elsewhere it answers unsupported and is not in capabilities.",
       "type": "object",
       "required": [
         "type",
@@ -7999,7 +8000,7 @@
         },
         "sessionId": {
           "type": "string",
-          "description": "A chat id, live or archived."
+          "description": "A live chat's id."
         }
       },
       "additionalProperties": false
@@ -8211,6 +8212,121 @@
         },
         "teardownFromRepo": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoffGit": {
+      "description": "exportHandoff's git, format 1: a bundle of the commits since base, and a binary patch against head holding the bytes git add would store. bundle and patch are base64.",
+      "type": "object",
+      "required": [
+        "format",
+        "objectFormat",
+        "capture",
+        "head"
+      ],
+      "properties": {
+        "format": {
+          "const": 1,
+          "description": "The handoff format. A reader refuses one it does not know; a handoff without it is v0.5's, which means the same."
+        },
+        "objectFormat": {
+          "enum": ["sha1", "sha256"]
+        },
+        "capture": {
+          "const": "per-file",
+          "description": "Each file is read once, whole; two files one save changed can land on either side of the export."
+        },
+        "branch": {
+          "type": "string"
+        },
+        "head": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string",
+          "description": "The merge base with the upstream, else the default branch; left out when there is neither, and the bundle holds the whole history."
+        },
+        "bundle": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "skipped": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Names left out, keeping head's entry: not valid UTF-8, or an untracked repo inside the work tree, which ends in a slash."
+        },
+        "submodules": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Submodules, whose gitlinks keep head's entry; their own changes are not carried."
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoffChat": {
+      "description": "exportHandoff's chat: the fields of an import command.",
+      "type": "object",
+      "required": [
+        "sessionId",
+        "dir",
+        "provider",
+        "snapshot"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string",
+          "description": "The chat's provider: claude, codex, antigravity or an ACP agent's."
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "permissionMode": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "snapshot": {
+          "type": "object",
+          "description": "The chat's snapshot (#/$defs/snapshot), as import takes it."
+        }
+      },
+      "additionalProperties": false
+    },
+    "handoffExport": {
+      "description": "exportHandoff's answer.",
+      "type": "object",
+      "required": [
+        "chat",
+        "git"
+      ],
+      "properties": {
+        "chat": {
+          "$ref": "#/$defs/handoffChat"
+        },
+        "git": {
+          "$ref": "#/$defs/handoffGit"
         }
       },
       "additionalProperties": false

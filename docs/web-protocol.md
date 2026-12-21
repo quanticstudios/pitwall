@@ -454,7 +454,7 @@ CLI only.
 | `setWorktreeConfig` | none: edits `.pitwall/worktree.toml` | `worktreeConfig` |
 | `listTranscripts` | none: reads the providers' transcript folders | `transcripts` |
 | `importTranscript` | the provider's transcript reader, then `import` | `sessionId`, `imported` |
-| `exportHandoff` | none: answers `unsupported` | none |
+| `exportHandoff` | `gitstat.ExportHandoff` on the chat's trusted repo; with `git.write`, on Linux | `handoff` |
 | `applyHandoff` | none: answers `unsupported` | none |
 | `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
@@ -2111,6 +2111,7 @@ Who may send what:
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR` | yes | yes |
 | every other command in this section, `mergePR` and `approveWorkflows` | `refused` | yes |
 | [`deleteChat`](#deletechat) | `refused` | yes |
+| [`exportHandoff`](#exporthandoff-and-moveworkspace) | `refused` | yes, on Linux |
 
 The reads show what the session list already shows any token (the pull
 request, its checks) plus the checkout's branch, files and redacted push
@@ -2561,13 +2562,58 @@ resumes that provider session.
 ```
 
 ```json
-{"type": "result", "id": "w14", "ok": false, "code": "unsupported", "message": "pitwall does not export handoffs: a chat's folder is not yet confined to repos a web client may read"}
+{"type": "result", "id": "w14", "ok": true, "data": {"handoff": {"chat": {"sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "dir": "/home/me/src/app", "provider": "claude", "model": "claude-opus-5-5", "effort": "", "permissionMode": "default", "title": "Fix the login form", "pinned": false, "createdAt": "2026-12-01T09:00:00.000Z", "updatedAt": "2026-12-01T10:00:00.000Z", "snapshot": {}}, "git": {"format": 1, "objectFormat": "sha1", "capture": "per-file", "branch": "fix-login", "head": "eb7213d2f00d5c0de1a2b3c4d5e6f708192a3b4c", "base": "05cf8bd1c0de4e5f6a7b8c9d0e1f2a3b4c5d6e7f", "bundle": "IyB2MiBnaXQgYnVuZGxlCg==", "patch": "ZGlmZiAtLWdpdCBhL3NyYy9sb2dpbi50cw==", "submodules": ["vendor/lib"]}}}}
 ```
 
-pitwall does not export a handoff: `exportHandoff` answers `unsupported`,
-and the server does not list it in `capabilities`. An archived chat's
-folder can be one an import named, outside every repo a client may read,
-and the export would carry its uncommitted and untracked files.
+`exportHandoff` gives a live chat and its repo's git state, for a client to
+carry the work to another machine. It needs the
+[git.write scope](#the-gitwrite-scope), since it carries uncommitted files
+off the machine, and is served on Linux only: on macOS and Windows it
+answers `unsupported` and is not in `capabilities`.
+
+- The chat must be live, in a tab trusted for web access: a tab the
+  local user opened in the repo top, or a web tab in exactly that folder.
+  An archived chat, a chat whose folder came from an import, and any other
+  tab answer `refused`. A running turn answers `busy`.
+- `chat` holds the fields of an `import` command for the chat. `snapshot`
+  is the chat's whole snapshot (shortened here).
+- `git.bundle` is a git bundle of the commits since `base`: the merge base
+  with the branch's upstream, else with origin's default branch, `main` or
+  `master`, always a remote's ref, which the receiving side can fetch. With
+  none of those, `base` is left out and the bundle holds the whole history.
+  Its one ref is `HEAD` at `head`.
+- `git.patch` is every change not committed, untracked files included, as
+  a binary diff against `head`, holding the bytes `git add -A` would store:
+  pitwall applies git's end-of-line rules (`core.autocrlf`, the `text`,
+  `eol` and `crlf` attributes) itself, so the patch applies alike on Linux,
+  macOS and Windows. Ignored files stay behind. Both are base64.
+- No program of the repo's runs: pitwall never runs `git add`, reads each
+  file through handles without following a link, and builds the patch's
+  tree in an index of its own. Git reads a copy of the repo's index, made
+  through the git folder's handle; an index that is not a regular file is
+  read as `head`. The export's blobs and tree go to an object folder of
+  its own, removed afterwards, so it writes nothing in the repo.
+- Submodules keep `head`'s gitlinks and are listed in `submodules`; a
+  sparse checkout's absent files are not deletions. Names that are not
+  valid UTF-8 keep `head`'s entry and are listed in `skipped`, and so is
+  an untracked repo inside the work tree, with a final slash.
+- `capture` is `per-file`: each file is read once, whole, and read again
+  if it changed meanwhile, but two files one save changed can land on
+  either side of the export. Export from an idle chat.
+- `format` is 1. A reader refuses a `format` it does not know; a handoff
+  without one is v0.5.0's and means the same.
+
+| Code | When |
+| --- | --- |
+| `refused` | no `git.write` scope; the chat is archived, imported, or its tab is not trusted for web access; the repo's git folder is not the one the tab was trusted with; a changed file has a second hard link |
+| `busy` | a turn is running |
+| `invalid` | the repo has no commits |
+| `unsupported` | not Linux; a merge, rebase, cherry-pick, revert or bisect in progress, or unmerged files; a shallow repo with no base; a repo that borrows objects through `objects/info/alternates`; a changed file whose attributes ask for a `filter`, `ident` or `working-tree-encoding`, named in the message; two names that are one file |
+| `conflict` | HEAD moved during the export; a file or folder changed while pitwall read it, named; the git folder changed while git ran |
+| `tooLarge` | the bundle and patch, or the changed files read for them, pass 8 MiB; with no base, the message says to push the branch first; git's list of names passes 64 MiB; the index passes 1 GiB |
+
+A failing git's own output stays in the daemon's log: it can quote files
+git read.
 
 ```json
 {"type": "applyHandoff", "id": "w15", "dir": "/home/me/src/app"}

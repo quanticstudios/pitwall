@@ -19,6 +19,9 @@ const ExecInArg = "__exec-in"
 // nonblock opens a file without waiting on a FIFO's writer.
 const nonblock = unix.O_NONBLOCK
 
+// nofollow makes an open of a symlink fail.
+const nofollow = unix.O_NOFOLLOW
+
 // why: in init, so every binary that links pinned, its test binaries too,
 // is the helper, and the helper runs before any other package's main.
 func init() {

@@ -162,7 +162,7 @@ func TestWebWorktreeSetup(t *testing.T) {
 	if !slices.Contains(caps, any("queryWorktree")) {
 		t.Fatalf("capabilities %v", caps)
 	}
-	for _, typ := range []string{"worktreeSetup", "cancelWorktreeSetup", "exportHandoff", "applyHandoff", "removeWorktree"} {
+	for _, typ := range []string{"worktreeSetup", "cancelWorktreeSetup", "applyHandoff", "removeWorktree"} {
 		if r := c.call(map[string]any{"type": typ, "sessionId": id, "confirm": "any"}); r["code"] != "unsupported" {
 			t.Fatalf("%s: %v", typ, r)
 		}
@@ -389,8 +389,8 @@ func TestWebImportTranscript(t *testing.T) {
 	}
 }
 
-// TestWebHandoff: exportHandoff and applyHandoff answer unsupported
-// (threads PG-13). A new worktree checks out its submodules when the
+// TestWebHandoff: applyHandoff answers unsupported, and exportHandoff is
+// refused without the git.write scope (threads PG-13). A new worktree checks out its submodules when the
 // config says so.
 // moveWorkspace moves an idle chat's tab.
 func TestWebHandoff(t *testing.T) {
@@ -414,10 +414,11 @@ func TestWebHandoff(t *testing.T) {
 		t.Fatal("a new worktree did not check out its submodule:", err)
 	}
 
-	for _, f := range []map[string]any{{"type": "exportHandoff", "sessionId": id}, {"type": "applyHandoff", "dir": repo}} {
-		if r := c.call(f); r["code"] != "unsupported" {
-			t.Fatalf("%v: %v", f, r)
-		}
+	if r := c.call(map[string]any{"type": "applyHandoff", "dir": repo}); r["code"] != "unsupported" {
+		t.Fatalf("applyHandoff: %v", r)
+	}
+	if r := c.call(map[string]any{"type": "exportHandoff", "sessionId": id}); r["code"] != "refused" && r["code"] != "unsupported" {
+		t.Fatalf("exportHandoff without git.write: %v", r)
 	}
 
 	if r := c.call(map[string]any{"type": "moveWorkspace", "sessionId": id, "dir": realRepo(t)}); r["code"] != "not-found" {

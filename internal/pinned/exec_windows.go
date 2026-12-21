@@ -14,6 +14,9 @@ import (
 // nonblock is 0: Windows has no FIFO a file open waits on.
 const nonblock = 0
 
+// nofollow is 0: OpenFile's ID check refuses a link's target here.
+const nofollow = 0
+
 // Command returns name with args, to start in the folder dir holds.
 // CreateProcess takes only a path, so Command holds every element of the
 // folder's path open, without FILE_SHARE_DELETE, until Wait returns:

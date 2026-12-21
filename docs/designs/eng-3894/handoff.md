@@ -334,6 +334,79 @@ initialization. Export ships alone (Opus ap-7).
 | `TestExportFormatField`: `format: 1` and `objectFormat` are present; a reader given `format: 2` refuses | format | Sol ho-s1 |
 | `TestRefusedCommandsAbsent` (README): `applyHandoff` is absent from `welcome.capabilities` on every OS | refused | Sol ho-s6 |
 
+## Built (step 7)
+
+`exportHandoff` is built in `internal/gitstat/handoff.go` and served on
+Linux only: the macOS and Windows rows of [Operating systems](#operating-systems)
+have no gating job yet, so there it answers `unsupported` and stays out of
+`capabilities`. Where the build differs from the text above:
+
+- The index (H6, `TestExportIndexNotByPath`). Step 4 lists names with
+  `ls-files --cached`, and the unmerged and sparse checks need the real
+  index too. Pitwall copies `.git/index` through the git folder's handle,
+  without following a link or waiting on a FIFO, to its temp folder, and
+  every git reads the copy (`GIT_INDEX_FILE`), so a swap during the export
+  changes nothing. An index that is not a regular file is left out and
+  `read-tree HEAD` stands for it, so the export is unaffected. The patch's
+  `diff-tree` runs with no index at all: with one, git reads a file whose
+  entry looks clean from the work tree, by path, in place of HEAD's blob
+  (`TestExportDiffReadsNoWorkTree`).
+- Objects (README A1). `hash-object -w` and `write-tree` write through
+  git's object folder by path, which an agent can point elsewhere for the
+  whole export. Every git of the export runs with `GIT_OBJECT_DIRECTORY`
+  in the temp folder and the repo's objects as an alternate to read, so
+  the export writes no object in the repo or through a link from it
+  (`TestExportWritesNoRepoObjects`). Step 6's "blobs from step 4" are gone.
+- The bundle (`TestExportBundleIsHead`). `bundle create` names `HEAD` and
+  reads it itself, so its header's one ref must be H; another answers
+  `conflict`, as the last HEAD check does.
+- The base comes from a remote's refs only, the upstream included: a local
+  `main` or a local upstream is no base, since the receiving side cannot
+  fetch it.
+- A repo with `objects/info/alternates` answers `unsupported`, a deviation
+  from "Repository states": git reads that file wherever a link there
+  leads and quotes its lines, and the agent can write it.
+- Binary detection for `text=auto` follows git's `convert_is_binary` over
+  the whole file (a NUL, a lone CR, or more than one nonprintable byte per
+  128 printable ones), not "a NUL in the first 8000 bytes": that is
+  `buffer_is_binary`, which git uses for diffs. `TestExportEOLMatchesGitAdd`
+  compares against `git add -A`.
+- A changed file with more than one hard link answers `refused`, fs.md's
+  rule (README A6). An unchanged one is compared with HEAD's blob and not
+  sent.
+- The bundle streams through the capped writer; there is no bundle file.
+- `core.safecrlf` is not applied: where git add would stop on an
+  irreversible conversion, the export converts.
+- After the Codex review of the build: every git runs with
+  `GIT_NO_LAZY_FETCH=1`, so a promisor remote added after the runner's
+  config scan cannot start a fetch; a failing git's output goes to the
+  daemon's log, not the client, since it can quote files git read; the
+  alternates check runs through the common dir's handle before any git
+  runs (a file planted after that check is the same window as README A1);
+  and each git's output is read up to 64 MiB, past which the export
+  answers `tooLarge`.
+- Gitlinks keep HEAD's entry when the index no longer has them, a staged
+  submodule removal included (`TestExportStagedSubmoduleRemoval`), and a
+  file's executable bit and size come from the opened file's `fstat`, not
+  the `Lstat` before the open (`TestExportModeFromOpenedFile`).
+- Kept as designed, against two review findings: the end-of-line rule and
+  `core.filemode=false` read HEAD's entry, not the real index's, so a
+  change staged and then edited again can come out as git would store it
+  from HEAD; and a file whose bytes equal HEAD's blob is not converted
+  again, as `git add -A` leaves a file whose stat data is clean, though
+  git would renormalize one that was rewritten with the same bytes after
+  a `text` attribute was added.
+- `TestExportRoundTrip` checks the Linux tree ID in; the macOS and
+  Windows jobs that must match it do not exist yet. Its fixture has no
+  executable and no symlink, which Windows writes differently.
+- Not built: `TestExportCaseCollision` (it needs the macOS or Windows
+  job), `TestExportPinned` (the tab's walk is `webTrust`'s, tested in step
+  1), and a reader of `format: 2`, since pitwall reads no handoff while
+  `applyHandoff` stays refused. `TestExportCancel` cancels just before
+  `bundle create`, during the reads and with the private index made, 20
+  times each, not inside git's own run, and not B8's 200 failing and 200
+  cancelled.
+
 ## Response to the reviews
 
 ### Opus review (`eng-3894-opus-design-review.md`, at `37799600`)
