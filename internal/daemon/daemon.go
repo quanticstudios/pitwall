@@ -3832,15 +3832,7 @@ func (d *Daemon) snapshot() model.State {
 		}
 	}
 	s.Projects = slices.Clone(s.Projects)
-	s.Workspaces = slices.Clone(s.Workspaces)
-	for i := range s.Workspaces {
-		tabs := slices.Clone(s.Workspaces[i].Tabs)
-		for j := range tabs {
-			tabs[j].Layout = cloneNode(tabs[j].Layout)
-		}
-		s.Workspaces[i].Tabs = tabs
-		s.Workspaces[i].Council = s.Workspaces[i].Council.Clone()
-	}
+	s.Workspaces = cloneWorkspaces(s.Workspaces)
 	s.Panes = slices.Clone(s.Panes)
 	for i := range s.Panes {
 		p := &s.Panes[i]
@@ -3886,6 +3878,21 @@ func (d *Daemon) snapshot() model.State {
 	}
 	d.fillFaces(&s)
 	return s
+}
+
+// cloneWorkspaces is ws with its own tabs, layouts and councils, which the
+// daemon changes in place.
+func cloneWorkspaces(ws []model.Workspace) []model.Workspace {
+	ws = slices.Clone(ws)
+	for i := range ws {
+		tabs := slices.Clone(ws[i].Tabs)
+		for j := range tabs {
+			tabs[j].Layout = cloneNode(tabs[j].Layout)
+		}
+		ws[i].Tabs = tabs
+		ws[i].Council = ws[i].Council.Clone()
+	}
+	return ws
 }
 
 func cloneNode(n *layout.Node) *layout.Node {

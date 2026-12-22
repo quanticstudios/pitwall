@@ -54,6 +54,7 @@ takes `--dry-run`.
 - Fleet: `pitwall fleet notes` keeps a repository's known quirks, and every fleet worker's first prompt carries them. `pitwall fleet claim <name>` hands out numbers that parallel branches must not share, such as a protocol level, each to one caller. (ENG-4023)
 - Agents that another agent opens with `pitwall worktree new`, and automations, can no longer print secrets by accident: `env`, `printenv`, `ps aux`, `ps -ef`, `pgrep -a` and reads of `/proc/<pid>/environ` or `cmdline` get a deny that names what to run instead. Pushes still work, and a missing hook refuses nothing. It is on by default, `[agents] guard_secrets = false` turns it off, and every guarded tab has it. Run `pitwall hooks install` once for pi, omp and OpenCode. The full guard now also denies a push, merge or apply behind `env`, such as `env -u NAME git push`. (ENG-4022)
 - Fleet mode: when two workers of one orchestrator have commits that would conflict on merge, the orchestrator gets one line naming both, their tickets and the files, before any pull request opens. `[fleet] conflict_exclude` leaves files out, `CHANGELOG.md` by default, and `pitwall fleet ls` lists the overlaps. (ENG-4025)
+- Fleet: the fleet view and `pitwall fleet ls` read their own copy of each tab, so a tab whose title or split changes at that moment cannot give them a half-written one.
 
 ## v0.6.6
 

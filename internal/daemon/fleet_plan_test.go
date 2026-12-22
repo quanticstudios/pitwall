@@ -512,3 +512,18 @@ func TestGroupPRsApart(t *testing.T) {
 		t.Fatalf("the stack the budget left was not due: %d calls", calls)
 	}
 }
+
+// TestFleetStateOwnTabs: the fleet view reads its state without d.mu, so
+// the state must not share the tabs that retitle and splits change in place.
+func TestFleetStateOwnTabs(t *testing.T) {
+	s := fleetSettings()
+	d, _ := fleetDaemon(t, time.Now(), &s)
+	st := ctlHub{d}.FleetState()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i, w := range d.st.Workspaces {
+		if &w.Tabs[0] == &st.Workspaces[i].Tabs[0] || w.Tabs[0].Layout == st.Workspaces[i].Tabs[0].Layout {
+			t.Errorf("tab %s is shared with the daemon's state", w.ID)
+		}
+	}
+}
