@@ -153,6 +153,9 @@ At start, for each `removing` record:
   rename never happened. Back to `owned`.
 - Neither: the record turns `lost`. The sidebar's trash view lists it
   with its last known names, and nothing is deleted.
+- Either name cannot be opened (permission, a link, out of handles): the
+  record stays `removing`, the log says why, and the next start looks
+  again.
 
 A `purging` record goes back to the sweeper, which runs `RemoveAll` again.
 
@@ -175,7 +178,10 @@ back to opening it, which must still be exactly a folder.
   with its branch, removal time, purge date and size, the `lost` records,
   and the recovery refs, with "Empty now" and a delete action per ref.
 - Disk use. The sweeper measures each entry once a day through handles,
-  stopping at one million entries ("over 1,000,000 files"). Trashed
+  after checking it is the tree's ID, stopping at one million entries
+  ("over 1,000,000 files"). A walk that cannot read part of the entry
+  keeps the last good measure, and a `measuredAt` in the future does not
+  postpone the next one. Trashed
   trees use disk until the purge; the trash view's total is the number
   to look at.
 - A purge that fails part way leaves the record `purging`, and the entry

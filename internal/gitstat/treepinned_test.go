@@ -82,3 +82,69 @@ func TestReadTreeStatePinnedSameStat(t *testing.T) {
 		t.Fatalf("changed %q, want %q", st.Changed, want)
 	}
 }
+
+// TestReadTreeStatePinnedFileMode: with core.fileMode=false a file whose
+// executable bit alone changed is not listed, as git status says; with it
+// on, it is.
+func TestReadTreeStatePinnedFileMode(t *testing.T) {
+	for _, mode := range []string{"false", "true"} {
+		t.Run(mode, func(t *testing.T) {
+			p := newProbes(t)
+			root := pinRepo(t, p, "")
+			a := filepath.Join(root, "a.sh")
+			os.WriteFile(a, []byte("echo a\n"), 0o644)
+			mustPlain(t, root, "add", "a.sh")
+			mustPlain(t, root, "commit", "-q", "-m", "a")
+			mustPlain(t, root, "config", "core.fileMode", mode)
+			os.Chmod(a, 0o755)
+			top, r := pinnedRepo(t, root)
+			st, err := ReadTreeStatePinned(context.Background(), top, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := mode == "true"; slices.Contains(st.Changed, "a.sh") != want {
+				t.Fatalf("changed %q with core.fileMode=%s", st.Changed, mode)
+			}
+		})
+	}
+}
+
+// TestReadTreeStatePinnedEOL: a touched file checked out with CRLF that
+// git stores with LF, by an eol attribute or by core.autocrlf, is not
+// listed; a file git does not convert whose LFs became CRLFs is, and so is
+// one a filter would convert, which pitwall does not run (README B7).
+func TestReadTreeStatePinnedEOL(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	for name, text := range map[string]string{
+		".gitattributes": "attr.txt text eol=crlf\nplain.txt -text\nfilt.txt filter=probe text eol=crlf\n",
+		"attr.txt":       "one\ntwo\n", "auto.txt": "one\ntwo\n", "plain.txt": "one\ntwo\n", "filt.txt": "one\ntwo\n",
+	} {
+		os.WriteFile(filepath.Join(root, name), []byte(text), 0o644)
+	}
+	mustPlain(t, root, "add", ".")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	mustPlain(t, root, "config", "core.autocrlf", "true")
+	feat := filepath.Join(root, ".worktrees", "feat")
+	mustPlain(t, root, "worktree", "add", "-q", "-b", "feat", feat)
+	later := time.Now().Add(time.Hour)
+	for _, name := range []string{"attr.txt", "auto.txt", "filt.txt"} {
+		b, _ := os.ReadFile(filepath.Join(feat, name))
+		if string(b) != "one\r\ntwo\r\n" {
+			t.Fatalf("%s checked out as %q", name, b)
+		}
+		os.Chtimes(filepath.Join(feat, name), later, later)
+	}
+	os.WriteFile(filepath.Join(feat, "plain.txt"), []byte("one\r\ntwo\r\n"), 0o644)
+	top, r := pinnedRepo(t, feat)
+	st, err := ReadTreeStatePinned(context.Background(), top, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"filt.txt", "plain.txt"}; !slices.Equal(st.Changed, want) {
+		t.Fatalf("changed %q, want %q", st.Changed, want)
+	}
+	if ran := p.ran(); len(ran) > 0 {
+		t.Fatalf("ran %v", ran)
+	}
+}
