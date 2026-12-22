@@ -39,6 +39,8 @@ takes `--dry-run`.
 - Named agents: the reviewer prefers Astra, then Neon. Astra reviews at `medium`, and Neon still reviews what Astra or Sol wrote, since a reviewer comes from another family than the author.
 - Chats, the phone app and the phone page name the `opus` and `sonnet` aliases Opus 5.6 and Sonnet 5.6, and Flow prices both models.
 
+- Phone: a council seat's prompt answers from Needs you without the desktop. agy's folder trust shows Trust and Don't trust, a question shows its options and a permission prompt pitwall can read shows Deny and Allow. A prompt that still needs the desktop says to start pitwall there, where it waits in its tab. (ENG-4002)
+
 ## v0.6.6
 
 - Approval cards show every option the agent's prompt offers, with the URL or file it asks about: Antigravity's six URL choices, its Persist to settings.json rows, Claude's and Codex's extra rows and ACP's options. Number keys 1 to 9 and clicks pick them.

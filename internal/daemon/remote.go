@@ -1093,7 +1093,7 @@ func (d *Daemon) phoneOpenDesktop(pane string) error {
 		return errors.New("that tab is no longer open")
 	}
 	if !shown {
-		return errors.New("open pitwall on the desktop to answer this prompt")
+		return errors.New("no pitwall window is open on that computer; start pitwall there and this prompt waits in its tab")
 	}
 	return d.focusSession(proto.FocusSession{WorkspaceID: workspace, Pane: pane})
 }

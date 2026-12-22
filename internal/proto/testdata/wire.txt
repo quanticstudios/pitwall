@@ -1,4 +1,4 @@
-18.154
+18.155
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -33,7 +33,7 @@ model.FleetWait{Task string; Until model.WaitUntil}
 model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title string; Waits bool; OpenedAt time.Time}
 model.Headline{Turn string; Text string}
 model.Inbox{Items []model.InboxItem; Moving int}
-model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string}
+model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string; Answer bool}
 model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Face *model.AgentFace; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff; PendingAdvance *model.StageAdvance}
 model.LimitResume{PaneID string; SessionID string; Provider model.Provider; Turn time.Time; Since time.Time; Resets time.Time; Message string; Pending bool; Drafting bool}
 model.LoadUser{Kind model.LoadUserKind; Name string; Agent string; WorkspaceID string; PaneID string; CPUPct float64; MemBytes uint64}

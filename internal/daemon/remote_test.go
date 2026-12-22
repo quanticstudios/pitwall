@@ -1186,8 +1186,8 @@ func TestPhoneOpenDesktop(t *testing.T) {
 	if code, _ := do("POST", "/api/open", `{"pane":"missing"}`); code != 409 {
 		t.Fatalf("closed pane: %d", code)
 	}
-	if code, _ := do("POST", "/api/open", `{"pane":"a"}`); code != 409 {
-		t.Fatalf("no window: %d", code)
+	if code, body := do("POST", "/api/open", `{"pane":"a"}`); code != 409 || !strings.Contains(body, "start pitwall there and this prompt waits in its tab") {
+		t.Fatalf("no window: %d %s", code, body)
 	}
 	d.mu.Lock()
 	c := &client{session: "s", moves: true, wake: make(chan struct{}, 1)}
@@ -1487,5 +1487,66 @@ func TestPhonePressAlwaysAllow(t *testing.T) {
 	code, _ := do("POST", "/api/press", fmt.Sprintf(`{"pane":"a","at":"%d","label":%q}`, noAlwaysAt, agent.AllowAlways))
 	if code != http.StatusConflict || f.pane(0).got() != "" {
 		t.Fatalf("no-always press: status %d, sent %q, want 409 and nothing sent", code, f.pane(0).got())
+	}
+}
+
+// TestPhoneSeatAnswers answers a council seat's prompts through the phone
+// page with no desktop window: a seat is a pane of the tab that is not the
+// tab's own, so the tab's Allow and question do not reach it. Its approval
+// is marked answerable once the daemon reads its prompt, and its agy
+// folder-trust question takes the Trust and Don't trust its screen offers.
+func TestPhoneSeatAnswers(t *testing.T) {
+	d, f, do := remoteDaemon(t)
+	d.mu.Lock()
+	d.st.Workspaces[0].Council = &model.Council{Seats: []model.CouncilSeat{{Pane: "b"}, {Pane: "c"}}}
+	d.changed()
+	d.mu.Unlock()
+	at := setForm(t, d, f, 1, "b", model.Activity{State: model.StatePendingApproval, Detail: "x"},
+		"Would you like to run the following command?", "› 1. Yes, proceed (y)", "  2. Yes, and don't ask again for this command (a)", "  3. No, and tell Codex what to do differently (esc)", "Press enter to confirm or esc to cancel")
+	seatItem := func(pane string) model.InboxItem {
+		t.Helper()
+		tabs := d.phoneTabs()
+		if len(tabs) != 1 || tabs[0].Pane != "a" {
+			t.Fatalf("tabs %+v", tabs)
+		}
+		for _, it := range tabs[0].Inbox {
+			if it.PaneID == pane {
+				return it
+			}
+		}
+		t.Fatalf("no inbox item for %s in %+v", pane, tabs[0].Inbox)
+		return model.InboxItem{}
+	}
+	if it := seatItem("b"); it.Kind != model.InboxApproval || !it.Answer || it.At != at {
+		t.Fatalf("seat approval %+v", it)
+	}
+	if it := seatItem("c"); it.Answer {
+		t.Fatalf("pi's approval, which pitwall cannot answer, is marked answerable: %+v", it)
+	}
+	if code, body := do("POST", "/api/answer", fmt.Sprintf(`{"pane":"b","at":"%d","allow":true}`, at)); code != 200 {
+		t.Fatalf("allow on the seat: %d %s", code, body)
+	}
+	if got := gotAfter(t, f.pane(1), 0, 1); got != "y" {
+		t.Fatalf("allow sent %q", got)
+	}
+
+	// The seat is agy, on its folder-trust question.
+	trust := strings.Split(loadAgentScreen(t, "popups/agy-trust-folder-1-6-1.txt"), "\n")
+	at = setForm(t, d, f, 1, "b", model.Activity{State: model.StateAwaitingInput}, trust...)
+	d.mu.Lock()
+	d.st.Activities[d.activityIndex("b")].Provider = model.ProviderAntigravity
+	d.mu.Unlock()
+	d.checkForms()
+	d.mu.Lock()
+	d.changed()
+	d.mu.Unlock()
+	if it := seatItem("b"); it.Kind != model.InboxQuestion || !slices.Equal(it.Answers, []string{agent.Trust, agent.DontTrust}) || it.At != at {
+		t.Fatalf("seat trust %+v", it)
+	}
+	if code, body := do("POST", "/api/press", fmt.Sprintf(`{"pane":"b","at":"%d","label":%q}`, at, agent.Trust)); code != 200 {
+		t.Fatalf("trust on the seat: %d %s", code, body)
+	}
+	if got := gotAfter(t, f.pane(1), 0, 1); got != "\r" {
+		t.Fatalf("trust sent %q", got)
 	}
 }

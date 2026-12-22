@@ -22,6 +22,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -44,6 +45,7 @@ type triageView struct {
 // triageCard is one card's widgets and drag.
 type triageCard struct {
 	open, openBtn, later, deny, allow, undo, why, refresh widget.Clickable
+	options                                               [maxDockOptions]widget.Clickable // a seat's answers
 	explained                                             bool
 	request                                               string
 	drag                                                  swipe
@@ -591,7 +593,15 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		v.cards[it.key()] = c
 	}
 	c.request = key
+	request := dockRow{m: it.Machine, t: t}
+	if items := phone.TabItems(t); len(items) > 0 {
+		request.it = items[0]
+	}
 	act := func(allow bool) {
+		if seatApproval(request) {
+			a.dockAnswer(request, map[bool]int{true: -1, false: -2}[allow])
+			return
+		}
 		c.sent = true
 		if r := approval(t); r != nil {
 			id, decision := r.ID, map[bool]string{true: "allow", false: "deny"}[allow]
@@ -606,18 +616,27 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		}
 		a.answerRow(sidebar.Answer{PaneID: phone.NS(it.Machine.ID, t.Pane), At: t.At, Allow: allow})
 	}
-	request := dockRow{m: it.Machine, t: t}
-	if items := phone.TabItems(t); len(items) > 0 {
-		request.it = items[0]
-	}
 	open := func() { a.openRequest(request) }
-	answerable := it.Group == needsYou && allowable(t)
+	answerable := it.Group == needsYou && (allowable(t) || seatApproval(request))
+	var seatOpts []agent.QuestionOption
+	if it.Group == needsYou && request.seat() {
+		seatOpts = dockOptions(request)
+	}
 	live := !c.sent && !a.dock.busy[request.key()]
 	if lk := a.links[it.Machine.ID]; lk == nil || !lk.online {
 		live = false
 	}
 	// why: a tap on a button inside the card reaches the card's own Clickable too.
 	denied, allowed := c.deny.Clicked(gtx), c.allow.Clicked(gtx)
+	picked := false
+	for i := range seatOpts {
+		if c.options[i].Clicked(gtx) {
+			picked = true
+			if live {
+				a.dockAnswer(request, i)
+			}
+		}
+	}
 	laterTap, openBtnTap := c.later.Clicked(gtx), c.openBtn.Clicked(gtx)
 	undo, why, refresh := c.undo.Clicked(gtx), c.why.Clicked(gtx), c.refresh.Clicked(gtx)
 	if why {
@@ -636,7 +655,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	if openBtnTap {
 		defer open()
 	}
-	if c.open.Clicked(gtx) && !denied && !allowed && !laterTap && !openBtnTap && !undo && !why && !refresh {
+	if c.open.Clicked(gtx) && !denied && !allowed && !picked && !laterTap && !openBtnTap && !undo && !why && !refresh {
 		defer open()
 	}
 	if undo && it.Group == deferred {
@@ -648,7 +667,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	}
 	swipes := it.Group == needsYou
 	canAllow := answerable && live
-	if swipes && !denied && !allowed && !laterTap && !openBtnTap && !why && !refresh {
+	if swipes && !denied && !allowed && !picked && !laterTap && !openBtnTap && !why && !refresh {
 		switch c.drag.update(gtx, c, gtx.Constraints.Max.X) {
 		case 1:
 			if canAllow {
@@ -727,6 +746,20 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 						)
 					})
 				}))
+			} else if len(seatOpts) > 0 {
+				for i, o := range seatOpts {
+					top := unit.Dp(8)
+					if i == 0 {
+						top = 12
+					}
+					rows = append(rows, layout.Rigid(func(gtx C) D {
+						return layout.Inset{Top: top}.Layout(gtx, func(gtx C) D {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							name, _ := model.Recommended(o.Label)
+							return pillButton(gtx, th, &c.options[i], th.SurfaceElevated, th.Fg, name, false, live)
+						})
+					}))
+				}
 			} else if swipes {
 				rows = append(rows, layout.Rigid(func(gtx C) D {
 					return layout.Inset{Top: 12}.Layout(gtx, func(gtx C) D {

@@ -333,3 +333,113 @@ func TestHomeListShowsAgentStatesWithoutFleetRow(t *testing.T) {
 		t.Errorf("needs-you badge = %d, want 1", a.needsYouCount())
 	}
 }
+
+// TestMobileSeatRequests answers a council seat's prompts, on a pane that
+// is not the tab's chat, without the desktop: its folder-trust question
+// through the offers its screen shows, and its approval with Allow and
+// Deny once the daemon confirmed it. A seat's prompt the daemon cannot
+// answer still opens on the desktop.
+func TestMobileSeatRequests(t *testing.T) {
+	a, _, _ := feedApp(t)
+	output := make(chan string, 4)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Pane, At, Label string }
+		json.NewDecoder(r.Body).Decode(&req)
+		output <- r.URL.Path + "/" + req.Pane + "/" + req.At + "/" + req.Label
+		w.Write([]byte("{}"))
+	}))
+	defer s.Close()
+	a.fleet.Client("d").Server = s.URL + "/"
+	tab := a.fleet.TabsOf("d")[0]
+	tab.Pane, tab.At, tab.State, tab.Answer, tab.Question, tab.Requests = "chat", 5, "working", false, nil, nil
+	tab.Inbox = []model.InboxItem{
+		{Kind: model.InboxQuestion, PaneID: "seat", At: 10, Text: "Trust this folder?", Answers: []string{"Trust", "Don't trust"}},
+		{Kind: model.InboxApproval, PaneID: "seat2", At: 20, Text: "wants to run ls", Answer: true},
+		{Kind: model.InboxApproval, PaneID: "seat3", At: 30, Text: "wants to run rm"},
+	}
+	a.fleet.Set("d", []remote.Tab{tab})
+	a.refresh()
+	rows := a.dockRows()
+	if len(rows) < 3 {
+		t.Fatalf("rows %d", len(rows))
+	}
+	trust, approve, other := rows[0], rows[1], rows[2]
+	if trust.desktop() || approve.desktop() || !other.desktop() {
+		t.Fatalf("desktop: trust %t, approval %t, unconfirmed %t", trust.desktop(), approve.desktop(), other.desktop())
+	}
+	if opts := dockOptions(trust); len(opts) != 2 || opts[1].Label != "Don't trust" {
+		t.Fatalf("trust options %+v", opts)
+	}
+	if !seatApproval(approve) || seatApproval(other) {
+		t.Fatal("only the confirmed seat approval takes Allow and Deny")
+	}
+	wait := func(want string) {
+		t.Helper()
+		select {
+		case f := <-a.ui:
+			f()
+		case <-time.After(3 * time.Second):
+			t.Fatal("no response")
+		}
+		if got := <-output; got != want {
+			t.Fatalf("sent %s, want %s", got, want)
+		}
+	}
+	a.dockAnswer(trust, 1)
+	wait("/api/press/seat/10/Don't trust")
+	a.dockAnswer(approve, -1)
+	wait("/api/answer/seat2/20/")
+	a.dockAnswer(other, -1)
+	if len(a.dock.busy) != 0 {
+		t.Fatal("an unconfirmed seat approval was answered")
+	}
+	a.openRequest(other)
+	wait("/api/open/seat3//")
+}
+
+// TestFeedSeatTrust shows a council seat's folder-trust question on the
+// Agents feed with its own answers, not as a desktop-only card, and a tap
+// on Trust presses it on the seat's pane.
+func TestFeedSeatTrust(t *testing.T) {
+	a, r, frame := feedApp(t)
+	a.fleet.Set("b", nil)
+	output := make(chan string, 2)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ Pane, At, Label string }
+		json.NewDecoder(r.Body).Decode(&req)
+		output <- r.URL.Path + "/" + req.Pane + "/" + req.At + "/" + req.Label
+		w.Write([]byte("{}"))
+	}))
+	defer s.Close()
+	a.fleet.Client("d").Server = s.URL + "/"
+	tab := a.fleet.TabsOf("d")[0]
+	tab.Pane, tab.At, tab.State, tab.Answer, tab.Question, tab.Requests = "chat", 5, "working", false, nil, nil
+	tab.Inbox = []model.InboxItem{{Kind: model.InboxQuestion, PaneID: "seat", At: 10, Text: "Trust this folder?", Answers: []string{"Trust", "Don't trust"}}}
+	a.fleet.Set("d", []remote.Tab{tab})
+	a.refresh()
+	frame()
+	frame()
+	var labels []string
+	for _, n := range r.AppendSemantics(nil) {
+		labels = append(labels, n.Desc.Label)
+	}
+	all := strings.Join(labels, "|")
+	if !slices.Contains(labels, "Trust") || !slices.Contains(labels, "Don't trust") || strings.Contains(all, "On desktop") {
+		t.Fatalf("feed labels %q", labels)
+	}
+	var c *triageCard
+	for _, card := range a.triage.cards {
+		c = card
+	}
+	c.options[0].Click()
+	frame()
+	select {
+	case f := <-a.ui:
+		f()
+	case <-time.After(3 * time.Second):
+		t.Fatal("no press")
+	}
+	if got := <-output; got != "/api/press/seat/10/Trust" {
+		t.Fatalf("sent %s", got)
+	}
+}

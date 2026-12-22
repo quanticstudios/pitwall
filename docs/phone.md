@@ -503,6 +503,14 @@ defer it. The phone remembers that choice across restarts and leaves the tab
 out of the active count. Tap **Undo** under **Later** to restore it. A new
 request restores it automatically.
 
+A prompt on a pane that is not the tab's own, such as a council seat's,
+answers from its card too: agy's folder trust shows **Trust** and **Don't
+trust**, a question its options, and a permission prompt **Deny** and
+**Allow** once pitwall has read it on the seat's screen. Any other prompt
+there reads **On desktop** and **Open** brings the tab up in the pitwall
+window; with no window open, start pitwall on that computer and the prompt
+waits in its tab.
+
 <img src="media/phone-app-agents.webp" alt="The Android app's Agents screen: large Agents title over main and 2 need you, a Needs you section with arke (Later, Why?, Open) and billing (Deny and Allow), Blocked with since-you-left, Working, a floating Start an agent bar and the Tabs, Agents and Usage bottom bar" width="300">
 
 | Where you are            | Back                                         |
