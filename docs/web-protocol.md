@@ -1548,7 +1548,11 @@ After the merge, pitwall:
 1. Asks `gh pr view <number> --repo <owner/name> --json
    state,headRefName,headRefOid,isCrossRepository`. A pull request still
    open was only queued; it keeps the branch. One from a fork keeps it
-   too: the branch is the contributor's.
+   too: the branch is the contributor's. It keeps the branch while
+   another tab is on it, in the same folder or in another clone of the
+   repository, since that tab's next push would recreate it with no pull
+   request, and while `git rev-list --count <expectedHead>..<branch>` in
+   the tab's repo is above 0, since those commits are in no pull request.
 2. Takes the remote whose one push URL is `<owner/name>` on GitHub, and
    keeps the branch when it is that repository's default branch, `main`
    or `master`.
@@ -1578,7 +1582,7 @@ pitwall cannot say. The answer has exactly one of:
 | Key | Means |
 | --- | --- |
 | `branchDeleted: true` | the remote has no such branch now: this push deleted it, or GitHub did first |
-| `branchKept: "<why>"` | the branch is on the remote, and pitwall did not delete it: `queued` (with `merged: false`), `fork`, `default branch`, `base of open pull requests: #12, #14`, `head of open pull requests: #15`, `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL: ...`, `cancelled`, `unexpected answer from gh`, or git's words |
+| `branchKept: "<why>"` | the branch is on the remote, and pitwall did not delete it: `queued` (with `merged: false`), `fork`, `on in other tabs: review`, `commits past the merged head: 2`, `default branch`, `base of open pull requests: #12, #14`, `head of open pull requests: #15`, `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL: ...`, `cancelled`, `unexpected answer from gh`, or git's words |
 | `branchUnknown: "<why>"` | the push, or the `git ls-remote` after it, failed, so pitwall cannot say; check on GitHub or send the request again |
 
 The request can be sent again. A pull request already merged at

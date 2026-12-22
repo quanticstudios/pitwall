@@ -117,7 +117,7 @@ happens to the branch, and exactly one of:
 | Field | Means |
 | --- | --- |
 | `branchDeleted: true` | the remote has no such branch now |
-| `branchKept: "<why>"` | the branch is on the remote and pitwall did not delete it: `queued`, `fork`, `default branch`, `base of open pull requests` (with numbers), `head of open pull requests` (with numbers), `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL`, `cancelled`, or git's own words |
+| `branchKept: "<why>"` | the branch is on the remote and pitwall did not delete it: `queued`, `fork`, `on in other tabs` (with names), `commits past the merged head` (with the count), `default branch`, `base of open pull requests` (with numbers), `head of open pull requests` (with numbers), `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL`, `cancelled`, or git's own words |
 | `branchUnknown: "<why>"` | the push or the follow-up `ls-remote` failed, so pitwall cannot say; the person checks on GitHub or repeats the request |
 
 A failure before the merge (`gh pr merge` refused, the head moved) is an

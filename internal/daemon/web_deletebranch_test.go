@@ -231,6 +231,40 @@ func TestDeleteBranchSharedHead(t *testing.T) {
 	}
 }
 
+// TestDeleteBranchOtherTab: another tab on the branch, in the same folder
+// or in another clone of the repository, keeps it, since that tab's next
+// push would recreate it with no pull request; a tab on another branch
+// does not.
+func TestDeleteBranchOtherTab(t *testing.T) {
+	x := newDelRepo(t)
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Name: "review", NameSet: true, Path: x.dir, Branch: "fix"})
+	data, err := x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: review")
+
+	x = newDelRepo(t)
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "clone", Path: t.TempDir(), Branch: "fix"})
+	x.h.d.st.PRs["v"] = model.PR{Number: 9, URL: "https://github.com/o/a/pull/9"}
+	data, err = x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: clone")
+
+	x = newDelRepo(t)
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Path: x.dir, Branch: "main"})
+	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
+		t.Fatalf("a tab on another branch: %v, %v; want deleted", data, err)
+	}
+}
+
+// TestDeleteBranchCommitsPastHead: the tab's branch has commits past the
+// merged head, which the pull request does not have, so deleting the
+// branch would leave them looking merged; it is kept.
+func TestDeleteBranchCommitsPastHead(t *testing.T) {
+	x := newDelRepo(t)
+	gitIn(t, x.dir, "commit", "-q", "--allow-empty", "-m", "after")
+	gitIn(t, x.dir, "commit", "-q", "--allow-empty", "-m", "after again")
+	data, err := x.merge(context.Background(), nil)
+	x.wantKept(data, err, "commits past the merged head: 2")
+}
+
 // TestDeleteBranchAlreadyGone: GitHub deleted the branch before the push;
 // the lease is rejected and the answer is deleted, not moved (R10).
 func TestDeleteBranchAlreadyGone(t *testing.T) {
