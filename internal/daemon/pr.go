@@ -42,6 +42,7 @@ type prPoll struct {
 	groupPause time.Time
 	common     map[string]commonDirSeen // repo toplevel: git common dir lookup
 	gates      map[string]*mergeGate    // tab: its Merge when green
+	merging    int                      // merges it started that still run
 }
 
 // prRed remembers the pull request and pane that received failed checks,

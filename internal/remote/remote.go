@@ -46,7 +46,8 @@ type Device struct {
 	Name      string
 	Hash      string // hex SHA-256 of the token's secret; the token is not kept
 	Paired    time.Time
-	Tailscale bool `json:"-"` // authenticated by Tailscale WhoIs rather than a pairing token
+	InPane    bool `json:",omitempty"` // paired from inside a pitwall tab, where an agent could have done it
+	Tailscale bool `json:"-"`          // authenticated by Tailscale WhoIs rather than a pairing token
 }
 
 // pairing is pair.json: a code not yet used.
@@ -54,6 +55,7 @@ type pairing struct {
 	Hash    string // hex SHA-256 of the code
 	Name    string // the device it pairs
 	Expires time.Time
+	InPane  bool `json:",omitempty"`
 }
 
 var (
@@ -121,7 +123,7 @@ func Pair(dir, name string, now time.Time) (code string, err error) {
 		name = fmt.Sprintf("%s %d", base, i)
 	}
 	code = base32.StdEncoding.EncodeToString(random(15))
-	return code, writeJSON(filepath.Join(dir, "pair.json"), pairing{Hash: hash(code), Name: name, Expires: now.Add(PairTTL)})
+	return code, writeJSON(filepath.Join(dir, "pair.json"), pairing{Hash: hash(code), Name: name, Expires: now.Add(PairTTL), InPane: os.Getenv("PITWALL_PANE") != ""})
 }
 
 // PairName is the name of the device the pending pairing pairs, "" when
@@ -153,7 +155,7 @@ func redeem(dir, code string, now time.Time) (string, Device, error) {
 		return "", Device{}, errBadCode
 	}
 	secret := base64.RawURLEncoding.EncodeToString(random(32))
-	d := Device{ID: hex.EncodeToString(random(8)), Name: p.Name, Hash: hash(secret), Paired: now}
+	d := Device{ID: hex.EncodeToString(random(8)), Name: p.Name, Hash: hash(secret), Paired: now, InPane: p.InPane}
 	if err := writeJSON(filepath.Join(dir, "devices", d.ID+".json"), d); err != nil {
 		return "", Device{}, err
 	}

@@ -906,7 +906,8 @@ more, then runs `gh pr merge` with `merge_method` and
 that last answer is not settled, such as a check that started again, it asks
 again after a minute, then less often, up to every 30 minutes. If the answer
 is a plain no, such as an unresolved thread, it asks again when the polled
-pull request changes or a `gh` command ends in the tab. After you resolve a
+pull request or your `[git]` settings change, or a `gh` command ends in the
+tab. After you resolve a
 thread in the browser, turn the switch off and on to have it look at once.
 
 A new commit keeps the switch on and waits for that commit's checks.
@@ -917,7 +918,10 @@ closes, its base branch changes, or the tab moves to another branch.
 
 Only you can turn it on, from a pitwall window or your phone. The daemon
 refuses the CLI, and any window started from a pane, a chat or an agent, so
-start the window from your desktop. Anyone can turn it off. Like the guard,
+start the window from your desktop. A phone counts once you pair it from
+Settings, Phone, or with `pitwall remote pair` in a terminal outside pitwall:
+one paired from a pane, or let in by its Tailscale login alone, can only turn
+it off. Anyone can turn it off. Like the guard,
 this is a seatbelt and not a sandbox: an agent runs as your user, so one
 that sets out to can leave its process tree or run `gh pr merge` itself.
 
@@ -928,7 +932,10 @@ requests, or set `merge_bypass_approval = true` under `[git]`. It applies to
 every tab whose switch is on. When a missing approval is all that blocks the
 merge, pitwall adds `--admin`. It first checks every other rule of the base
 branch itself, and waits at one it does not know. A failed, missing or
-running check is never bypassed. Leave it off where someone else has to
+running check in that last answer is never bypassed. GitHub has no way to
+bypass only the approval, so a check that restarts, or a review that asks for
+changes, in the moment between that answer and the merge does not stop it.
+Leave it off where someone else has to
 review your code.
 
 Two more entries hand the pull request's problems to the tab's agent.

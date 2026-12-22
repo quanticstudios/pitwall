@@ -14,8 +14,8 @@ import (
 // is refused.
 //
 // why: like the guard, a seatbelt and not a sandbox. An agent runs as the
-// user, so one set on it can still leave its process tree, pair itself as a
-// phone, or call gh itself.
+// user, so one set on it can still leave its process tree, write a paired
+// device's file, or call gh itself.
 func (d *Daemon) notUser(kind string, pid int) string {
 	if kind != "gui" {
 		return "only a pitwall window or your phone can do that"

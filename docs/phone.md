@@ -654,7 +654,8 @@ A tab with an open pull request has Merge when green there too, in the app
 and under ⋯ on the page, with what it waits for or why it turned off. It is
 the switch of the tab's menu on the computer
 ([usage](usage.md)), sent as `POST /api/merge-when-green`
-with `{"tab": "<id>", "on": true}`.
+with `{"tab": "<id>", "on": true}`. Turning it on takes a phone paired from
+Settings, Phone or from a terminal outside pitwall.
 
 A daemon older than the app shows neither the +, the menu, the Screen
 button nor Stop. Any other call it does not know says "Update pitwall on

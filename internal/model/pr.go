@@ -77,10 +77,12 @@ type AutoMerge struct {
 	On bool
 	// Number, Branch and Base are what the user turned it on for; another
 	// pull request, branch or base branch turns it off.
+	Repo         string // owner/name
 	Number       int
 	Branch, Base string
-	// Tried is the head commit a merge was last tried at. It is saved
-	// before the merge runs, so no commit is tried twice.
+	// Tried are the head commits a merge was tried at, a space between
+	// them. A commit is saved here before its merge runs, so none is tried
+	// twice.
 	Tried string
 	// Why is what it waits for while On, and while off why pitwall turned it
 	// off, "" when the user did or the pull request merged.

@@ -28,6 +28,8 @@ import (
 type mergeGate struct {
 	pr      model.PR
 	updated string
+	method  string // [git] merge_method and merge_bypass_approval then
+	bypass  bool
 	asked   int       // fresh checks for this polled answer
 	next    time.Time // zero: not before the polled answer changes
 	busy    bool      // a fresh check or merge runs
@@ -63,7 +65,7 @@ func (d *Daemon) setMergeWhenGreen(m proto.MergeWhenGreen) error {
 		return errors.New("merge when green: GitHub has not said where the pull request merges; try again in a minute")
 	}
 	log.Printf("tab %s: merge when green on for #%d into %s", w.ID, pr.Number, pr.Base)
-	w.AutoMerge = model.AutoMerge{On: true, Number: pr.Number, Branch: w.Branch, Base: pr.Base, Why: "waiting for the next check"}
+	w.AutoMerge = model.AutoMerge{On: true, Repo: urlRepo(pr.URL), Number: pr.Number, Branch: w.Branch, Base: pr.Base, Why: "waiting for the next check"}
 	if g := d.prs.gates[w.ID]; g != nil {
 		g.asked = 0
 	}
@@ -80,7 +82,11 @@ func (d *Daemon) setMergeWhenGreen(m proto.MergeWhenGreen) error {
 func polledMerge(am model.AutoMerge, pr model.PR, bypass bool) (model.AutoMerge, bool) {
 	off := func(why string) (model.AutoMerge, bool) { return model.AutoMerge{Why: why}, false }
 	wait := func(why string) (model.AutoMerge, bool) { am.Why = why; return am, false }
-	switch {
+	switch repo := urlRepo(pr.URL); {
+	case repo == "":
+		return wait("waiting for GitHub")
+	case repo != am.Repo:
+		return off("the tab is in " + repo + " now, not " + am.Repo)
 	case pr.Number != am.Number:
 		return off(fmt.Sprintf("the branch has pull request #%d now, not #%d", pr.Number, am.Number))
 	case pr.State == model.PRMerged:
@@ -91,7 +97,7 @@ func polledMerge(am model.AutoMerge, pr model.PR, bypass bool) (model.AutoMerge,
 		return off("the base branch changed from " + am.Base + " to " + pr.Base)
 	case pr.Head == "":
 		return wait("waiting for GitHub")
-	case pr.Head == am.Tried:
+	case strings.Contains(am.Tried, pr.Head):
 		return wait("already tried " + shortSHA(pr.Head) + "; waits for a new commit")
 	case pr.Draft:
 		return wait("draft")
@@ -170,8 +176,8 @@ func (d *Daemon) mergeGreens(ctx context.Context, now time.Time) {
 			}
 		}
 		if ready {
-			if g.updated != seen.updated || !reflect.DeepEqual(g.pr, *seen.pr) {
-				g.pr, g.updated, g.asked = *seen.pr, seen.updated, 0
+			if g.updated != seen.updated || g.method != s.MergeMethod || g.bypass != s.MergeBypassApproval || !reflect.DeepEqual(g.pr, *seen.pr) {
+				g.pr, g.updated, g.method, g.bypass, g.asked = *seen.pr, seen.updated, s.MergeMethod, s.MergeBypassApproval, 0
 			}
 			if g.asked == 0 || !g.next.IsZero() && !now.Before(g.next) {
 				g.busy, g.next = true, time.Time{}
@@ -213,7 +219,6 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 		}
 		d.mu.Unlock()
 	}()
-	repo := urlRepo(pr.URL)
 	next, admin, unsettled := am, false, false
 	cfg, badConfig := mergeConfig()
 	method := cmp.Or(cfg.MergeMethod, config.DefaultMergeMethod)
@@ -232,7 +237,7 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 			next = model.AutoMerge{Why: "the tab moved from " + am.Branch + " to " + branch}
 			return
 		}
-		v, err := forge.ReadMerge(func(args ...string) ([]byte, error) { return d.o.GH(ctx, dir, args...) }, repo, pr.Number, pr.Head)
+		v, err := forge.ReadMerge(func(args ...string) ([]byte, error) { return d.o.GH(ctx, dir, args...) }, am.Repo, pr.Number, pr.Head)
 		switch {
 		case err != nil:
 			log.Printf("merge when green: #%d: %q", pr.Number, logs.Redact(err.Error()))
@@ -265,20 +270,35 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 		return
 	}
 	tried := am
-	tried.Tried, tried.Why = pr.Head, "merging "+shortSHA(pr.Head)
+	tried.Tried, tried.Why = strings.TrimSpace(am.Tried+" "+pr.Head), "merging "+shortSHA(pr.Head)
 	w.AutoMerge = tried
+	d.prs.merging++
 	d.changed()
 	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		d.prs.merging--
+		d.mu.Unlock()
+	}()
 	// why: on disk before the merge, so a daemon that dies during it does
 	// not try the same commit again.
-	if err := d.saveState(false); err != nil {
-		d.mu.Lock()
+	saveErr := d.saveState(false)
+	d.mu.Lock()
+	// Asked again: the user may have turned it off, or closed the tab, meanwhile.
+	w = d.workspace(id)
+	merge := saveErr == nil && !d.closing && !d.frozen && w != nil && w.AutoMerge == tried && w.Branch == am.Branch
+	switch {
+	case saveErr != nil:
 		settle(tried, model.AutoMerge{Why: "pitwall could not save its state, so it did not merge"})
-		d.mu.Unlock()
+	case !merge:
+		settle(tried, am) // nothing was tried
+	}
+	d.mu.Unlock()
+	if !merge {
 		return
 	}
 
-	args := []string{"pr", "merge", fmt.Sprint(pr.Number), "--repo", repo, "--" + method, "--match-head-commit", pr.Head}
+	args := []string{"pr", "merge", fmt.Sprint(pr.Number), "--repo", am.Repo, "--" + method, "--match-head-commit", pr.Head}
 	if admin {
 		args = append(args, "--admin")
 	}
@@ -301,6 +321,15 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 		settle(tried, model.AutoMerge{Why: refusal(err)})
 	}
 	d.pokePR(id)
+}
+
+// mergeRunning is why the daemon may not hand over now: the merge's outcome
+// would be lost with this process. Callers hold d.mu.
+func (d *Daemon) mergeRunning() error {
+	if d.prs.merging > 0 {
+		return errors.New("a pull request is being merged; try again when it is done")
+	}
+	return nil
 }
 
 // errUnsettled has forge.Next space the fresh checks out as it does polls

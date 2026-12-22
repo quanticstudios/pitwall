@@ -363,15 +363,16 @@ func TestMergeWhenGreenTurnsOff(t *testing.T) {
 		why   string
 		calls []string
 	}{
-		"closed":        {func(h *greenHub) { h.pr.State = model.PRClosed }, "the pull request was closed", nil},
-		"merged":        {func(h *greenHub) { h.pr.State = model.PRMerged }, "", nil},
-		"base":          {func(h *greenHub) { h.pr.Base = "dev" }, "the base branch changed from main to dev", nil},
-		"another PR":    {func(h *greenHub) { h.pr.Number = 10 }, "the branch has pull request #10 now, not #9", nil},
-		"branch":        {func(h *greenHub) { h.d.st.Workspaces[0].Branch = "other" }, "the tab moved from fix to other", nil},
-		"branch, fresh": {func(h *greenHub) { h.branch = "other" }, "the tab moved from fix to other", nil},
-		"closed, fresh": {func(h *greenHub) { h.edits = []string{`"OPEN"`, `"CLOSED"`} }, "the pull request was closed", []string{"read"}},
-		"merged, fresh": {func(h *greenHub) { h.edits = []string{`"OPEN"`, `"MERGED"`} }, "", []string{"read"}},
-		"base, fresh":   {func(h *greenHub) { h.edits = []string{`"baseRefName":"main"`, `"baseRefName":"dev"`} }, "the base branch changed from main to dev", []string{"read"}},
+		"closed":             {func(h *greenHub) { h.pr.State = model.PRClosed }, "the pull request was closed", nil},
+		"merged":             {func(h *greenHub) { h.pr.State = model.PRMerged }, "", nil},
+		"base":               {func(h *greenHub) { h.pr.Base = "dev" }, "the base branch changed from main to dev", nil},
+		"another PR":         {func(h *greenHub) { h.pr.Number = 10 }, "the branch has pull request #10 now, not #9", nil},
+		"another repository": {func(h *greenHub) { h.pr.URL = "https://github.com/o/other/pull/9" }, "the tab is in o/other now, not o/r", nil},
+		"branch":             {func(h *greenHub) { h.d.st.Workspaces[0].Branch = "other" }, "the tab moved from fix to other", nil},
+		"branch, fresh":      {func(h *greenHub) { h.branch = "other" }, "the tab moved from fix to other", nil},
+		"closed, fresh":      {func(h *greenHub) { h.edits = []string{`"OPEN"`, `"CLOSED"`} }, "the pull request was closed", []string{"read"}},
+		"merged, fresh":      {func(h *greenHub) { h.edits = []string{`"OPEN"`, `"MERGED"`} }, "", []string{"read"}},
+		"base, fresh":        {func(h *greenHub) { h.edits = []string{`"baseRefName":"main"`, `"baseRefName":"dev"`} }, "the base branch changed from main to dev", []string{"read"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newGreenHub(t, "")
@@ -650,4 +651,94 @@ func TestMergeWhenGreenBadConfig(t *testing.T) {
 		}
 		h.want()
 	}
+}
+
+// TestMergeWhenGreenOffWhileSaving: turned off after the fresh check said yes
+// but before gh starts, nothing merges.
+func TestMergeWhenGreenOffWhileSaving(t *testing.T) {
+	h := newGreenHub(t, "")
+	h.tick(0)
+	h.set(true)
+	save := h.d.o.Save
+	h.d.o.Save = func(s model.State) error {
+		h.set(false)
+		return save(s)
+	}
+	if am := h.tick(time.Second); am != (model.AutoMerge{}) {
+		t.Fatalf("%+v", am)
+	}
+	h.want("read")
+}
+
+// TestMergeWhenGreenBackToTried: commits pushed during two merges are both
+// remembered, so a push back to the first one is not a second try at it.
+func TestMergeWhenGreenBackToTried(t *testing.T) {
+	h := newGreenHub(t, "")
+	h.mergeErr = errors.New("gh pr merge: Head branch was modified: exit status 1")
+	h.tick(0)
+	h.set(true)
+	h.tick(time.Second)
+	h.pr.Head = "bbbbbbbbbb"
+	h.tick(next)
+	h.calls = nil
+	h.pr.Head = "aaaaaaaaaa"
+	if am := h.tick(next); !am.On || !strings.HasPrefix(am.Why, "already tried aaaaaaa") {
+		t.Fatalf("%+v", am)
+	}
+	h.want()
+}
+
+// TestMergeWhenGreenConfigChange: a merge the settings stood in the way of is
+// looked at again once they change, though the pull request did not.
+func TestMergeWhenGreenConfigChange(t *testing.T) {
+	h := newGreenHub(t, "[git]\nmerge_bypass_approval = true\nmerge_method = \"merge\"\n")
+	h.pr.Review = model.ReviewRequired
+	h.edits = []string{`"APPROVED"`, `"REVIEW_REQUIRED"`, `"CLEAN"`, `"BLOCKED"`}
+	h.tick(0)
+	h.set(true)
+	if am := h.tick(time.Second); am.Why != "main does not allow a merge merge" {
+		t.Fatalf("%+v", am)
+	}
+	h.want("read")
+	must(t, os.WriteFile(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "pitwall", "config.toml"), []byte("[git]\nmerge_bypass_approval = true\n"), 0o600))
+	h.tick(time.Second)
+	h.want("read", mergeA+" --admin")
+}
+
+// TestMergeWhenGreenHandoff: a daemon does not hand over during a merge, so
+// the one that started it is there to record how it ended.
+func TestMergeWhenGreenHandoff(t *testing.T) {
+	h := newGreenHub(t, "")
+	h.tick(0)
+	h.set(true)
+	var during, after error
+	h.onMerge = func() {
+		h.d.mu.Lock()
+		during = h.d.mergeRunning()
+		h.d.mu.Unlock()
+	}
+	h.tick(time.Second)
+	h.d.mu.Lock()
+	after = h.d.mergeRunning()
+	h.d.mu.Unlock()
+	if during == nil || after != nil {
+		t.Fatalf("during %v, after %v", during, after)
+	}
+}
+
+// TestMergeWhenGreenClosedWhileSaving: a tab closed after the fresh check
+// said yes but before gh starts merges nothing.
+func TestMergeWhenGreenClosedWhileSaving(t *testing.T) {
+	h := newGreenHub(t, "")
+	h.tick(0)
+	h.set(true)
+	h.d.o.Save = func(model.State) error {
+		h.d.mu.Lock()
+		h.d.st.Workspaces = nil
+		h.d.mu.Unlock()
+		return nil
+	}
+	h.d.mergeGreens(context.Background(), h.now)
+	h.d.worktreeJobs.Wait()
+	h.want("read")
 }

@@ -36,8 +36,11 @@ type page[T any] struct {
 	Nodes    []T
 }
 
-// whole reports whether GitHub answered with every node.
-func (p page[T]) whole() bool { return p.PageInfo != nil && !p.PageInfo.HasNextPage }
+// sent reports whether GitHub answered with a list, which may be empty: a
+// list it could not read is null.
+func (p page[T]) sent() bool { return p.PageInfo != nil && p.Nodes != nil }
+
+func (p page[T]) more() bool { return p.PageInfo.HasNextPage }
 
 type appID struct{ DatabaseID int }
 
@@ -71,7 +74,7 @@ type gateRule struct {
 // MergeView is a pull request as GitHub sees it right before a merge.
 type MergeView struct {
 	State   string
-	Draft   bool                            `json:"isDraft"`
+	Draft   *bool                           `json:"isDraft"`
 	Head    string                          `json:"headRefOid"`
 	Base    string                          `json:"baseRefName"`
 	Reviews page[struct{ State string }]    `json:"latestOpinionatedReviews"`
@@ -88,8 +91,8 @@ type MergeView struct {
 	Mergeable      string
 	MergeState     string `json:"mergeStateStatus"`
 	ReviewDecision string
-	CanBypass      bool `json:"viewerCanMergeAsAdmin"`
-	Queue          bool `json:"isMergeQueueEnabled"`
+	CanBypass      bool  `json:"viewerCanMergeAsAdmin"`
+	Queue          *bool `json:"isMergeQueueEnabled"`
 	BaseRef        *struct {
 		Compare *struct{ BehindBy *int }
 		Update  *struct {
@@ -164,13 +167,15 @@ func (v MergeView) Decide(head, method string, bypass bool) MergeDecision {
 		return wait("the pull request is not open")
 	case head == "" || v.Head != head:
 		return unsettled("a new commit arrived")
-	case v.Draft || v.MergeState == "DRAFT":
+	case v.Draft == nil || v.Queue == nil:
+		return unsettled("GitHub did not send everything")
+	case *v.Draft || v.MergeState == "DRAFT":
 		return wait("draft")
 	case v.Mergeable == "CONFLICTING" || v.MergeState == "DIRTY":
 		return wait("conflicts with " + v.Base)
 	case v.Mergeable != "MERGEABLE":
 		return unsettled("GitHub is still checking for conflicts")
-	case v.Queue:
+	case *v.Queue:
 		return wait(v.Base + " merges through a merge queue")
 	case v.BaseRef == nil || len(v.Commits.Nodes) != 1:
 		return unsettled("GitHub's answer is incomplete")
@@ -183,7 +188,11 @@ func (v MergeView) Decide(head, method string, bypass bool) MergeDecision {
 		return unsettled("no checks yet")
 	}
 	checks := commit.Rollup.Contexts
-	if !checks.whole() || !commit.Suites.whole() || !v.Reviews.whole() || !v.Threads.whole() || !v.BaseRef.Rules.whole() {
+	if !checks.sent() || !commit.Suites.sent() || !v.Reviews.sent() || !v.Threads.sent() || !v.BaseRef.Rules.sent() ||
+		slices.ContainsFunc(v.Reviews.Nodes, func(r struct{ State string }) bool { return r.State == "" }) {
+		return unsettled("GitHub did not send everything")
+	}
+	if checks.more() || commit.Suites.more() || v.Reviews.more() || v.Threads.more() || v.BaseRef.Rules.more() {
 		return wait("more than 100 checks, reviews, threads or rules, which pitwall does not read")
 	}
 	if v.ReviewDecision == "CHANGES_REQUESTED" || slices.ContainsFunc(v.Reviews.Nodes, func(r struct{ State string }) bool { return r.State == "CHANGES_REQUESTED" }) {
@@ -216,8 +225,8 @@ func (v MergeView) Decide(head, method string, bypass bool) MergeDecision {
 		switch {
 		case s.Status != "COMPLETED":
 			return unsettled("a workflow is still running")
-		case s.Conclusion == "ACTION_REQUIRED" || s.Conclusion == "STARTUP_FAILURE":
-			return wait("a workflow did not run") // it has no check to say so
+		case s.Conclusion != "SUCCESS" && s.Conclusion != "NEUTRAL" && s.Conclusion != "SKIPPED":
+			return wait("a workflow did not pass") // it may have no check to say so
 		}
 	}
 
@@ -317,7 +326,7 @@ func (v MergeView) rules() (required []requiredCheck, threads, ok bool) {
 		case "REQUIRED_REVIEW_THREAD_RESOLUTION":
 			threads = true
 		case "PULL_REQUEST", "REQUIRED_STATUS_CHECKS":
-			if r.Parameters == nil {
+			if r.Parameters == nil || r.Type == "REQUIRED_STATUS_CHECKS" && r.Parameters.RequiredStatusChecks == nil {
 				return nil, false, false
 			}
 			threads = threads || r.Parameters.Threads
@@ -338,7 +347,7 @@ func (v MergeView) onlyApproval(method string) string {
 		return "needs an approval, and your GitHub account cannot bypass it"
 	}
 	strict := false
-	if v.BaseRef.Update != nil && v.BaseRef.Protection == nil {
+	if u, p := v.BaseRef.Update, v.BaseRef.Protection; u != nil && (p == nil || u.Contexts == nil && p.RequiredStatusChecks == nil) {
 		return "the rules of " + v.Base + " are unreadable"
 	}
 	if p := v.BaseRef.Protection; p != nil {

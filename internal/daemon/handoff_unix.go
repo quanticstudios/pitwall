@@ -78,6 +78,9 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	if d.closing {
 		return errors.New("shutting down")
 	}
+	if err := d.mergeRunning(); err != nil {
+		return err
+	}
 	if len(d.st.Starts) > 0 && level < proto.StartHistoryLevel {
 		return fmt.Errorf("the new daemon needs protocol level %d to retain start ids; keeping this daemon running", proto.StartHistoryLevel)
 	}
