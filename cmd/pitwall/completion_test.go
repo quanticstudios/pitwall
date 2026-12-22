@@ -65,7 +65,8 @@ func TestCompletion(t *testing.T) {
 		"browser": {"status", "open", "import", "reset"},
 		"session": {"ls", "new", "attach", "rename", "kill"}, "worktree": {"ls", "new", "lanes", "rm", "prune"},
 		"fleet": {"set", "ls", "choose", "cast", "clear", "ask"}, "agents": {"ls", "why"},
-		"tab": {"new", "rename", "close"}, "hooks": {"install", "uninstall"}, "completion": {"bash", "zsh", "fish"},
+		"race": {"start", "score", "ls"},
+		"tab":  {"new", "rename", "close"}, "hooks": {"install", "uninstall"}, "completion": {"bash", "zsh", "fish"},
 		"config": {"path", "default", "init", "check", "schema"}, "remote": {"pair", "devices", "revoke", "tailscale"},
 		"queue": {"ls", "add", "rm"}, "host": {"status", "login"},
 	} {

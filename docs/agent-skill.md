@@ -544,6 +544,38 @@ If the daemon restarts while workers run, it resumes them, and each one
 that was mid-turn is told to continue (see `pitwall new` above). Run the
 same `wait` again.
 
+### Races
+
+When a command prints a number for the problem (a benchmark, a bundle size,
+an eval score) and you see two to four different ways to improve it, start
+a worker per way and let the numbers decide:
+
+```sh
+pitwall race start parse-speed --check "sh bench/parse.sh" --lower -- \
+  "<shared brief>" "<direction 1>" "<direction 2>"
+pitwall wait --children --until idle --timeout 60m
+pitwall race score parse-speed --json
+```
+
+No number, no race. Don't race a task that a command can't score, one with
+an obvious approach, or one the user wants judged by eye: start one worker.
+A race costs two to four times as much. Before you start, run the check
+yourself a few times. Its score is the last line of its stdout that is only
+a number, and it must exit nonzero when the code is broken, so chain the
+tests before it.
+
+- The workers end with `READY TO SCORE`, not `DONE`, so leave out
+  `--done-line`. They commit and don't push.
+- `score` runs the check recorded at the start on the base and on each
+  branch in turn. It refuses while a worktree has uncommitted files. Score
+  when no worker is busy: load on the machine is noise.
+- `winner` is `""` when no branch clearly beats the base or the best ones
+  tie. That is a normal result with exit 0. Report it; don't rerun until
+  one wins.
+- Read the diff the output names before you recommend the winner, above all
+  when `changed_check_files` lists a file. pitwall merges and deletes
+  nothing.
+
 ### Named agents
 
 `pitwall worktree new <name> --as <agent> -- "<brief>"` starts a worker

@@ -3012,6 +3012,81 @@ stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
 worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
 
+#### Races
+
+When a command can measure a problem and there are several ways to attack
+it, race them: each worker takes one direction from the same commit, and
+the check's numbers pick the winner.
+
+```sh
+pitwall race start parse-speed --check "sh bench/parse.sh" --lower -- \
+  "Make the markdown parser faster. All tests must still pass." \
+  "Cache the inline parse per block." \
+  "Replace the regular expressions with a hand-written scanner."
+pitwall race score parse-speed      # when every worker has committed
+pitwall race ls
+```
+
+Don't race without a number. When the result is a matter of taste, when
+the task has one obvious approach, or when the number is only part of what
+you want, start one worker instead: a race costs two to four times as much
+and answers only what its check asks. Put what must not break in the check
+itself, such as `go test ./... >&2 && sh bench/parse.sh`, because a nonzero
+exit disqualifies a branch.
+
+`start` resolves `--from`, or the default branch, to one commit and starts
+two to four workers from it on `<name>-1`, `<name>-2` and so on. Each one
+starts as `pitwall worktree new --as` starts it, so the cast, the contract,
+the role's skills and the guard apply. The role is `engineer` unless `--as`
+names another, and `--preset` runs the engineer on a preset you name. Each
+brief has your shared text, that worker's direction, the check, which way
+is better, and the rule not to edit the check or what it measures. It also
+tells the worker not to push, and to end with `READY TO SCORE` instead of
+`DONE`, because `DONE` would hand its tab to the role's next
+[stage](#stages). Wait for the workers with
+`pitwall wait --children --until idle`.
+
+**The score.** The check runs with `sh` at the top of the worktree. Its
+score is the last line of its stdout that is a number and nothing else,
+such as `1532`, `0.84` or `1.2e6`. `12 ms` and `NaN` don't count, and
+stderr is ignored. pitwall records the command at the start and always runs
+that copy. It compares each branch with the base commit and flags a branch
+that changed a file the command names. It can't see files that `make`,
+`npm` or a script reads, so name the script that measures.
+
+**The runs.** `score` runs one check at a time, the base first in every
+round: base, 1, 2, base, 1, 2. A machine that slows down then slows them
+all. The base runs in a temporary worktree under `.worktrees`, which
+pitwall removes afterwards, also after an error or Ctrl+C. It is a plain
+checkout without your `[worktrees]` setup or copied files, so let the check
+install or build what it needs. Each branch runs in its own worktree at its
+last commit, and `score` refuses to start while one has uncommitted files,
+including files a check left behind that git doesn't ignore. A branch that
+gets a commit or an edit while it is scored is disqualified. Each run gets
+10 minutes; `--timeout` changes that. A check must stop what it starts,
+since a process left running would disturb the next run. On Windows it
+needs `sh` on the PATH, which Git for Windows has. Score when the machine
+is quiet.
+
+**The winner.** A branch beats the base only when both hold:
+
+- its median is better by more than the larger of the two spreads, where
+  the spread is the interquartile range (the middle half of the runs), and
+- its worst run is better than the base's median.
+
+When several branches beat the base, the same rule compares them. One that
+beats all the others wins, and otherwise the best ones tie. Each side needs
+at least 3 runs, since fewer don't show how much the check varies. Raise
+`--runs` when a small gain matters or the spread is wide. No clear winner
+is a normal result and exits 0.
+
+A branch whose check exits nonzero, times out, prints no number or leaves a
+process running, or that has no worktree, is disqualified, with the reason. If the base fails, there is no result.
+pitwall never merges, deletes or closes anything here: it prints the
+`git diff` that shows the winner's change, and the rest is up to you. The
+race is recorded under `races` in pitwall's state folder, so `score` works
+after the tabs close, as long as the worktrees are still there.
+
 #### Named agents
 
 Named agents let a fleet cast workers by role instead of naming a preset on every
