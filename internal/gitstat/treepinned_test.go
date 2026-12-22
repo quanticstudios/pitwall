@@ -14,7 +14,8 @@ import (
 // TestReadTreeStatePinnedNoFilter: a clean filter from the person's own
 // config, which git status would run on a touched file, never runs; the
 // changes are still listed: modified, staged, untracked, deleted, and a
-// touched file with the same bytes is not one (README B7).
+// touched file with the same bytes is not one, unless a filter applies
+// (README B7).
 func TestReadTreeStatePinnedNoFilter(t *testing.T) {
 	p := newProbes(t)
 	root := pinRepo(t, p, "[filter \"probe\"]\n\tclean = "+p.script("clean")+"\n")
@@ -46,9 +47,9 @@ func TestReadTreeStatePinnedNoFilter(t *testing.T) {
 	if ran := p.ran(); len(ran) > 0 {
 		t.Fatalf("ran %v", ran)
 	}
-	// x.filt, touched, is hashed with no filter: its blob is the probe's
-	// empty output, and so is its checkout.
-	if want := []string{"a.txt", "b.txt", "c.txt", "d.txt"}; !slices.Equal(st.Changed, want) {
+	// x.filt, touched, has raw bytes equal to its blob, the probe's empty
+	// output, but only its filter, which pitwall does not run, tells.
+	if want := []string{"a.txt", "b.txt", "c.txt", "d.txt", "x.filt"}; !slices.Equal(st.Changed, want) {
 		t.Fatalf("changed %q, want %q", st.Changed, want)
 	}
 	if st.BranchRef != "refs/heads/feat" || st.Head == "" {
@@ -282,4 +283,129 @@ func porcelainNames(t *testing.T, dir string) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// readPinned is ReadTreeStatePinned's Changed for the tree at dir.
+func readPinned(t *testing.T, dir string) []string {
+	t.Helper()
+	top, r := pinnedRepo(t, dir)
+	st, err := ReadTreeStatePinned(context.Background(), top, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Changed
+}
+
+// TestReadTreeStatePinnedRawSame: raw bytes equal to the blob are not
+// clean when git converts them on the way in: a working-tree-encoding
+// file rewritten in the blob's UTF-8, and a CRLF blob a later text
+// attribute makes git store with LF, also under text=unset eol=lf, which
+// check-attr prints as -text. All are changed, as git status says.
+func TestReadTreeStatePinnedRawSame(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	os.WriteFile(filepath.Join(root, ".gitattributes"), []byte("enc.txt working-tree-encoding=ISO-8859-1\n"), 0o644)
+	os.WriteFile(filepath.Join(root, "enc.txt"), []byte("caf\xe9\n"), 0o644)
+	old := time.Now().Add(-time.Hour) // not racy, so no later git run re-adds them
+	for _, name := range []string{"crlf.txt", "unset.txt"} {
+		os.WriteFile(filepath.Join(root, name), []byte("a\r\nb\r\n"), 0o644)
+		os.Chtimes(filepath.Join(root, name), old, old)
+	}
+	mustPlain(t, root, "add", ".")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	os.WriteFile(filepath.Join(root, ".gitattributes"), []byte("enc.txt working-tree-encoding=ISO-8859-1\ncrlf.txt text\nunset.txt text=unset eol=lf\n"), 0o644)
+	mustPlain(t, root, "add", ".gitattributes")
+	mustPlain(t, root, "commit", "-q", "-m", "text")
+	os.WriteFile(filepath.Join(root, "enc.txt"), []byte("caf\xc3\xa9\n"), 0o644) // the blob's bytes
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(filepath.Join(root, "crlf.txt"), later, later)
+	os.Chtimes(filepath.Join(root, "unset.txt"), later, later)
+	want := []string{"crlf.txt", "enc.txt", "unset.txt"}
+	if got := porcelainNames(t, root); !slices.Equal(got, want) {
+		t.Fatalf("git status lists %q, want %q", got, want)
+	}
+	if got := readPinned(t, root); !slices.Equal(got, want) {
+		t.Fatalf("changed %q, want %q", got, want)
+	}
+}
+
+// TestStillAtGrown: a file appended to, or rewritten in place, after its
+// stat is not still at that stat, though it is the same file.
+func TestStillAtGrown(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "a.txt")
+	os.WriteFile(name, []byte("one\n"), 0o644)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	st, _ := root.Lstat("a.txt")
+	if !stillAt(root, "a.txt", st) {
+		t.Fatal("an untouched file moved")
+	}
+	f, _ := os.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("two\n")
+	f.Close()
+	if stillAt(root, "a.txt", st) {
+		t.Fatal("a grown file is still at its old stat")
+	}
+	st, _ = root.Lstat("a.txt")
+	later := time.Now().Add(time.Hour)
+	os.Chtimes(name, later, later)
+	if stillAt(root, "a.txt", st) {
+		t.Fatal("a file with a new mtime is still at its old stat")
+	}
+}
+
+// TestReadTreeStatePinnedLinkedParent: a tracked folder replaced by a
+// link to an ignored folder with the same files reads as deleted, as git
+// status says, not as the files the link reaches.
+func TestReadTreeStatePinnedLinkedParent(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	os.WriteFile(filepath.Join(root, ".gitignore"), []byte("ign/\n"), 0o644)
+	for _, d := range []string{"dir", "ign"} {
+		os.Mkdir(filepath.Join(root, d), 0o755)
+		os.WriteFile(filepath.Join(root, d, "a.txt"), []byte("a\n"), 0o644)
+	}
+	mustPlain(t, root, "add", ".")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	os.RemoveAll(filepath.Join(root, "dir"))
+	if err := os.Symlink("ign", filepath.Join(root, "dir")); err != nil {
+		t.Skip(err)
+	}
+	want := []string{"dir", "dir/a.txt"}
+	if got := porcelainNames(t, root); !slices.Equal(got, want) {
+		t.Fatalf("git status lists %q, want %q", got, want)
+	}
+	if got := readPinned(t, root); !slices.Equal(got, want) {
+		t.Fatalf("changed %q, want %q", got, want)
+	}
+}
+
+// TestReadTreeStatePinnedGitlinks: a submodule's folder gone, or a file in
+// its place, is changed; an empty folder, a deinitialized submodule, is
+// clean, as git status says.
+func TestReadTreeStatePinnedGitlinks(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(string(out))
+	for _, name := range []string{"gone", "empty", "file"} {
+		mustPlain(t, root, "update-index", "--add", "--cacheinfo", "160000,"+head+","+name)
+	}
+	mustPlain(t, root, "commit", "-q", "-m", "links")
+	os.Mkdir(filepath.Join(root, "empty"), 0o755)
+	os.WriteFile(filepath.Join(root, "file"), []byte("x\n"), 0o644)
+	want := []string{"file", "gone"}
+	if got := porcelainNames(t, root); !slices.Equal(got, want) {
+		t.Fatalf("git status lists %q, want %q", got, want)
+	}
+	if got := readPinned(t, root); !slices.Equal(got, want) {
+		t.Fatalf("changed %q, want %q", got, want)
+	}
 }
