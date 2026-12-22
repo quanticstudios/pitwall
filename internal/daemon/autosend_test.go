@@ -207,6 +207,30 @@ func TestAutoSendReviews(t *testing.T) {
 	}
 }
 
+// TestAutoSendLocal: failures on a pull request someone else opened reach a
+// local-only worker without leaving it told to push.
+func TestAutoSendLocal(t *testing.T) {
+	parallel(t)
+	d, _ := autoSendDaemon(t)
+	d.o.PR = func(context.Context, string) (*model.PR, error) {
+		return &model.PR{Number: 7, State: model.PROpen, Head: "h1", Checks: []model.Check{{Name: "test", State: model.CheckFail}}}, nil
+	}
+	d.o.AutoSendFailures = func() bool { return true }
+	d.o.Head = func(context.Context, string) (string, error) { return "h1", nil }
+	d.o.Failures = func(context.Context, string) ([]forge.FailedCheck, error) {
+		return []forge.FailedCheck{{Name: "test"}}, nil
+	}
+	d.st.Workspaces[0].Branch, d.st.Workspaces[0].Path, d.st.Workspaces[0].Lane.Local = "feature", "/r", true
+	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"fix"}`) // busy: the message stays queued
+	d.pollPRs(context.Background(), time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC))
+	d.mu.Lock()
+	queue := d.mail.queue["a"]
+	d.mu.Unlock()
+	if len(queue) != 1 || !strings.Contains(queue[0].text, "Don't push") || strings.Contains(queue[0].text, "and push") {
+		t.Fatalf("queued %+v, want the failures without an order to push", queue)
+	}
+}
+
 // A failed/empty fetch and a stale GitHub answer do not consume a send.
 // An overlapping request cannot start a second fetch.
 func TestAutoSendRetryAndBusy(t *testing.T) {

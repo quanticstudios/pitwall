@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/daemon"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -205,7 +207,7 @@ host = "box"
 		}
 		t.Fatalf("no pane in tab %s", tab)
 	}
-	if code, out, errOut := worktreeOutput("new", "w2", "--lane", "small", "--repo", "box/app", "--", "/tdd Fix it."); code != 0 || !strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
+	if code, out, errOut := worktreeOutput("new", "w2", "--lane", "small", "--repo", "box/app", "--local", "--", "/tdd Fix it."); code != 0 || !strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
 		t.Fatalf("a lane worker: %d %q %q", code, out, errOut)
 	}
 	bs = box()
@@ -217,6 +219,9 @@ host = "box"
 	for _, p := range bs.Panes {
 		if p.WorkspaceID == w2.ID && !strings.HasPrefix(p.Cmd[len(p.Cmd)-1], "/tdd Known quirks") {
 			t.Fatalf("the brief's skill is not first: %q", p.Cmd)
+		}
+		if p.WorkspaceID == w2.ID && strings.Count(p.Cmd[len(p.Cmd)-1], control.LocalLine) != 1 {
+			t.Fatalf("want the local-only line once: %q", p.Cmd)
 		}
 	}
 	if i := slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == w2.ID }); i < 0 || !slices.Contains(bs.Panes[i].Env, "PITWALL_GUARD_SECRETS=1") {
@@ -288,6 +293,48 @@ host = "box"
 	}
 	if !strings.Contains(warned.String(), "pitwall: box: no claude login in "+configDir) {
 		t.Errorf("no login warning: %q", warned.String())
+	}
+
+	// A local-only row of the plan here reaches its worker on box, in the
+	// flag and in the command this machine prepared.
+	var planned bytes.Buffer
+	if err := fleetCommand([]string{"set"}, strings.NewReader(`[{"ticket":"T-1","local":true},{"ticket":"T-2"}]`), &planned); err != nil {
+		t.Fatal(err)
+	}
+	var listed bytes.Buffer
+	if err := fleetCommand([]string{"ls", "--json"}, nil, &listed); err != nil {
+		t.Fatal(err)
+	}
+	var fleet struct{ Plans map[string]model.FleetPlan }
+	if err := json.Unmarshal(listed.Bytes(), &fleet); err != nil {
+		t.Fatal(err)
+	}
+	plan := fleet.Plans[orchestrator]
+	if len(plan.Tasks) != 2 || !plan.Task("T-1").Local || plan.Task("T-2").Local || !strings.Contains(listed.String(), `"Local":true`) {
+		t.Fatalf("fleet ls --json: %s", listed.String())
+	}
+	// Pitwall cannot write a raw command's prompt, so nothing reaches box.
+	n, records, refs := len(box().Workspaces), len(workers()), git(boxRepo, "for-each-ref", "refs/pitwall")
+	if code, _, errOut := worktreeOutput("new", "raw", "--host", "box", "--repo", "box/app", "--ticket", "T-1", "--", "sh", "-c", "sleep 60"); code == 0 || !strings.Contains(errOut, "T-1 is local-only") {
+		t.Fatalf("a raw command for a local-only task: %d %q", code, errOut)
+	}
+	if got := git(boxRepo, "for-each-ref", "refs/pitwall"); got != refs || len(box().Workspaces) != n || len(workers()) != records {
+		t.Fatalf("the refused start changed box: refs %q, had %q; %d tabs, had %d; %d records, had %d", got, refs, len(box().Workspaces), n, len(workers()), records)
+	}
+	for ticket, local := range map[string]bool{"T-1": true, "T-2": false} {
+		if code, _, errOut := worktreeOutput("new", ticket, "--lane", "small", "--repo", "box/app", "--ticket", ticket, "--", "Fix it."); code != 0 {
+			t.Fatalf("%s: %d %q", ticket, code, errOut)
+		}
+		bs = box()
+		i := slices.IndexFunc(bs.Workspaces, func(w model.Workspace) bool { return w.Name == ticket })
+		if i < 0 {
+			t.Fatalf("no %s on box", ticket)
+		}
+		w := bs.Workspaces[i]
+		cmd := bs.Panes[slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == w.ID })].Cmd
+		if w.Lane.Local != local || strings.Contains(strings.Join(cmd, " "), control.LocalLine) != local {
+			t.Errorf("%s on box: local %v, command %q; want local %v", ticket, w.Lane.Local, cmd, local)
+		}
 	}
 
 	// A person's shell has a session but no parent tab on either machine.

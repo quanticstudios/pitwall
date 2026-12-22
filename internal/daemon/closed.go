@@ -199,7 +199,7 @@ func (d *Daemon) closedPlace(ctx context.Context, c model.ClosedTab, path string
 
 // closedWorkspace is closed tab c as it opens again at at, with no panes
 // yet: in its session and group, off its lane but with its outcome, which
-// a later fix round counts on from. Callers hold d.mu.
+// a later fix round counts on from, and still local-only. Callers hold d.mu.
 func (d *Daemon) closedWorkspace(c model.ClosedTab, at closedPlace) model.Workspace {
 	w := c.Tab
 	w.TaskRun = nil
@@ -212,7 +212,7 @@ func (d *Daemon) closedWorkspace(c model.ClosedTab, at closedPlace) model.Worksp
 		w.Trust, w.TrustLost = nil, "" // trust is for the folder it was given in (B2)
 	}
 	w.Path, w.Branch, w.RepoRoot = at.path, at.branch, at.root
-	w.Detached, w.Pinned, w.Chat, w.Status, w.Lane = false, false, "", "", model.Lane{Outcome: w.Lane.Outcome}
+	w.Detached, w.Pinned, w.Chat, w.Status, w.Lane = false, false, "", "", model.Lane{Outcome: w.Lane.Outcome, Local: w.Lane.Local || d.localTask(c.Tab.ID)}
 	w.Settled, w.SnoozedUntil, w.SnoozedAt = time.Time{}, time.Time{}, time.Time{}
 	w.UpdatedAt = time.Now()
 	if d.workspace(w.Parent) == nil && !w.RemoteParent {

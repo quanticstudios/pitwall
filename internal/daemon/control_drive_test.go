@@ -338,6 +338,52 @@ func TestControlStartIDHandoffToOldDaemon(t *testing.T) {
 	answers(t, sock)
 }
 
+// TestLocalOnlyHandoffToOldDaemon: a daemon that would drop Lane.Local, and
+// tell the next stage to push, never takes over.
+func TestLocalOnlyHandoffToOldDaemon(t *testing.T) {
+	d, _, sock := controlDaemon(t, func(*Options) {})
+	d.mu.Lock()
+	d.st.Workspaces[0].Lane.Local = true
+	d.mu.Unlock()
+	conn, err := proto.Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.Send(proto.Hello{Version: proto.Version, Level: proto.LocalLevel - 1, Kind: "handoff"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Send(handoffRequest{Version: handoffVersion}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := conn.Recv()
+	if abort, ok := m.(handoffAbort); err != nil || !ok || !strings.Contains(abort.Reason, "local-only") {
+		t.Fatalf("old daemon accepted local-only work: %v, %v", m, err)
+	}
+}
+
+// TestHasLocalWork: an open tab, a closed one that can reopen and a planned
+// task each keep an older daemon from taking over.
+func TestHasLocalWork(t *testing.T) {
+	local := model.Workspace{ID: "w", Lane: model.Lane{Local: true}}
+	plan := func(local bool) map[string]model.FleetPlan {
+		return map[string]model.FleetPlan{"o": {Tasks: []model.FleetTask{{ID: "T-1"}, {ID: "T-2", Local: local}}}}
+	}
+	for name, tc := range map[string]struct {
+		st   model.State
+		want bool
+	}{
+		"none":   {model.State{Workspaces: []model.Workspace{{ID: "w"}}, Closed: []model.ClosedTab{{}}, Fleet: plan(false)}, false},
+		"open":   {model.State{Workspaces: []model.Workspace{local}}, true},
+		"closed": {model.State{Closed: []model.ClosedTab{{Tab: local}}}, true},
+		"task":   {model.State{Fleet: plan(true)}, true},
+	} {
+		if got := (&Daemon{st: tc.st}).hasLocalWork(); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestControlSendQueueBound(t *testing.T) {
 	d, _, sock := controlDaemon(t, func(*Options) {})
 	d.mu.Lock()

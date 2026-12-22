@@ -13,6 +13,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/guard"
@@ -239,7 +240,12 @@ func (d *Daemon) finalizeNamedAgent(pa *preparedAgent, workDir string, m *proto.
 		log.Printf("fleet: agent %s: %s", pa.agent.Name, w)
 	}
 	stageLine := stageLastLine
-	if pa.hasNextStage {
+	switch {
+	case m.Local && pa.hasNextStage:
+		stageLine = "A later stage follows you. " + control.LocalLine
+	case m.Local:
+		stageLine = control.LocalLine
+	case pa.hasNextStage:
 		stageLine = stageMiddleLine
 	}
 	roleBrief := strings.TrimSpace(pa.agent.Brief)

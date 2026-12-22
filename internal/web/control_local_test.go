@@ -186,6 +186,8 @@ func TestControlWorktreeNew(t *testing.T) {
 			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it"})},
 		{fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","parentPane":"p1","lane":"big","cmd":["fix","it"],"driver":"safe","reason":"regression","guard":true}`, repo),
 			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it", DriverOverride: "safe", DriverReason: "regression", Guard: true})},
+		{fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","parentPane":"p1","lane":"big","cmd":["fix","it"],"local":true}`, repo),
+			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it", Local: true})},
 	} {
 		f.edit(func(f *fakeControl) { f.reqs = nil })
 		r := ask(t, c, tc.req)
@@ -217,6 +219,9 @@ func TestControlWorktreeNew(t *testing.T) {
 		fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"x","branch":"nope"}`, repo),
 		fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"x","host":"box"}`, repo),
 		fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"x","guard":true}`, t.TempDir()),
+		fmt.Sprintf(`{"type":"worktreeNew","id":"1","session":"side","repo":%q,"name":"x","local":true}`, repo),
+		fmt.Sprintf(`{"type":"worktreeNew","id":"1","session":"side","repo":%q,"name":"x","local":true,"cmd":["claude","go"]}`, repo),
+		fmt.Sprintf(`{"type":"worktreeNew","id":"1","session":"side","repo":%q,"name":"x","local":true,"preset":"safe"}`, repo),
 	} {
 		askLocal(t, f, c, req, "invalid")
 	}

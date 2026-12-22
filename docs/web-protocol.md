@@ -1428,6 +1428,7 @@ Each mutation replies with an ordinary `result`.
 an object keyed by ticket ID. It reads stdin by default, or a file when
 named. Each row supplies `ticket`, `title`, `stack` (the landing branch),
 `branch`, `base_branch`, `lane`, `driver` and `waits_for` as applicable.
+`"local": true` makes the task local-only, as `--local` does for a worker.
 `waits_for` takes ticket IDs or objects with `task` and `until`. For ticket
 IDs, `wait_until` sets the condition for that row.
 
@@ -2013,7 +2014,9 @@ one brief; without them the tab opens empty. A lane whose workers start
 on another host is `remote`. `guard` and `parentPane` work as for
 `newTab`, and the tab joins the group of `parentPane`'s tab; without
 `parentPane` it joins the repository's group in `session`, which the
-daemon makes when missing.
+daemon makes when missing. `local` is `--local`: the worker, its later stages,
+respawns and fix rounds are told to commit on the branch and not to push or open a
+pull request. It needs `agent` or `lane`.
 
 `ticket`, `title` and `stack` name the worker's planned work. A lane may
 set `routing` to `static` or `auto` for this launch. `driver` selects a
@@ -3148,7 +3151,10 @@ one still running after a minute answers `timeout`; neither has checks.
 ```
 
 `errlog` reads `errors.jsonl`, the agents' failed commands and tool calls
-that Settings, Agent errors groups. `timelog` reads `timing.jsonl`, each
+that Settings, Agent errors groups. A line of kind `refusal` is a call a
+hook refused: `output` is the reason, `hook` the hook when the agent names
+it, and `call` the agent's id for the call. `probe` names the search that
+found nothing in a `quiet` command. `timelog` reads `timing.jsonl`, each
 agent turn split into model, tool and wait time, and pull request
 milestones. Both take `since`, an RFC 3339 time (a day ago when left out),
 and `limit`, from 1 to 1000 (200 when left out). They answer the newest

@@ -298,8 +298,10 @@ when the text waits.
 A working agent that fails 5 calls in a row with the same error, as the
 Agent errors page groups them, shows **same error 5×** on its row in place
 of the time, with the count going up and the error in its hover card. It is
-probably retrying something that will not work. A successful call, the end
-of the turn or a key you type in the pane clears it.
+probably retrying something that will not work. A successful call, a
+search that found nothing, the end of the turn or a key you type in the
+pane clears it. Calls that a hook refused count too, as one error for each
+hook and reason, whatever the commands were.
 
 A working agent whose screen has not changed for 20 minutes shows
 **quiet 20m** on its row in place of the time, and in its hover card. An
@@ -1303,15 +1305,35 @@ its split changes, and its own tab's size again when you go there.
 ### Agent errors
 
 Settings, Agent errors shows where your agents waste steps and tokens. From
-the hooks, the daemon keeps every tool call that failed and every turn the
-API ended, in `errors.jsonl` in the state folder: its time, agent, command
-or file path, the end of its output, exit code, folder and how long it ran.
+the hooks, the daemon keeps every tool call that failed, every call a hook
+refused and every turn the API ended, in `errors.jsonl` in the state folder:
+its time, agent, command or file path, the end of its output, exit code,
+folder and how long it ran.
 An error inside a turn also carries the turn's start (`turn`), which is the
-`start` of that turn's line in `timing.jsonl`. It skips nothing. A command that exited 1 with no output, as grep finding
-nothing, is marked quiet and a call you stopped is marked interrupted, and
-each of those gets a group of its own. Secrets in the command and output
+`start` of that turn's line in `timing.jsonl`. A call you stopped is marked
+interrupted and gets a group of its own. Secrets in the command and output
 are redacted before the line is written, and at 10 MB the file moves to
 `errors.jsonl.1`.
+
+A shell command that exited 1 because its last part looked for something
+and found nothing is marked quiet, whatever the parts before it printed.
+Those last parts are `grep`, `rg`, `pgrep`, `ls`, `which`, `command -v`,
+`diff`, `cmp`, `lsof`, `git grep`, `git diff --quiet`, `git merge-base` and
+file tests such as `[ -f x ]`. When it is unclear whether a command failed
+or only found nothing, it counts as a failure: one that exits 1 with no
+output and ends in no such part, one under `set -e` or `pipefail`, or one
+whose part before a `&&` or `||` may have failed. A command that runs tests
+is quiet only when its last part looks for failures, as in
+`go test ./... | grep FAIL`, and its output shows none.
+
+A hook refusal is a call that a hook of yours stopped before it ran. It
+keeps the tool, the command, the start of the hook's reason and, for Claude
+Code, the hook's file name (`hook`). No hook event reports a refusal, so on
+each of the agent's hook events the daemon reads what its session file, and
+its subagents' files, gained since the last one. The first look at a file
+reads its last 2 MB, so older refusals in a long session are not found. A
+call is kept once (`call` is its id), also when the session resumes or the
+daemon restarts. A permission you declined is not a hook refusal.
 
 What each agent reports:
 
@@ -1325,12 +1347,26 @@ What each agent reports:
 | OpenCode    | a tool that errors, and shell commands that exit non-zero (pitwall's plugin) | session errors |
 | pi, omp     | every tool result marked an error (pitwall's extension)             | a run that ends in an error |
 
+Hook refusals come from the session files of Claude Code, Codex and Gemini
+CLI. Antigravity's count when agy reports one as a tool's error. For
+OpenCode, pi and omp only refusals by pitwall's own guard are told apart,
+and any other hook's, like Cursor's, count as failed tool calls when the
+agent reports them.
+
+The picker beside the window shows all errors or one kind: commands, tool
+calls, API errors, hook refusals or quiet commands. All errors leaves the
+quiet commands out, and the line under the total says how many of each kind
+it counts and how many quiet ones it does not.
+
 The page groups the errors of the last 7 days, 30 days or all time by the
 line that says what went wrong, with numbers, paths and quoted text set
 aside, so `zsh: no matches found: --include=*.go` and `--include=*.ts` count
 as one. Color codes and zoxide's start-up warning do not count as that line.
 An error with no such line, or only a path or a number, groups by its tool
-and exit code, such as `Bash failed with exit 144`. Each group names its latest error's tab when the log has its name,
+and exit code, such as `Bash failed with exit 144`. Hook refusals group by
+the hook and the first line of its reason, so "load the skill first" is one
+group whatever the commands were, and quiet commands by the part that found
+nothing. Each group names its latest error's tab when the log has its name,
 even after that tab closes. Each group shows how often it happened and about
 how many tokens its commands and output took, at four characters a token; Most frequent and
 Most tokens sort by either. A group with a known cause shows a Likely fix
@@ -1354,7 +1390,8 @@ the agent and folder as for any task.
 
 Above the groups, four tiles give the errors and their causes, the tokens
 they took, the errors on a day that had any, and the top cause's share.
-Errors per day stacks each day's commands, tool calls and API errors; hover
+Errors per day stacks each day's commands, tool calls, API errors and hook
+refusals; hover
 a day for its counts and tokens. Where errors come from splits the window by
 its four most frequent causes and the rest. Hovering a cause shows its count
 and tokens and outlines its group in the list below in the cause's color.
@@ -2961,7 +2998,8 @@ still with no such pull request, the tab that started it gets a line from
 pitwall. A closed pull request does not count. Each happens once per
 attempt: a respawned worker starts a new timebox, with its own nudge and
 line. A daemon restart keeps track of what was sent, and `timebox = 0`
-turns both off for that lane.
+turns both off for that lane. A [local-only](#local-only-work) worker gets
+a nudge that doesn't ask for a pull request, and nothing once it is done.
 
 With `send_failures_on_fail` or its older name `auto_send_failures` under
 `[git]` on and `escalate` not `off`, pitwall sends a lane worker's failed
@@ -3131,6 +3169,9 @@ checks that each named task exists and that the waits form no cycle, and
 the map shows what a queued task waits for. pitwall does not hold the
 launch back: the orchestrator decides when to start the next task.
 
+A row with `"local": true` is [local-only](#local-only-work): its worker is
+told not to push or open a pull request.
+
 A row can name a `stack`, a branch several tasks land on through one group
 pull request. While the orchestrator's tab is open, pitwall reuses the
 pull request lookup of a tab on the stack's branch in the same repository,
@@ -3140,6 +3181,37 @@ else by branch, in the orchestrator's repository. Closing the orchestrator
 stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
 worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
+
+#### Local-only work
+
+Use `--local` for work that stays on its branch, such as a stack you push
+yourself:
+
+```sh
+pitwall worktree new feat-12 --as engineer --local -- "Fix the login redirect."
+```
+
+The worker's first prompt says to commit on the branch and not to push or
+open a pull request, even where another instruction says to. Each later
+stage, respawn and [fix round](#fix-rounds) gets the same line, also after a
+daemon restart.
+Your brief and your `[fleet] contract` still go in as you wrote them.
+
+`--local` needs `--as` or `--lane`, since pitwall doesn't write the prompt of
+a command you pass yourself. On another host, the start check skips the push
+checks. A plan row with `"local": true` does the same
+for the worker started with its `--ticket`. Setting it on a running task
+covers that worker's later stages, respawns and fix rounds, not the prompt it already
+has. Once a task's worker is local-only it stays so while its tab is open,
+even if a later `fleet set` leaves the field out.
+
+A local-only worker that ends its turn with commits, or with `DONE`, reads
+as done. The fleet view shows **done, local only** and doesn't list it as
+unpushed, silent or missing a pull request. In a chain, each stage before
+the last still needs `DONE` to hand off.
+
+`--local` changes the prompt and how the finished worker reads. It blocks
+nothing. Add `--guard` to deny pushes and merges.
 
 #### Fix rounds
 
@@ -3170,7 +3242,8 @@ The new agent's first prompt has the contract and the role's brief, and then:
 4. the branch's diff stat
 5. the rejected approaches, a line each
 6. what to do: fix the findings, say which ones it rejects and why, then
-   commit, or commit and push when no later stage follows
+   commit, or commit and push when no later stage follows and the task
+   is not [local-only](#local-only-work)
 
 pitwall cuts the task to 24 KiB, the report to 12, the review to 32, the
 diff stat to 6 and the rejected approaches to 8, and marks each cut. On
@@ -3220,7 +3293,7 @@ exit disqualifies a branch.
 
 `start` resolves `--from`, or the default branch, to one commit and starts
 two to four workers from it on `<name>-1`, `<name>-2` and so on. Each one
-starts as `pitwall worktree new --as` starts it, so the cast, the contract,
+starts as `pitwall worktree new --as --local` starts it, so the cast, the contract,
 the role's skills and the guard apply. The role is `engineer` unless `--as`
 names another, and `--preset` runs the engineer on a preset you name. Each
 brief has your shared text, that worker's direction, the check, which way
@@ -3283,7 +3356,9 @@ A branch whose check exits nonzero, times out, prints no number or leaves a
 process holding its output open, or whose worktree is gone, is disqualified,
 with the reason. If the base fails, there is no result. pitwall never
 merges, deletes or closes anything here: it prints the `git diff` that
-shows the winner's change, and the rest is up to you. The race is recorded under `races` in pitwall's state folder, so `score` works
+shows the winner's change, and the rest is up to you. The workers are
+[local-only](#local-only-work), so push the winner's branch and open its pull
+request yourself. The race is recorded under `races` in pitwall's state folder, so `score` works
 after the tabs close, as long as the worktrees are still there.
 
 #### Fleet retro
@@ -3300,7 +3375,8 @@ pitwall fleet retro --since 6h --preset Opus --out retro.txt
 For each worker of the plan it prints the ticket, title, role, model,
 preset, the distinct commits whose checks failed, respawns, review rounds,
 time to the first pull request, how the pull request ended and the final
-report. A worker whose tab closed is listed too. pitwall keeps reports in
+report. A [local-only](#local-only-work) worker reads as that, not as one
+without a pull request. A worker whose tab closed is listed too. pitwall keeps reports in
 memory, so after a daemon restart, or when a tab closed before its worker
 was done, the line reads **report gone** with the reason. Only for an agent
 without a hook that reports its final message (Cursor CLI, Amp, Aider) does
@@ -3410,7 +3486,8 @@ Each stage's first prompt tells it whether a later stage follows: stages with a
 next stage are told to commit on the branch without pushing or opening a pull
 request, while the last stage (or a named-agent worker with no next stage) is
 told to push the branch and open the pull request unless its brief says
-otherwise. When a stage hands off, pitwall keeps the replaced pane's last reply
+otherwise. With [`--local`](#local-only-work) no stage is told to push, and a stage with a
+next stage is still told that one follows. When a stage hands off, pitwall keeps the replaced pane's last reply
 for `pitwall read @<pane-id>` until the daemon restarts or closed-tab history
 evicts it, and `pitwall wait --children` lists each finished stage's pane id on
 the worker's line (for example `(engineer @<id>, reviewer @<id>)`) so an

@@ -115,7 +115,7 @@ func TestRaceScore(t *testing.T) {
 	if !strings.Contains(out, "fast-3 has no commits yet") || strings.Contains(out, "fast-1 has no commits") {
 		t.Errorf("no note for the branch without work alone:\n%s", out)
 	}
-	if !strings.Contains(out, "fast-2 changed bench.sh") || !strings.Contains(out, "git diff ") {
+	if !strings.Contains(out, "fast-2 changed bench.sh") || !strings.Contains(out, "git diff ") || !strings.Contains(out, "push the branch and open the pull request yourself") {
 		t.Errorf("no flag or command to look at the winner:\n%s", out)
 	}
 	data, err := os.ReadFile(log)

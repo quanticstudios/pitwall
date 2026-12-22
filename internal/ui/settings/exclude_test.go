@@ -37,7 +37,7 @@ func TestStatsWindowsExcludeTabs(t *testing.T) {
 	if !any || n != 2 || s.Turns != 2 || s.Agent != 4000 || len(s.Tabs) != 1 || s.Tabs[0].TabName != "feature" || s.Sinks[0].Count != 2 || s.Parts[timelog.Test] != 2000 {
 		t.Fatalf("timing %+v, any %v, excluded %d", s, any, n)
 	}
-	e, n := errorWindow(errors, week, now, stats)
+	e, n := errorWindow(errors, week, "", now, stats)
 	if n != 2 || e.Total != 3 || e.Tokens != 22 || e.Kinds[errlog.Command] != 2 || e.Providers["codex"] != 2 {
 		t.Fatalf("errors %+v, excluded %d", e, n)
 	}
@@ -178,7 +178,7 @@ func TestStatsWindowsKeepUnrelatedTablessEvents(t *testing.T) {
 		{T: now.Add(-time.Minute), Kind: errlog.Tool, Name: "watcher", Size: 4},
 		{T: now.Add(-time.Minute), Kind: errlog.Tool, Size: 8},
 	}
-	e, n := errorWindow(errors, week, now, stats)
+	e, n := errorWindow(errors, week, "", now, stats)
 	if e.Total != 1 || e.Tokens != 2 || n != 0 {
 		t.Errorf("errors: %+v, excluded %d", e, n)
 	}

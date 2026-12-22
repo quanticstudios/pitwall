@@ -81,6 +81,8 @@ func TestCheckStart(t *testing.T) {
 		{name: "worker credentials", check: proto.HostCheck{Repo: "~/app", Env: []string{"WORKER_KEY=worker"}}, origin: "envonly", want: []string{"warn: push permission not checked"}},
 		{name: "worker ssh command", check: proto.HostCheck{Repo: "~/app", Env: []string{"GIT_SSH_COMMAND=env CUSTOM_SSH=1 ssh"}}, origin: "custom", want: []string{"warn: push permission not checked"}},
 		{name: "a read-only origin", check: proto.HostCheck{Repo: "~/app"}, origin: "readonly", want: []string{"git cannot push to origin: ERROR: The key you are authenticating with has been marked as read only."}},
+		{name: "a read-only origin for a local-only worker", check: proto.HostCheck{Repo: "~/app", Local: true}, origin: "readonly"},
+		{name: "an unreachable origin for a local-only worker", check: proto.HostCheck{Repo: "~/app", Local: true}, origin: "down", want: []string{"git cannot read origin: ssh: connect to host down"}},
 		{name: "an unreachable origin", check: proto.HostCheck{Repo: "~/app"}, origin: "down", want: []string{"git cannot read origin: ssh: connect to host down"}},
 		{name: "no repository", check: proto.HostCheck{Cmd: []string{"sh"}, Repo: "~/nowhere", Clone: "https://example.com/app.git"},
 			want: []string{"no git repository at ~/nowhere"}},

@@ -188,7 +188,21 @@ timebox = 15
 	if code, _, stderr := worktreeOutput("new", "fix", "--ticket", "DEMO-1"); code == 0 || !strings.Contains(stderr, "older than these fleet flags") {
 		t.Fatalf("old daemon: %d %q", code, stderr)
 	}
+	fakeCLI(t, cliExchange{state: before, level: proto.Level}, cliExchange{
+		request: proto.NewWorkspace{
+			ProjectID: "g", Name: "fix", Lane: "small", LaneBrief: "Fix login.", Local: true,
+			LaneContract: contract, LanePrograms: map[string]string{"sh": sh},
+		}, state: after,
+	})
+	if code, out, stderr := worktreeOutput("new", "fix", "--lane", "small", "--local", "--", "Fix login."); code != 0 || out != "#1\n" {
+		t.Fatalf("--local: %d %q %s", code, out, stderr)
+	}
+	fakeCLI(t, cliExchange{state: before, level: proto.LocalLevel - 1})
+	if code, _, stderr := worktreeOutput("new", "fix", "--lane", "small", "--local", "--", "Fix login."); code == 0 || !strings.Contains(stderr, "older than these fleet flags") {
+		t.Fatalf("--local on an old daemon: %d %q", code, stderr)
+	}
 	for args, want := range map[string]string{
+		"new x --local -- claude go":                             "--local needs --as or --lane",
 		"new x --lane big -- go":                                 `no lane "big"`,
 		"new x --lane small":                                     "--lane needs a brief",
 		"new x --lane small --preset Quick -- go":                "one of --preset and --lane",

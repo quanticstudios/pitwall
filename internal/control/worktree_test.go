@@ -53,3 +53,19 @@ func TestLane(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalBrief(t *testing.T) {
+	for _, tc := range []struct {
+		brief string
+		local bool
+		want  string
+	}{
+		{"Fix it.", false, "Fix it."},
+		{"Fix it.", true, "Fix it.\n\n" + LocalLine},
+		{" ", true, " "}, // still no brief, which Lane refuses
+	} {
+		if got := LocalBrief(tc.brief, tc.local); got != tc.want {
+			t.Errorf("LocalBrief(%q, %v) = %q, want %q", tc.brief, tc.local, got, tc.want)
+		}
+	}
+}

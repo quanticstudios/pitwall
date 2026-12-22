@@ -80,11 +80,12 @@ func (d *Daemon) workspaceBrief(s config.Settings, m proto.NewWorkspace, root st
 		}
 		s.Fleet.Contract = m.LaneContract
 	}
-	if fleet.HasNotes(m.LaneBrief) {
-		return s.Fleet.Brief(m.LaneBrief)
+	brief := control.LocalBrief(m.LaneBrief, m.Local)
+	if fleet.HasNotes(brief) {
+		return s.Fleet.Brief(brief)
 	}
 	return d.promptWithNotes(root, func(notes string) (string, error) {
-		text, err := fleet.WithNotes(s.Fleet, notes, m.LaneBrief)
+		text, err := fleet.WithNotes(s.Fleet, notes, brief)
 		if err != nil {
 			return "", err
 		}

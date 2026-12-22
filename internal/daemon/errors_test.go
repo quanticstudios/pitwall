@@ -67,6 +67,7 @@ func TestErrorsLogged(t *testing.T) {
 	hook(t, d, "claude_post_tool_use_failure")
 	hookJSON(t, d, `{"session_id":"s1","transcript_path":"/t.jsonl","cwd":"/home/u/repo","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"grep -q x f"},"error":"Exit code 1"}`)
 	hook(t, d, "claude_stop_failure")
+	d.refusalJobs.Wait()
 	l.Close(time.Second)
 
 	evs, err := errlog.Read(path, time.Time{})
@@ -185,6 +186,16 @@ func TestRepeatedError(t *testing.T) {
 	}
 	d.mu.Unlock()
 
+	// A search that found nothing ran, so it ends a run as a success does.
+	fail(5)
+	repeats(5)
+	hookJSON(t, d, `{"session_id":"s1","transcript_path":"/t.jsonl","cwd":"/home/u/repo","hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"ls; grep x f"},"error":"Exit code 1\nf"}`)
+	repeats(0)
+	fail(4)
+	repeats(0)
+	fail(1)
+	repeats(5)
+
 	fail(5)
 	d.noteUserKey("a", []byte("y"))
 	repeats(0)
@@ -277,6 +288,7 @@ func TestRepeatedErrorStoredSignature(t *testing.T) {
 	for range repeatAfter {
 		must(t, d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderCodex, Payload: payload}))
 	}
+	d.refusalJobs.Wait() // a scan still reads the log
 	l.Close(time.Second)
 	evs, err := errlog.Read(path, time.Time{})
 	if err != nil || len(evs) != repeatAfter {

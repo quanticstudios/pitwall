@@ -408,7 +408,15 @@ const Version = 18
 // Level 156 added model.FleetOutcome.Fixes, Rejected and Task (ENG-4024):
 // a task's review rounds, the approaches they ruled out and its first
 // prompt. An older peer shows none.
-const Level = 156
+//
+// Level 157 added NewWorkspace.Local, HostCheck.Local, model.Lane.Local and
+// model.FleetTask.Local (LocalLevel). An older daemon ignores HostCheck.Local
+// and checks the push too.
+const Level = 157
+
+// LocalLevel added local-only workers. An older daemon would drop the flag
+// and tell the worker to push, so clients refuse to send it one.
+const LocalLevel = 157
 
 // AutomationLevel added TriggerAutomation.
 const AutomationLevel = 154
@@ -601,15 +609,16 @@ const HostCheckLevel = 79
 // NewSession or NewWorkspace would start it: Cmd on the daemon's PATH,
 // pitwall's hooks and the agent's login in the config dir Env over the
 // daemon's environment names, and with Repo set, a git work tree there
-// whose origin git can read and attempt a dry-run push to, and gh can open a pull request
-// on when it is on GitHub. A leading ~/ in Repo is the daemon's home
-// folder. Clone, origin's URL on the asking machine, goes in the clone
-// command a missing Repo's fix gives. The daemon answers this client alone
-// with a HostCheckResult.
+// whose origin git can read and, unless Local, attempt a dry-run push to, and
+// gh can open a pull request on when it is on GitHub. A leading ~/ in Repo is
+// the daemon's home folder. Clone, origin's URL on the asking machine, goes in
+// the clone command a missing Repo's fix gives. The daemon answers this client
+// alone with a HostCheckResult.
 type HostCheck struct {
 	Cmd, Env    []string
 	Repo, Clone string
 	Cwd         string // the worker's launch directory, including a leading ~/
+	Local       bool   // NewWorkspace.Local: the worker never pushes, so skip the push checks
 }
 
 // HostCheckResult is what would stop a HostCheck's worker, or with Warn
@@ -793,6 +802,9 @@ func Since(msg any) int {
 	case RemoteWorkers, Reparent:
 		return RemoteWorkerLevel
 	case NewWorkspace:
+		if m.Local {
+			return LocalLevel
+		}
 		if m.Agent != "" {
 			return NamedAgentsLevel
 		}
@@ -1103,6 +1115,9 @@ type NewWorkspace struct {
 	// LanePrograms maps a preset's agent command to the executable on the caller's PATH.
 	LaneContract string
 	LanePrograms map[string]string
+	// Local is model.Lane.Local. It needs Agent or Lane, whose prompt the
+	// daemon writes.
+	Local bool
 }
 
 type RenameWorkspace struct {

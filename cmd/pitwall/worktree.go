@@ -32,7 +32,7 @@ const worktreeUsage = `usage:
                                 ahead of and behind the default branch (--all: every
                                 repo pitwall has a group for)
   pitwall worktree new <name> [--from <ref> | --branch <branch> | --pr <n>]
-                       [--as <agent>] [--preset <name> | --lane <lane>] [--guard]
+                       [--as <agent>] [--preset <name> | --lane <lane>] [--guard] [--local]
                        [--ticket <id>] [--title <text>] [--stack <name>]
                        [--routing static|auto] [--driver <preset> --reason <text>]
                        [--host <name> [--repo <path>] [--id <id>]] [-- cmd args...]
@@ -45,7 +45,10 @@ const worktreeUsage = `usage:
                                 skills and ordering skills, fleet contract, role brief
                                 and optional task after --. --preset runs a
                                 [[agents.preset]] with cmd's args after its own; --guard
-                                denies the agent pushes and merges. --lane (fleet mode)
+                                denies the agent pushes and merges. --local (with
+                                --as or --lane) tells it to commit on the branch and
+                                not to push or open a pull request, in every later
+                                stage, respawn and fix round too. --lane (fleet mode)
                                 runs the lane's preset with the words after -- as one
                                 brief, the worker contract before it, on the lane's host
                                 if it has one. --routing overrides the lane's routing
@@ -103,6 +106,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		flags.StringVar(&preset, "preset", "", "")
 		flags.StringVar(&lane, "lane", "", "")
 		flags.BoolVar(&guarded, "guard", false, "")
+		flags.BoolVar(&worker.Local, "local", false, "")
 		flags.StringVar(&host, "host", "", "")
 		flags.StringVar(&tabID, "id", "", "")
 		flags.StringVar(&repo, "repo", "", "")
@@ -130,6 +134,9 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	}
 	if (command == "ls" || command == "prune") != (len(args) == 0) || len(args) > 1 || dashes && len(cmd) == 0 && preset == "" && worker.Agent == "" {
 		return errors.New(worktreeUsage)
+	}
+	if worker.Local && worker.Agent == "" && lane == "" {
+		return errors.New("--local needs --as or --lane, so pitwall can write the worker's prompt")
 	}
 	var laneBrief string
 	var fleetConfig config.Settings
@@ -233,6 +240,16 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		}
 		return listWorktrees(ctx, out, state, roots)
 	case "new":
+		if parent, err := resolveTab(state, "", ""); err == nil {
+			// why: a start on another host never reaches this daemon's plan.
+			plan := state.Fleet[parent.ID]
+			if t := plan.Task(worker.FleetMeta.Ticket); t != nil && t.Local {
+				if worker.Agent == "" && lane == "" && len(cmd) > 0 {
+					return fmt.Errorf("task %s is local-only: start it with --as or --lane, so pitwall can write the worker's prompt", t.ID)
+				}
+				worker.Local = true
+			}
+		}
 		fleetLevel := proto.Since(worker)
 		if host == "" && level < fleetLevel {
 			return errors.New("the pitwall daemon running is older than these fleet flags; restart or update pitwall")
@@ -245,7 +262,7 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		if worker.Agent == "" && lane != "" && (host != "" || level < proto.FleetRoutingLevel) {
 			// Notes are this machine's, so a host's daemon does not have them.
 			notes := fleet.NotesFor(root, gitstat.CommonDir(ctx, root))
-			text, err := fleet.WithNotes(fleetConfig.Fleet, notes, laneBrief)
+			text, err := fleet.WithNotes(fleetConfig.Fleet, notes, control.LocalBrief(laneBrief, worker.Local))
 			if err != nil {
 				return err
 			}

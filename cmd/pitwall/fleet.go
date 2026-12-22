@@ -21,7 +21,8 @@ import (
 
 const fleetUsage = `usage:
   pitwall fleet set [--session <name>] [--tab <tab>] [<file>|-]
-                          add or update tasks from a fleet map on stdin or in a file
+                          add or update tasks from a fleet map on stdin or in a file;
+                          "local": true on a row keeps its workers from pushing
   pitwall fleet ls [--session <name>] [--json]
                           list the session's fleet plans, selected orchestrator
                           and workers whose branches change the same files
@@ -112,7 +113,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		return fleetAsk(*session, pos[0])
 	}
 	req := map[string]any{}
-	var hasStages bool
+	var hasStages, hasLocal bool
 	switch command {
 	case "set":
 		if len(pos) == 1 && pos[0] != "-" {
@@ -128,6 +129,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("fleet map: %w", err)
 		}
 		hasStages = slices.ContainsFunc(patch.Tasks, func(t model.FleetTask) bool { return len(t.Stages) > 0 })
+		hasLocal = slices.ContainsFunc(patch.Tasks, func(t model.FleetTask) bool { return t.Local })
 		req["type"], req["patch"] = "fleetSet", patch
 	case "clear":
 		req["type"] = "fleetClear"
@@ -166,7 +168,7 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		req["tab"] = tab
 	}
 	var sess string
-	if hasStages {
+	if hasStages || hasLocal {
 		conn, err := dialCLI()
 		if err != nil {
 			return err
@@ -176,8 +178,11 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if m.Level < proto.StagesLevel {
+		if hasStages && m.Level < proto.StagesLevel {
 			return errors.New("this daemon is older than pitwall's stages; restart it to use stages")
+		}
+		if hasLocal && m.Level < proto.LocalLevel {
+			return errors.New("this daemon is older than local-only tasks and would tell their workers to push; restart it to use local")
 		}
 		if *session != "" {
 			sess = *session
@@ -240,6 +245,7 @@ type fleetMapRow struct {
 	Lane      string            `json:"lane"`
 	Driver    string            `json:"driver"`
 	Stages    []string          `json:"stages"`
+	Local     bool              `json:"local"`
 	WaitsFor  []json.RawMessage `json:"waits_for"`
 	WaitUntil model.WaitUntil   `json:"wait_until"`
 }
@@ -291,7 +297,7 @@ func readFleetMap(in io.Reader) (model.FleetPatch, error) {
 		if strings.TrimSpace(row.Ticket) == "" {
 			return model.FleetPatch{}, errors.New("ticket is required")
 		}
-		t := model.FleetTask{ID: row.Ticket, Ticket: row.Ticket, Title: row.Title, Stack: row.Stack, Branch: row.Branch, Onto: row.Base, Lane: row.Lane, Driver: row.Driver, Stages: row.Stages}
+		t := model.FleetTask{ID: row.Ticket, Ticket: row.Ticket, Title: row.Title, Stack: row.Stack, Branch: row.Branch, Onto: row.Base, Lane: row.Lane, Driver: row.Driver, Stages: row.Stages, Local: row.Local}
 		for _, raw := range row.WaitsFor {
 			wait := model.FleetWait{Until: row.WaitUntil}
 			if raw[0] == '"' {
@@ -358,7 +364,7 @@ func printFleet(out io.Writer, data map[string]any) error {
 		if len(p.Tasks) == 0 {
 			continue
 		}
-		fmt.Fprintln(w, "  TASK\tSTACK\tBRANCH\tBASE\tLANE\tDRIVER\tTAB\tWAITS FOR\tTITLE")
+		fmt.Fprintln(w, "  TASK\tSTACK\tBRANCH\tBASE\tLANE\tDRIVER\tLOCAL\tTAB\tWAITS FOR\tTITLE")
 		for _, t := range p.Tasks {
 			var waits []string
 			for _, wait := range t.WaitsFor {
@@ -372,7 +378,11 @@ func printFleet(out io.Writer, data map[string]any) error {
 			if t.Workspace != "" {
 				tab = "@" + t.Workspace
 			}
-			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stack, t.Branch, t.Onto, t.Lane, t.Driver, tab, strings.Join(waits, ", "), t.Title)
+			local := ""
+			if t.Local {
+				local = "yes"
+			}
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stack, t.Branch, t.Onto, t.Lane, t.Driver, local, tab, strings.Join(waits, ", "), t.Title)
 		}
 	}
 	if err := w.Flush(); err != nil {

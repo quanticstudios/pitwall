@@ -348,8 +348,8 @@ its own PATH and environment:
 | the agent has pitwall's hooks and a login          | Claude Code or Codex    | warns                   |
 | the repository is a git work tree                  | `worktree new`          | stops, prints `git clone` |
 | `git ls-remote origin HEAD`                        | `worktree new`          | stops the start         |
-| `git push --dry-run` to origin                     | `worktree new`          | stops the start         |
-| `gh api repos/<repo>` grants push                  | a GitHub origin         | stops the start         |
+| `git push --dry-run` to origin                     | `worktree new`, not `--local` | stops the start   |
+| `gh api repos/<repo>` grants push                  | a GitHub origin, not `--local` | stops the start  |
 
 git runs with `GIT_TERMINAL_PROMPT=0` and ssh's `BatchMode`, 10 seconds
 per call. A problem prints under `box cannot start this worker; nothing

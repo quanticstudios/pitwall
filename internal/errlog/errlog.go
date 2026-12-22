@@ -1,6 +1,6 @@
 // Package errlog keeps errors.jsonl in the state directory: one JSON line
-// per command, tool call or turn of an agent that failed, so Settings can
-// show which failures repeat. A line holds text, the command and the tail of
+// per command, tool call or turn of an agent that failed, and per call a
+// hook refused, so Settings can show which repeat. A line holds text, the command and the tail of
 // its output, with secrets redacted first.
 package errlog
 
@@ -32,10 +32,11 @@ const (
 	Command = "command" // a shell command failed
 	Tool    = "tool"    // another tool call failed, such as Edit or Read
 	API     = "api"     // the API ended the turn
+	Refusal = "refusal" // a hook refused a tool call, which never ran
 )
 
 // How much text a line keeps: the start of the command, and the end of
-// the output, where errors are.
+// the output, where errors are, or the start of a refusal's reason.
 const (
 	commandLen = 300
 	outputLen  = 600
@@ -53,14 +54,21 @@ type Event struct {
 	Kind     string    `json:"kind"`
 	Tool     string    `json:"tool,omitempty"`
 	Command  string    `json:"command,omitempty"`
-	Output   string    `json:"output,omitempty"`
+	Output   string    `json:"output,omitempty"` // a refusal's is the hook's reason
 	Exit     int       `json:"exit,omitempty"`
 	Cwd      string    `json:"cwd,omitempty"`
-	// Quiet marks a command that exited 1 with no output, as grep finding
-	// nothing does; Interrupted one the user stopped. Both are kept, in
-	// groups of their own.
-	Quiet       bool `json:"quiet,omitempty"`
-	Interrupted bool `json:"interrupted,omitempty"`
+	// Quiet marks a command that exited 1 because its last part, Probe,
+	// found nothing, and in older lines, which have no Probe, one that
+	// exited 1 with no output; Interrupted marks one the user stopped.
+	// Both are kept, in groups of their own.
+	Quiet       bool   `json:"quiet,omitempty"`
+	Probe       string `json:"probe,omitempty"` // such as "grep"
+	Interrupted bool   `json:"interrupted,omitempty"`
+	// Hook is the program that refused the call, "" when the agent does
+	// not name it, and Call the agent's id for the call, which keeps a
+	// refusal from being logged twice.
+	Hook string `json:"hook,omitempty"`
+	Call string `json:"call,omitempty"`
 	// Size is the runes of the command and the whole output before the
 	// cut: about what the failure cost the agent in tokens, see Tokens.
 	Size int   `json:"size,omitempty"`
@@ -128,13 +136,10 @@ func Trim(e Event) Event {
 	// A secret cut at that edge would no longer match its pattern, so the
 	// cut text loses its partial line, or partial word when it is one line.
 	cmd, out := []rune(e.Command), []rune(e.Output)
-	if len(cmd) > 2*commandLen {
-		c := string(cmd[:2*commandLen])
-		i := strings.LastIndexByte(c, '\n')
-		if i < 0 {
-			i = max(0, strings.LastIndexFunc(c, unicode.IsSpace)) // none: nothing is left
-		}
-		cmd = []rune(c[:i])
+	e.Command = keepStart(cmd, commandLen)
+	if e.Kind == Refusal {
+		e.Output = keepStart(out, outputLen)
+		return e
 	}
 	if len(out) > 8*outputLen {
 		o := string(out[len(out)-8*outputLen:])
@@ -155,18 +160,30 @@ func Trim(e Event) Event {
 		}
 		out = []rune(o[i:])
 	}
-	cmd, out = []rune(strings.TrimSpace(logs.Redact(string(cmd)))), []rune(strings.TrimSpace(logs.Redact(string(out))))
-	if len(cmd) > commandLen {
-		e.Command = string(cmd[:commandLen-1]) + "…"
-	} else {
-		e.Command = string(cmd)
-	}
+	out = []rune(strings.TrimSpace(logs.Redact(string(out))))
 	if len(out) > outputLen {
 		e.Output = "…" + string(out[len(out)-outputLen+1:])
 	} else {
 		e.Output = string(out)
 	}
 	return e
+}
+
+// keepStart is the first n runes of text, redacted; see Trim.
+func keepStart(text []rune, n int) string {
+	if len(text) > 2*n {
+		c := string(text[:2*n])
+		i := strings.LastIndexByte(c, '\n')
+		if i < 0 {
+			i = max(0, strings.LastIndexFunc(c, unicode.IsSpace)) // none: nothing is left
+		}
+		text = []rune(c[:i])
+	}
+	text = []rune(strings.TrimSpace(logs.Redact(string(text))))
+	if len(text) > n {
+		return string(text[:n-1]) + "…"
+	}
+	return string(text)
 }
 
 // Close writes what is queued, waiting at most timeout.
@@ -177,9 +194,12 @@ func (l *Log) Close(timeout time.Duration) {
 }
 
 // Read returns the events at or after since from path.1 and path, oldest
-// first.
+// first: a refusal is written after it happened, so the lines are not in
+// order.
 func Read(path string, since time.Time) ([]Event, error) {
-	return logs.ReadJSONL(path, func(e Event) bool { return e.V != 0 && !e.T.Before(since) })
+	evs, err := logs.ReadJSONL(path, func(e Event) bool { return e.V != 0 && !e.T.Before(since) })
+	slices.SortStableFunc(evs, func(a, b Event) int { return a.T.Compare(b.T) })
+	return evs, err
 }
 
 // Group is the events of one signature.
@@ -287,7 +307,7 @@ var errorWords = []string{"error", "not found", "does not exist", "no such", "no
 var (
 	quoted = regexp.MustCompile(`"[^"]*"|'[^']*'|` + "`[^`]*`")
 	glob   = regexp.MustCompile(`\S*\*\S*`)
-	path   = regexp.MustCompile(`(^|[\s=:(\[])(?:~?/[^\s:,;()\]]+|[\w.@+-]+(?:/[\w.@+-]+)+)`)
+	path   = regexp.MustCompile(`(^|[\s=:(\[])(?:(?:~?/|[A-Za-z]:[\\/])[^\s:,;()\]]+|[\w.@+-]+(?:/[\w.@+-]+)+)`)
 	hex    = regexp.MustCompile(`\b(?:0x)?[0-9a-fA-F]{7,}\b`)
 	digits = regexp.MustCompile(`(^|[^A-Za-z\d])\d+`)
 	shell  = regexp.MustCompile(`^(\w+):N:`)
@@ -320,10 +340,21 @@ const sigLen = 160
 // output with an error word in it, or else its last line, with quoted
 // text, globs, paths, hex ids and numbers made placeholders. ANSI escapes
 // and shell start noise are dropped first; a line left as a bare path or
-// number gives way to the tool and exit code.
+// number gives way to the tool and exit code. A refusal's is its hook and
+// the first line of the reason.
 func Signature(e Event) string {
 	if e.Interrupted {
 		return "Interrupted by you: " + head(e)
+	}
+	if e.Kind == Refusal {
+		return refusalSig(e)
+	}
+	switch e.Probe {
+	case "":
+	case "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "git grep", "pgrep", "pkill", "pidof", "lsof":
+		return "No matches from " + e.Probe
+	default:
+		return "Exit 1 from a check with " + e.Probe
 	}
 	if e.Kind == Command && strings.TrimSpace(e.Output) == "" {
 		switch e.Exit {
@@ -337,7 +368,7 @@ func Signature(e Event) string {
 			}
 		}
 	}
-	if e.Quiet {
+	if e.Quiet || e.Kind == Command && e.Exit == 1 && strings.TrimSpace(e.Output) == "" {
 		return "Exit 1 with no output: " + head(e)
 	}
 	line := ""
@@ -357,6 +388,41 @@ func Signature(e Event) string {
 	if pythonImport.MatchString(line) {
 		return line
 	}
+	line = mask(line)
+	if line != "" && !bare.MatchString(line) {
+		return line
+	}
+	switch {
+	case e.Kind == API:
+		return "API error"
+	case e.Exit != 0:
+		return fmt.Sprintf("%s failed with exit %d", cmp.Or(e.Tool, "command"), e.Exit)
+	case e.Tool != "":
+		return e.Tool + " failed"
+	}
+	return "failed with no output"
+}
+
+// refusalSig is a refusal's signature. A first line that is only a name,
+// as "guard:" above a list of what is wrong, takes the next one too.
+func refusalSig(e Event) string {
+	line := ""
+	for l := range strings.Lines(ansi.Strip(e.Output)) {
+		line = strings.TrimSpace(line + " " + strings.TrimSpace(l))
+		if line != "" && (strings.Contains(line, " ") || !strings.HasSuffix(line, ":")) {
+			break
+		}
+	}
+	line = cmp.Or(mask(line), "no reason given")
+	if e.Hook != "" && !strings.HasPrefix(line, e.Hook) {
+		line = e.Hook + ": " + line
+	}
+	return "Refused by a hook: " + line
+}
+
+// mask makes line's quoted text, globs, paths, hex ids and numbers
+// placeholders, and caps it.
+func mask(line string) string {
 	line = quoted.ReplaceAllString(line, "<str>")
 	line = glob.ReplaceAllString(line, "<glob>")
 	line = path.ReplaceAllString(line, "$1<path>")
@@ -372,18 +438,7 @@ func Signature(e Event) string {
 	if r := []rune(line); len(r) > sigLen {
 		line = string(r[:sigLen-1]) + "…"
 	}
-	if line != "" && !bare.MatchString(line) {
-		return line
-	}
-	switch {
-	case e.Kind == API:
-		return "API error"
-	case e.Exit != 0:
-		return fmt.Sprintf("%s failed with exit %d", cmp.Or(e.Tool, "command"), e.Exit)
-	case e.Tool != "":
-		return e.Tool + " failed"
-	}
-	return "failed with no output"
+	return line
 }
 
 // noise is whether l, trimmed, is a line of shellNoise.
@@ -413,7 +468,8 @@ func Report(gs []Group, n int, span, order string) string {
 	fmt.Fprintf(&b, "# Agent errors, %s\n\n", span)
 	fmt.Fprintf(&b, "My coding agents hit these %d errors, about %s tokens of commands and output, grouped by cause, %s. "+
 		"Each one is a wasted step. Find why each happens and fix it in my setup: CLAUDE.md or AGENTS.md, shell config, or a missing tool. "+
-		"\"Exit 1 with no output\" and \"Interrupted by you\" groups may not be bugs; check whether the agent should run something else.\n", total, short(toks), order)
+		"\"Exit 1 with no output\" and \"Interrupted by you\" groups may not be bugs; check whether the agent should run something else. "+
+		"\"Refused by a hook\" groups are calls my own hooks stopped: have the agent do what the hook asks for first, or change the hook.\n", total, short(toks), order)
 	if len(gs) > 1 {
 		var top []string
 		for _, g := range ByTokens(gs)[:min(3, len(gs))] {
@@ -432,13 +488,17 @@ func Report(gs []Group, n int, span, order string) string {
 		}
 		if e.Command != "" {
 			label := "command"
-			if e.Kind == Tool {
-				label = e.Tool
+			if e.Kind == Tool || e.Kind == Refusal {
+				label = cmp.Or(e.Tool, label)
 			}
 			fmt.Fprintf(&b, "\n%s:\n```\n%s\n```\n", label, e.Command)
 		}
 		if e.Output != "" {
-			fmt.Fprintf(&b, "\noutput:\n```\n%s\n```\n", e.Output)
+			label := "output"
+			if e.Kind == Refusal {
+				label = "the hook's reason"
+			}
+			fmt.Fprintf(&b, "\n%s:\n```\n%s\n```\n", label, e.Output)
 		}
 	}
 	return b.String()

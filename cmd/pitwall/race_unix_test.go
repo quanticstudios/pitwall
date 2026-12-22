@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,11 +14,14 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/race"
 )
 
-// start opens a worker per direction from one commit with its brief, and
+// start opens a local-only worker per direction from one commit with its brief, and
 // when one cannot start it says so and keeps the others.
 func TestRaceStart(t *testing.T) {
 	startRealDaemon(t)
@@ -71,10 +75,17 @@ contract = "`+filepath.Join(filepath.Dir(cfg), "contract.md")+`"
 		for deadline := time.Now().Add(10 * time.Second); brief == nil && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			brief, _ = os.ReadFile(filepath.Join(tree, "brief"))
 		}
-		for _, want := range []string{"Follow the contract.", "Make the parser fast.", b.Direction, "sh bench.sh", "higher is better", "Don't edit the check", "READY TO SCORE"} {
+		for _, want := range []string{"Follow the contract.", "Make the parser fast.", b.Direction, "sh bench.sh", "higher is better", "Don't edit the check", "READY TO SCORE", control.LocalLine} {
 			if !strings.Contains(string(brief), want) {
 				t.Errorf("%s: no %q in the brief:\n%s", b.Name, want, brief)
 			}
+		}
+		// The role's own order to push is gone, and pitwall's later prompts read the lane.
+		if strings.Contains(string(brief), "push the branch and open the pull request") {
+			t.Errorf("%s is told to push:\n%s", b.Name, brief)
+		}
+		if w := raceTab(t, b.Name); !w.Lane.Local {
+			t.Errorf("%s is not local-only: %+v", b.Name, w.Lane)
 		}
 		if strings.Contains(string(brief), "Rewrite it.") {
 			t.Errorf("%s has another worker's direction:\n%s", b.Name, brief)
@@ -83,6 +94,72 @@ contract = "`+filepath.Join(filepath.Dir(cfg), "contract.md")+`"
 	// A second race of that name would mix with the first one's branches.
 	if _, _, err := raceOutput(ctx, "start", "fast", "--check", "true", "--lower", "--", "a", "b", "c"); err == nil || !strings.Contains(err.Error(), "fast-1 exists") {
 		t.Errorf("second start: %v", err)
+	}
+}
+
+// raceTab is the tab on branch name.
+func raceTab(t *testing.T, name string) model.Workspace {
+	t.Helper()
+	conn, err := dialCLI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	m, err := syncMsg(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range m.State.Workspaces {
+		if w.Name == name {
+			return w
+		}
+	}
+	t.Fatalf("no tab %s", name)
+	return model.Workspace{}
+}
+
+// A daemon from before local-only workers would tell a racer to push, so
+// start says to update it and leaves no branch and no race.
+func TestRaceStartOldDaemon(t *testing.T) {
+	repo := gitRepo(t)
+	t.Chdir(repo)
+	commitFiles(t, repo, map[string]string{"f": "x"})
+	setHome(t, t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("PITWALL_PANE", "")
+	sock := sockPath(t, "race.sock")
+	t.Setenv("PITWALL_SOCKET", sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 2)
+	go func() {
+		for range 2 { // a connection per worker
+			nc, err := ln.Accept()
+			if err == nil {
+				err = serveCLI(nc, []cliExchange{{state: model.State{}, level: proto.LocalLevel - 1}})
+			}
+			served <- err
+		}
+	}()
+	out, stderr, err := raceOutput(t.Context(), "start", "fast", "--check", "true", "--lower", "--", "Make it fast.", "Cache it.", "Rewrite it.")
+	ln.Close()
+	for range 2 {
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "no worker started") || out != "" ||
+		strings.Count(stderr, "daemon running is older than these fleet flags; restart or update pitwall") != 2 {
+		t.Errorf("start: %v\n%s\n%s", err, out, stderr)
+	}
+	if gitstat.Qualify(t.Context(), repo, "fast-1") != "" {
+		t.Error("a refused start left its branch")
+	}
+	if _, err := race.Load(config.StateDir(), repo, "fast"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refused start recorded a race: %v", err)
 	}
 }
 

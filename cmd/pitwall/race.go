@@ -177,7 +177,7 @@ func startRace(ctx context.Context, r race.Race, from, preset, as, shared string
 	var failed int
 	for i, direction := range directions {
 		b := raceBranch(r.Name, i)
-		args := []string{"new", b, "--from", r.Base, "--as", as}
+		args := []string{"new", b, "--from", r.Base, "--as", as, "--local"}
 		if preset != "" {
 			args = append(args, "--driver", preset, "--reason", "race "+r.Name)
 		}
@@ -213,7 +213,7 @@ func startRace(ctx context.Context, r race.Race, from, preset, as, shared string
 // raceBrief is one worker's brief.
 //
 // why: not DONE as the last line. A named agent's DONE hands its tab to the
-// next stage, which has never seen this brief and may open a pull request.
+// next stage, which has never seen this brief.
 func raceBrief(r race.Race, shared, direction string) string {
 	return fmt.Sprintf(`%s
 
@@ -484,7 +484,7 @@ func printRace(out io.Writer, res *raceResult) error {
 	var err error
 	switch {
 	case res.Winner != "":
-		_, err = fmt.Fprintf(out, "Winner: %s. Look at it with: %s\n", res.Winner, res.Look)
+		_, err = fmt.Fprintf(out, "Winner: %s. Look at it with: %s\nIts worker was told not to push, so push the branch and open the pull request yourself.\n", res.Winner, res.Look)
 	case len(tied) > 0:
 		_, err = fmt.Fprintf(out, "No winner: %s beat the base, but not each other.\n", strings.Join(tied, " and "))
 	case res.Runs < race.MinRuns:

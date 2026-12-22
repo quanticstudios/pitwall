@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -63,6 +64,34 @@ func TestPrintFleetShowsCast(t *testing.T) {
 	}
 	if got := out.String(); !strings.Contains(got, "Cast: designer=opus, engineer=neon") {
 		t.Fatalf("printFleet missing Cast line:\n%s", got)
+	}
+}
+
+func TestFleetLocalTask(t *testing.T) {
+	const local = `[{"ticket":"DEMO-1","local":true},{"ticket":"DEMO-2"}]`
+	patch, err := readFleetMap(strings.NewReader(local))
+	if err != nil || !patch.Tasks[0].Local || patch.Tasks[1].Local {
+		t.Fatalf("readFleetMap = %+v, %v", patch.Tasks, err)
+	}
+
+	var out bytes.Buffer
+	if err := printFleet(&out, map[string]any{"plans": map[string]model.FleetPlan{"w1": {Tasks: patch.Tasks}}}); err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(rows) != 5 || !strings.Contains(rows[2], "LOCAL") || !strings.Contains(rows[3], "yes") || strings.Contains(rows[4], "yes") {
+		t.Fatalf("fleet ls:\n%s", out.String())
+	}
+
+	for level, want := range map[int]int{proto.LocalLevel - 1: 0, proto.LocalLevel: 1} {
+		t.Run(fmt.Sprint("level ", level), func(t *testing.T) {
+			gotReqs := fakeFleetDaemon(t, level)
+			var stderr bytes.Buffer
+			code := runFleet([]string{"set", "--tab", "@w1"}, strings.NewReader(local), io.Discard, &stderr)
+			if reqs := gotReqs(); len(reqs) != want || (code == 0) != (want == 1) {
+				t.Fatalf("code %d, %d requests, want %d: %s", code, len(reqs), want, &stderr)
+			}
+		})
 	}
 }
 

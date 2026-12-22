@@ -94,7 +94,7 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 		return LaneFailed
 	}
 	if isEndedTurn(act) {
-		if act.ReportStatus == ReportProgress {
+		if act.ReportStatus == ReportProgress && !s.LocalDone(w, *act) {
 			return LaneIdle
 		}
 		return LaneDone
@@ -103,6 +103,16 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 		return LaneDone
 	}
 	return LaneIdle
+}
+
+// LocalDone reports whether w is a local-only worker whose ended turn act
+// finished its work: it said DONE, or it left commits, which stand in for the
+// pull request it must not open. A stage with another after it needs DONE.
+func (s *State) LocalDone(w Workspace, act Activity) bool {
+	if !w.Lane.Local || act.State == StateWorking || act.ReportStatus == ReportBlocked {
+		return false
+	}
+	return act.ReportStatus == ReportDone || w.Lane.StageIndex >= len(w.Lane.Stages)-1 && s.Stats[w.ID].Ahead > 0
 }
 
 func isEndedTurn(a *Activity) bool {

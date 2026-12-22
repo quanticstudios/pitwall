@@ -393,8 +393,12 @@ esac
 A worker that must not push or merge gets `--guard`, or every
 `worktree new` worker does when the user sets `guard_workers`. Its agent
 then gets a deny with a reason for `git push`, `gh pr merge` and the like,
-and should stop and report instead. `--preset NAME` starts one of the
-user's [agent presets](usage.md#agent-presets), with the prompt after `--`.
+and should stop and report instead. When the work should stay on its
+branch, start the worker with `--local` and `--as` or `--lane`: pitwall then
+tells it, its later stages, respawns and fix rounds to commit and not to
+push or open a pull request, and it reads as done without one. `--preset NAME`
+starts one of the user's [agent presets](usage.md#agent-presets), with the
+prompt after `--`.
 
 Without `--guard`, a `worktree new` worker can push but not print secrets:
 `env`, `printenv`, `ps aux`, `pgrep -a` and the like get a deny that names
@@ -535,9 +539,9 @@ EOF
 A row takes `ticket` (required), `title`, `lane`, `driver` (a preset
 name), `stack` (a branch several tasks land on, with one group pull
 request), `branch`, `base_branch` (the branch the work should land on),
-`waits_for` and `wait_until` (`pr`, `ci` or `merged`, the default). An
-object keyed by ticket works too, and its rows may leave out `ticket`.
-pitwall refuses a row whose preset does not exist or whose lane is off or
+`waits_for`, `wait_until` (`pr`, `ci` or `merged`, the default) and `local`
+(`true` starts the task's worker as `--local` does). An object keyed by
+ticket works too, and its rows may leave out `ticket`. pitwall refuses a row whose preset does not exist or whose lane is off or
 has no preset.
 
 The plan describes the work. It does not launch workers or check out
@@ -653,7 +657,7 @@ a number, and it must exit nonzero when the code is broken, so chain the
 tests before it.
 
 - The workers end with `READY TO SCORE`, not `DONE`, so leave out
-  `--done-line`. They commit and don't push.
+  `--done-line`. They start with `--local`, so they commit and don't push.
 - `score` runs the check recorded at the start on the base and on each
   branch in turn. It refuses while a worktree has uncommitted files. Score
   when no worker is busy: load on the machine is noise.
@@ -664,7 +668,8 @@ tests before it.
   one wins.
 - Read the diff the output names before you recommend the winner, above all
   when `changed_check_files` lists a file. pitwall merges and deletes
-  nothing.
+  nothing. To land the winner, push its branch and open the pull request
+  yourself: its worker, and any fix round on it, is told not to.
 
 ### Named agents
 
@@ -713,8 +718,8 @@ can return between stages, so read `stage` and `stage_chain` in
 Pitwall tells any stage with a later stage to commit on the branch without
 pushing or opening a pull request, and tells the last stage (or a standalone
 named agent) to push and open the pull request unless your brief says
-otherwise. When a stage hands off, its last reply stays readable with
-`pitwall read @<pane-id>` until daemon restart or closed-tab history
+otherwise. With `--local` no stage or fix round is told to push. When a stage hands off,
+its last reply stays readable with `pitwall read @<pane-id>` until daemon restart or closed-tab history
 eviction, and `pitwall wait --children` lists each finished stage's pane id
 on the worker's line (for example `#2 feat-12 done (engineer @<id>, reviewer @<id>)`).
 
@@ -751,6 +756,7 @@ is on its PATH, that a `--guard` worker has pitwall's hooks there, and for
 `worktree new` that the repository is there, git can read origin and make
 a dry-run push, and, for a GitHub origin, `gh`'s account has push access.
 A successful dry run still warns that push permission is not checked.
+A `--local` worker skips both push checks.
 A failed check prints `box cannot start this worker; nothing was started:`
 with each problem and its fix, sometimes under `fix on box:`. Tell
 the user; don't fix box's logins yourself. Missing hooks or a missing
@@ -986,8 +992,9 @@ with `--clear`, it removes the line. `ls --json` gives it as `status`, and
 stayed still for `[agents] quiet_after` (20 minutes), else `null`.
 `repeats` counts a working agent's failed calls in a row that share one
 error signature once there are 5, and `repeating` is that signature; the
-row then says `same error 5×`. A successful call, the end of the turn or
-a key from the user sets `repeats` back to 0. Each `pane_list` entry
+row then says `same error 5×`. Calls a hook refused count as one error for
+each hook and reason. A successful call, a search that found nothing, the
+end of the turn or a key from the user sets `repeats` back to 0. Each `pane_list` entry
 reports its own `repeats` and `repeating`; the top-level fields describe
 the main pane.
 

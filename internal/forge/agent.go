@@ -224,7 +224,7 @@ func FailuresPrompt(number int, checks []FailedCheck) string {
 	b := strings.Builder{}
 	b.WriteString(head.String())
 	if logs > 0 {
-		budget := MaxPrompt - head.Len() - len(tail)
+		budget := MaxPrompt - head.Len() - tailRoom
 		for _, c := range checks {
 			if c.Log != "" {
 				budget -= len("\nThe end of 's log:\n```\n\n```\n") + len(c.Name)
@@ -240,17 +240,32 @@ func FailuresPrompt(number int, checks []FailedCheck) string {
 	return capped(b.String())
 }
 
-// tail ends every message to the agent.
-const tail = "\nFix these and push."
+// tail ends every message to the agent, localTail one to a local-only
+// worker. tailRoom is what a message keeps free, so either fits MaxPrompt.
+const (
+	tail      = "\nFix these and push."
+	localTail = "\nFix these and commit on the branch. Don't push: this task is local-only."
+	tailRoom  = max(len(tail), len(localTail))
+)
 
-// capped is body and tail in at most MaxPrompt bytes, body cut at its end
-// with a note when it has to be.
+// ForLocal is one of this package's prompts, for a local-only worker when
+// local: it commits its fix and leaves the push to someone else.
+func ForLocal(prompt string, local bool) string {
+	body, ok := strings.CutSuffix(prompt, tail)
+	if !local || !ok {
+		return prompt
+	}
+	return body + localTail
+}
+
+// capped is body and tail in at most MaxPrompt bytes, with localTail in
+// tail's place too, body cut at its end with a note when it has to be.
 func capped(body string) string {
-	if len(body)+len(tail) <= MaxPrompt {
+	if len(body)+tailRoom <= MaxPrompt {
 		return body + tail
 	}
 	const cut = "\n[the rest is cut]\n"
-	return strings.ToValidUTF8(body[:MaxPrompt-len(tail)-len(cut)], "") + cut + tail
+	return strings.ToValidUTF8(body[:MaxPrompt-tailRoom-len(cut)], "") + cut + tail
 }
 
 // lastBytes is the end of s in at most n bytes, from the start of a line

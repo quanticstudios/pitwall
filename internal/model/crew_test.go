@@ -177,6 +177,36 @@ func TestWorkerLaneState(t *testing.T) {
 	}
 }
 
+// TestLocalWorkerLaneState: a local-only worker's commits stand in for a pull
+// request, so its ended turn reads done without a DONE line, except where a
+// later stage still waits for one.
+func TestLocalWorkerLaneState(t *testing.T) {
+	ended := Activity{PaneID: "p1", WorkspaceID: "w1", State: StateCompleted, ReportStatus: ReportProgress}
+	blocked, shell := ended, ended
+	blocked.ReportStatus = ReportBlocked
+	shell.State, shell.Background = StateWorking, true
+	chain := []StageStep{{Agent: "engineer"}, {Agent: "reviewer"}}
+	for name, tc := range map[string]struct {
+		lane  Lane
+		ahead int
+		act   Activity
+		want  LaneState
+	}{
+		"local with commits":        {Lane{Local: true}, 2, ended, LaneDone},
+		"local without commits":     {Lane{Local: true}, 0, ended, LaneIdle},
+		"local, last stage":         {Lane{Local: true, Stages: chain, StageIndex: 1}, 2, ended, LaneDone},
+		"local, stage before last":  {Lane{Local: true, Stages: chain}, 2, ended, LaneIdle},
+		"local, blocked":            {Lane{Local: true}, 2, blocked, LaneNeedsYou},
+		"local, a shell still runs": {Lane{Local: true}, 2, shell, LaneIdle},
+		"not local":                 {Lane{}, 2, ended, LaneIdle},
+	} {
+		st := State{Activities: []Activity{tc.act}, Stats: map[string]BranchStats{"w1": {Ahead: tc.ahead}}}
+		if got := st.WorkerLaneState(Workspace{ID: "w1", Lane: tc.lane}); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestViewWorkerHistory(t *testing.T) {
 	now := time.Now()
 	st := State{

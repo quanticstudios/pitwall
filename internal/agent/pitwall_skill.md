@@ -112,6 +112,11 @@ start the next task when what it waits for is done. `pitwall fleet ls`
 shows what is still queued. To choose a preset yourself, add
 `--driver <preset> --reason "<why>"`.
 
+When the work should stay on its branch, add `--local` to `worktree new`
+with `--as` or `--lane`, or `"local": true` to the task's row. Pitwall then
+tells the worker, its later stages, respawns and fix rounds to commit and
+not to push or open a pull request, and the worker reads as done without one.
+
 ### Named agents
 
 Start a worker by role, not by model, with `--as <agent>`. Pitwall casts
@@ -149,7 +154,8 @@ and `stage_chain` in `pitwall ls --children --json` before treating it as
 finished. The chain is done when the last stage reported `DONE`. Pitwall
 tells middle stages to commit without pushing or opening a pull request,
 and tells only the last stage (or a standalone named agent) to push and
-open the pull request unless your brief says otherwise. Each handed-off
+open the pull request unless your brief says otherwise. With `--local` no
+stage or fix round is told to push. Each handed-off
 stage's last reply stays readable with `pitwall read @<pane-id>` until
 daemon restart or closed history eviction, and `pitwall wait --children`
 lists each finished stage's pane id (such as `(engineer @<id>, reviewer @<id>)`).
@@ -252,6 +258,7 @@ is on its PATH, that a `--guard` worker has pitwall's hooks there, and for
 `worktree new` that the repository is there, git can read origin and make
 a dry-run push, and, for a GitHub origin, `gh`'s account has push access.
 A successful dry run still warns that push permission is not checked.
+A `--local` worker skips both push checks.
 A failed check prints `box cannot start this worker; nothing was started:`
 with each problem and its fix, sometimes under `fix on box:`. Tell
 the user; don't fix box's logins yourself. Missing hooks or a missing

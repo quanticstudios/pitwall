@@ -29,6 +29,7 @@ type errorsPage struct {
 	path   string // errors.jsonl; tests set it
 	window string // week, month or ever; "" is week
 	order  string // byCount or byTokens; "" is byCount
+	kind   string // an errlog kind or quietKind; "" is every kind but the quiet ones
 	read   bool   // a read has started since the page opened
 
 	mu       sync.Mutex
@@ -42,6 +43,8 @@ type errorsPage struct {
 
 // errorSum is one window of errors.jsonl.
 type errorSum struct {
+	Kind      string // the kind it counts, as errorsPage.kind
+	Quiet     int    // quiet commands it leaves out
 	Total     int
 	Tokens    int
 	Kinds     map[string]int
@@ -74,7 +77,7 @@ func (p *Page) errorsPath() string {
 // background. Frames poll for the result while it runs.
 func (p *Page) readErrorLog() {
 	p.er.read = true
-	win, path, stats := p.er.window, p.errorsPath(), p.s.Stats
+	win, kind, path, stats := p.er.window, p.er.kind, p.errorsPath(), p.s.Stats
 	p.er.mu.Lock()
 	p.er.gen++
 	gen := p.er.gen
@@ -82,7 +85,7 @@ func (p *Page) readErrorLog() {
 	p.er.mu.Unlock()
 	go func() {
 		evs, err := readErrors(path, time.Time{})
-		s, excluded := errorWindow(evs, win, time.Now(), stats)
+		s, excluded := errorWindow(evs, win, kind, time.Now(), stats)
 		p.er.mu.Lock()
 		if gen == p.er.gen {
 			p.er.sum, p.er.any, p.er.loading, p.er.err = &s, len(evs) > 0, false, ""
@@ -95,15 +98,15 @@ func (p *Page) readErrorLog() {
 	}()
 }
 
-// errorWindow counts and groups the events in win up to now. evs is
-// oldest first.
-func errorWindow(evs []errlog.Event, win string, now time.Time, stats config.Stats) (errorSum, int) {
+// errorWindow counts and groups the events of kind in win up to now. evs
+// is oldest first.
+func errorWindow(evs []errlog.Event, win, kind string, now time.Time, stats config.Stats) (errorSum, int) {
 	first := now
 	if len(evs) > 0 {
 		first = evs[0].T
 	}
 	from := windowFrom(win, now, first)
-	s := errorSum{Kinds: map[string]int{}, Providers: map[string]int{}}
+	s := errorSum{Kind: kind, Kinds: map[string]int{}, Providers: map[string]int{}}
 	var in []errlog.Event
 	excluded, counted := map[string]bool{}, map[string]bool{}
 	for _, e := range evs {
@@ -118,6 +121,15 @@ func errorWindow(evs []errlog.Event, win string, now time.Time, stats config.Sta
 				if id != "" {
 					counted[id] = true
 				}
+				continue
+			}
+			if e.Quiet != (kind == quietKind) {
+				if kind == "" {
+					s.Quiet++
+				}
+				continue
+			}
+			if kind != "" && kind != quietKind && e.Kind != kind {
 				continue
 			}
 			in = append(in, e)
@@ -139,18 +151,59 @@ func errorsNote(s *errorSum, any, loading bool, win string) string {
 		return errorsLoading
 	case s == nil || !any:
 		return errorsEmpty
-	case s.Total == 0 && win != ever:
-		return "No errors in the last " + win + "."
+	case s.Total > 0:
+		return ""
 	}
-	return ""
+	note := "No " + s.noun() + "s"
+	if win != ever {
+		note += " in the last " + win
+	}
+	note += "."
+	if s.Quiet > 0 {
+		note += " " + plural(s.Quiet, "quiet command") + " not counted."
+	}
+	return note
+}
+
+// quietKind picks the quiet commands, which no other choice counts: a
+// search that found nothing is no error.
+const quietKind = "quiet"
+
+// noun is what s counts, for one of them.
+func (s *errorSum) noun() string {
+	if s.Kind == quietKind {
+		return "quiet command"
+	}
+	for _, k := range errorKinds {
+		if k[0] == s.Kind {
+			return k[1]
+		}
+	}
+	return "error"
+}
+
+// pluralTitle is a noun as a label for many.
+func pluralTitle(noun string) string { return strings.ToUpper(noun[:1]) + noun[1:] + "s" }
+
+// errorFilter is the dropdown that picks the kind of error the page counts.
+func (p *Page) errorFilter() gl.Widget {
+	opts, labels := []string{""}, []string{"All errors"}
+	for _, k := range errorKinds {
+		opts, labels = append(opts, k[0]), append(labels, pluralTitle(k[1]))
+	}
+	return p.dropdownOf("errors-kind", append(opts, quietKind), append(labels, "Quiet commands"), p.er.kind, func(o string) {
+		p.er.kind = o
+		p.readErrorLog()
+	})
 }
 
 // errorKinds are the kinds of error and what one is called, in the
 // order the charts stack them.
-var errorKinds = [][2]string{{errlog.Command, "command"}, {errlog.Tool, "tool call"}, {errlog.API, "API error"}}
+var errorKinds = [][2]string{{errlog.Command, "command"}, {errlog.Tool, "tool call"}, {errlog.API, "API error"}, {errlog.Refusal, "hook refusal"}}
 
-// errorSplit is the totals by kind and by agent: "9 commands, 1 API
-// error · Claude Code 6, Codex 4".
+// errorSplit is the totals by kind and by agent, and what they leave out:
+// "9 commands, 1 API error · Claude Code 6, Codex 4 · 3 quiet commands not
+// counted".
 func errorSplit(s *errorSum) string {
 	var kinds []string
 	for _, k := range errorKinds {
@@ -164,7 +217,11 @@ func errorSplit(s *errorSum) string {
 	for _, pv := range pvs {
 		provs = append(provs, agentName(model.Provider(pv))+" "+count(s.Providers[pv]))
 	}
-	return strings.Join(kinds, ", ") + " · " + strings.Join(provs, ", ")
+	split := strings.Join(kinds, ", ") + " · " + strings.Join(provs, ", ")
+	if s.Quiet > 0 {
+		split += " · " + plural(s.Quiet, "quiet command") + " not counted"
+	}
+	return split
 }
 
 // span names win for the report.
@@ -208,15 +265,20 @@ func (p *Page) agentErrors() []section {
 						d.Size.X = gtx.Constraints.Max.X // keeps the window picker on the right
 						return d
 					}
-					return p.errorTotals(gtx, s, win)
+					return p.errorTotals(gtx, s)
 				}),
 				gl.Rigid(gl.Spacer{Width: 16}.Layout),
+				gl.Rigid(p.errorFilter()),
+				gl.Rigid(gl.Spacer{Width: 8}.Layout),
 				gl.Rigid(p.segmented("errors-window", []string{week, month, ever}, win, func(o string) {
 					p.er.window = o
 					p.readErrorLog()
 				})),
 			)
 		})}
+		if note == "" {
+			kids = append(kids, gl.Rigid(gl.Spacer{Height: 14}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.errorActions(gtx, s, win) }))
+		}
 		kids = append(kids, gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.excluding(gtx, excluded) }))
 		if err != "" {
 			kids = append(kids, gl.Rigid(gl.Spacer{Height: 8}.Layout), gl.Rigid(func(gtx gl.Context) gl.Dimensions {
@@ -255,45 +317,48 @@ func (p *Page) agentErrors() []section {
 	)
 	return append(secs, section{title: order,
 		desc: "Errors grouped by the line that says what went wrong, with numbers, paths and quoted text set aside. Each shows its latest example. " +
-			"Tokens are about what the commands and output took, at four characters a token. Commands and output are redacted before they are saved.",
+			"Tokens are about what the commands and output took, at four characters a token. Commands and output are redacted before they are saved. " +
+			"A hook refusal is a call one of your hooks stopped, grouped by the hook and its reason. " +
+			"A quiet command exited 1 because its last part, such as grep, found nothing; All errors leaves those out.",
 		rows: rows})
 }
 
 // errorTotals is the headline: how many errors, split by kind and agent,
 // and the Copy report button.
-func (p *Page) errorTotals(gtx gl.Context, s *errorSum, win string) gl.Dimensions {
+func (p *Page) errorTotals(gtx gl.Context, s *errorSum) gl.Dimensions {
 	th := p.th
 	return gl.Flex{Axis: gl.Vertical}.Layout(gtx,
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-			return p.para(gtx, weight(th.UIFont, font.SemiBold), p.sp(24), th.Fg, plural(s.Total, "error"))
+			return p.para(gtx, weight(th.UIFont, font.SemiBold), p.sp(24), th.Fg, plural(s.Total, s.noun()))
 		}),
 		gl.Rigid(gl.Spacer{Height: 6}.Layout),
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
 			return p.para(gtx, th.UIFont, p.th.Sp(theme.Body), th.Muted, errorSplit(s)+" · about "+compact(int64(s.Tokens))+" tokens")
 		}),
-		gl.Rigid(gl.Spacer{Height: 14}.Layout),
+	)
+}
+
+// errorActions are the report's buttons and the order of the groups.
+func (p *Page) errorActions(gtx gl.Context, s *errorSum, win string) gl.Dimensions {
+	order, gs := p.errorOrder(s)
+	report := func() string { return errlog.Report(gs, topGroups, span(win), strings.ToLower(order)+" first") }
+	c, ask := p.btn("errors-copy"), p.btn("errors-ask")
+	for c.Clicked(gtx) {
+		p.copy(gtx, "errors-copy", report())
+	}
+	for ask.Clicked(gtx) {
+		p.prompt, p.result = errlog.Ask(report()), AskAgent
+	}
+	return gl.Flex{Alignment: gl.Middle}.Layout(gtx,
 		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-			order, gs := p.errorOrder(s)
-			report := func() string { return errlog.Report(gs, topGroups, span(win), strings.ToLower(order)+" first") }
-			c, ask := p.btn("errors-copy"), p.btn("errors-ask")
-			for c.Clicked(gtx) {
-				p.copy(gtx, "errors-copy", report())
-			}
-			for ask.Clicked(gtx) {
-				p.prompt, p.result = errlog.Ask(report()), AskAgent
-			}
-			return gl.Flex{Alignment: gl.Middle}.Layout(gtx,
-				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-					return p.button(gtx, c, secondary, p.copyLabel("errors-copy", "Copy report"))
-				}),
-				gl.Rigid(gl.Spacer{Width: 8}.Layout),
-				gl.Rigid(func(gtx gl.Context) gl.Dimensions {
-					return p.button(gtx, ask, secondary, "Ask an agent to fix these")
-				}),
-				gl.Rigid(gl.Spacer{Width: 12}.Layout),
-				gl.Rigid(p.segmented("errors-order", []string{byCount, byTokens}, cmp.Or(p.er.order, byCount), func(o string) { p.er.order = o })),
-			)
+			return p.button(gtx, c, secondary, p.copyLabel("errors-copy", "Copy report"))
 		}),
+		gl.Rigid(gl.Spacer{Width: 8}.Layout),
+		gl.Rigid(func(gtx gl.Context) gl.Dimensions {
+			return p.button(gtx, ask, secondary, "Ask an agent to fix these")
+		}),
+		gl.Rigid(gl.Spacer{Width: 12}.Layout),
+		gl.Rigid(p.segmented("errors-order", []string{byCount, byTokens}, cmp.Or(p.er.order, byCount), func(o string) { p.er.order = o })),
 	)
 }
 
@@ -325,7 +390,7 @@ func (p *Page) errorGroup(gtx gl.Context, g errlog.Group, causes []share) gl.Dim
 	}
 	meta := strings.Join(append(names, "about "+compact(int64(g.Tokens))+" tokens", ago(gtx.Now.Sub(g.Last))), " · ")
 	cmd := e.Command
-	if e.Kind == errlog.Tool {
+	if e.Kind == errlog.Tool || e.Kind == errlog.Refusal {
 		cmd = strings.TrimSpace(e.Tool + " " + cmd)
 	} else if cmd != "" {
 		cmd = "$ " + cmd
@@ -336,7 +401,11 @@ func (p *Page) errorGroup(gtx gl.Context, g errlog.Group, causes []share) gl.Dim
 			out = append(out, l)
 		}
 	}
-	out = out[max(0, len(out)-3):]
+	if e.Kind == errlog.Refusal {
+		out = out[:min(3, len(out))] // a reason starts with what is wrong
+	} else {
+		out = out[max(0, len(out)-3):]
+	}
 	mono := func(col color.NRGBA, s string) gl.FlexChild {
 		return gl.Rigid(func(gtx gl.Context) gl.Dimensions { return p.text(gtx, th.MonoFont, p.th.Sp(theme.Small), col, s) })
 	}
@@ -395,15 +464,15 @@ const topCauses = 4
 
 // errorCauses are the cause chart's parts: the most frequent groups, then
 // the rest, each colored in an order whose neighbors stay apart for
-// color-blind readers. They take the hues the kinds of error leave.
+// color-blind readers. Green is the hook refusals' too, in Errors per day.
 func (p *Page) errorCauses(s *errorSum) []share {
 	th := p.th
 	cols := []color.NRGBA{th.Green, theme.Mix(th.Red, th.Purple, 0.5), th.Yellow, theme.Mix(th.Green, th.Blue, 0.6)}
 	top, rest := errlog.Top(s.Groups, topCauses)
 	part := func(name string, col color.NRGBA, n, tokens int) share {
 		pct := timelog.Pct(int64(n), int64(s.Total))
-		return share{name, col, int64(n), pct + " · " + plural(n, "error"),
-			[]string{name, plural(n, "error") + " · " + pct, "about " + compact(int64(tokens)) + " tokens"}}
+		return share{name, col, int64(n), pct + " · " + plural(n, s.noun()),
+			[]string{name, plural(n, s.noun()) + " · " + pct, "about " + compact(int64(tokens)) + " tokens"}}
 	}
 	var out []share
 	for i, g := range top {
@@ -419,7 +488,7 @@ func (p *Page) errorCauses(s *errorSum) []share {
 // hues of Timing's order, so neighbors stay apart.
 func (p *Page) errorKindColors() []color.NRGBA {
 	th := p.th
-	return []color.NRGBA{th.Blue, theme.Mix(th.Red, th.Yellow, 0.5), th.Purple}
+	return []color.NRGBA{th.Blue, theme.Mix(th.Red, th.Yellow, 0.5), th.Purple, th.Green}
 }
 
 // errorTiles are the errors and their causes, the tokens they took, the
@@ -436,7 +505,7 @@ func (p *Page) errorTiles(gtx gl.Context, s *errorSum) gl.Dimensions {
 		perDay = strconv.FormatFloat(float64(s.Total)/float64(active), 'f', 1, 64)
 	}
 	if s.Total > 0 {
-		per = "about " + compact(int64(s.Tokens/s.Total)) + " an error"
+		per = "about " + compact(int64(s.Tokens/s.Total)) + " each"
 	}
 	top := tile{"Top cause", "-", "no errors"}
 	if len(s.Groups) > 0 {
@@ -444,9 +513,9 @@ func (p *Page) errorTiles(gtx gl.Context, s *errorSum) gl.Dimensions {
 		top = tile{"Top cause", timelog.Pct(int64(g.Count), int64(s.Total)), g.Sig}
 	}
 	return p.tileGrid(gtx, []tile{
-		{"Errors", count(s.Total), "from " + plural(len(s.Groups), "cause")},
+		{pluralTitle(s.noun()), count(s.Total), "from " + plural(len(s.Groups), "cause")},
 		{"Tokens wasted", compact(int64(s.Tokens)), per},
-		{"Per active day", perDay, fmt.Sprintf("errors, on %d of %s", active, plural(len(s.Days), "day"))},
+		{"Per active day", perDay, fmt.Sprintf("%ss, on %d of %s", s.noun(), active, plural(len(s.Days), "day"))},
 		top,
 	})
 }
@@ -467,7 +536,7 @@ func (p *Page) errorDays(gtx gl.Context, s *errorSum) gl.Dimensions {
 	cols := p.errorKindColors()
 	var legend []share
 	for j, k := range errorKinds {
-		sh := share{name: strings.ToUpper(k[1][:1]) + k[1][1:] + "s", col: cols[j]}
+		sh := share{name: pluralTitle(k[1]), col: cols[j]}
 		c.series = append(c.series, sh)
 		if totals[j] > 0 {
 			sh.legend = timelog.Pct(int64(totals[j]), int64(s.Total)) + " · " + count(totals[j])
@@ -479,7 +548,7 @@ func (p *Page) errorDays(gtx gl.Context, s *errorSum) gl.Dimensions {
 	}
 	c.tip = func(i int) []string {
 		d := s.Days[i]
-		lines := []string{d.Date.Format("Mon Jan 2") + " · " + plural(d.Count, "error")}
+		lines := []string{d.Date.Format("Mon Jan 2") + " · " + plural(d.Count, s.noun())}
 		for _, k := range errorKinds {
 			if n := d.Kinds[k[0]]; n > 0 {
 				lines = append(lines, plural(n, k[1]))

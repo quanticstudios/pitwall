@@ -1,4 +1,4 @@
-18.156
+18.157
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -28,13 +28,13 @@ model.FleetPlan{Stacks []model.FleetStack; Tasks []model.FleetTask; Cast map[str
 model.FleetRejection{Preset string; Reason string; UsageUnknown bool}
 model.FleetRoute{UsageUnknown bool; Rejected []model.FleetRejection}
 model.FleetStack{Name string; Branch string; Base string; PR int; Pull *model.PR}
-model.FleetTask{ID string; Ticket string; Title string; Stack string; Lane string; Driver string; Stages []string; Branch string; Onto string; WaitsFor []model.FleetWait; Workspace string; QueuedAt time.Time; Outcome *model.FleetOutcome}
+model.FleetTask{ID string; Ticket string; Title string; Stack string; Lane string; Driver string; Stages []string; Branch string; Onto string; WaitsFor []model.FleetWait; Local bool; Workspace string; QueuedAt time.Time; Outcome *model.FleetOutcome}
 model.FleetWait{Task string; Until model.WaitUntil}
 model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title string; Waits bool; OpenedAt time.Time}
 model.Headline{Turn string; Text string}
 model.Inbox{Items []model.InboxItem; Moving int}
 model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string; Answer bool}
-model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Face *model.AgentFace; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff; PendingAdvance *model.StageAdvance}
+model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Face *model.AgentFace; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff; PendingAdvance *model.StageAdvance; Local bool}
 model.LimitResume{PaneID string; SessionID string; Provider model.Provider; Turn time.Time; Since time.Time; Resets time.Time; Message string; Pending bool; Drafting bool}
 model.LoadUser{Kind model.LoadUserKind; Name string; Agent string; WorkspaceID string; PaneID string; CPUPct float64; MemBytes uint64}
 model.MachineLoad{CPU int; Mem int; DiskFree int; CPUPegged bool; Seq uint64; Detail *model.MachineLoadDetail}
@@ -147,7 +147,7 @@ proto.Frame{Pane string; Grid vt.Grid; Modes vt.Modes; ScrollOffset int; ScrollM
 proto.FrameRows{Pane string; Rows []int; Cells []vt.Cell; Wrapped []bool; Cursor vt.Cursor; Title string; Modes vt.Modes; ScrollMax int; ScrollPushed uint64; Images []vt.Placement}
 proto.GroupByFolder{WorkspaceID string}
 proto.Hello{Version int; Level int; Kind string; Cwd string; Session string}
-proto.HostCheck{Cmd []string; Env []string; Repo string; Clone string; Cwd string}
+proto.HostCheck{Cmd []string; Env []string; Repo string; Clone string; Cwd string; Local bool}
 proto.HostCheckResult{Problems []proto.HostProblem}
 proto.HostProblem{What string; Fix string; Warn bool}
 proto.Image{Pane string; Key uint64}
@@ -165,7 +165,7 @@ proto.NewGroup{Name string; WorkspaceIDs []string}
 proto.NewSession{Profile string; Name string; Cwd string; GroupID string; SessionID string; Cmd []string; FromPane string; Loose bool; ParentPane string; Env []string; Monitor bool; ID string; ParentTab string}
 proto.NewTab{Profile string; WorkspaceID string; Cwd string; FromPane string}
 proto.NewTask{Task model.Task; Queue bool; FromPane string}
-proto.NewWorkspace{ProjectID string; Name string; From model.WorktreeFrom; Cmd []string; ParentPane string; Root string; Env []string; Lane string; ID string; ParentTab string; SessionID string; Timebox time.Duration; Nudge string; Driver string; Task string; LaneBrief string; DriverOverride string; DriverReason string; Routing string; FleetMeta model.FleetMeta; Guard bool; Agent string; LaneContract string; LanePrograms map[string]string}
+proto.NewWorkspace{ProjectID string; Name string; From model.WorktreeFrom; Cmd []string; ParentPane string; Root string; Env []string; Lane string; ID string; ParentTab string; SessionID string; Timebox time.Duration; Nudge string; Driver string; Task string; LaneBrief string; DriverOverride string; DriverReason string; Routing string; FleetMeta model.FleetMeta; Guard bool; Agent string; LaneContract string; LanePrograms map[string]string; Local bool}
 proto.OpenForm{ID string; Pane string; Spec string; Update bool}
 proto.OpenPane{WorkspaceID string; TabID string; Target string; Dir layout.Dir; Cmd []string}
 proto.OpenPopup{WorkspaceID string; Pane string; Cmd []string; Dir string; Width string; Height string; Title string; Path string}
