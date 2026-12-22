@@ -206,6 +206,16 @@ func TestSinceRemoteWorker(t *testing.T) {
 	}
 }
 
+// An older daemon would drop Local and tell the worker to push, whatever
+// else the start asks for.
+func TestSinceLocal(t *testing.T) {
+	for _, m := range []NewWorkspace{{Local: true}, {Local: true, Agent: "engineer"}, {Local: true, Lane: "small", LaneBrief: "Fix it."}} {
+		if got := Since(m); got != LocalLevel {
+			t.Errorf("Since(%+v) = %d, want %d", m, got, LocalLevel)
+		}
+	}
+}
+
 // An older daemon cannot answer a host check, so a client sends none.
 func TestSinceHostCheck(t *testing.T) {
 	for _, m := range []any{HostCheck{}, HostCheckResult{}} {

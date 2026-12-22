@@ -320,7 +320,7 @@ func startOnHost(local *cliConn, daemon string, session *model.Session, host str
 			if wt.msg.LaneBrief != "" && m.Level >= proto.FleetRoutingLevel {
 				req.Cmd, req.Env = nil, nil // The selected command is known only at launch.
 			}
-			req.Repo, req.Clone = wt.msg.Root, wt.clone
+			req.Repo, req.Clone, req.Local = wt.msg.Root, wt.clone, wt.msg.Local
 			req.Cwd = filepath.Join(req.Repo, ".worktrees", gitstat.Slug(tab.Name))
 		}
 		if err := hostCheck(hc, host, req); err != nil {

@@ -235,6 +235,7 @@ is on its PATH, that a `--guard` worker has pitwall's hooks there, and for
 `worktree new` that the repository is there, git can read origin and make
 a dry-run push, and, for a GitHub origin, `gh`'s account has push access.
 A successful dry run still warns that push permission is not checked.
+A `--local` worker skips both push checks.
 A failed check prints `box cannot start this worker; nothing was started:`
 with each problem and its fix, sometimes under `fix on box:`. Tell
 the user; don't fix box's logins yourself. Missing hooks or a missing

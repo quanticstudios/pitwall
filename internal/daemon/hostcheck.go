@@ -143,6 +143,9 @@ func checkStart(ctx context.Context, m proto.HostCheck, diagnostics bool) []prot
 		add(false, login, "%s", what)
 		return out // push and GitHub would fail the same way
 	}
+	if m.Local {
+		return out
+	}
 	// A dry run asks origin to accept the push without sending it.
 	if code, msg := remote("push", "--dry-run", "--no-verify", "--quiet", "origin", "HEAD:refs/heads/pitwall-check-"+strings.ToLower(rand.Text()[:8])); code != 0 {
 		what := "git cannot push to origin"

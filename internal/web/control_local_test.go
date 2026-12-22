@@ -210,6 +210,9 @@ func TestControlWorktreeNew(t *testing.T) {
 		fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"x","branch":"nope"}`, repo),
 		fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"x","host":"box"}`, repo),
 		fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"x","guard":true}`, t.TempDir()),
+		fmt.Sprintf(`{"type":"worktreeNew","id":"1","session":"side","repo":%q,"name":"x","local":true}`, repo),
+		fmt.Sprintf(`{"type":"worktreeNew","id":"1","session":"side","repo":%q,"name":"x","local":true,"cmd":["claude","go"]}`, repo),
+		fmt.Sprintf(`{"type":"worktreeNew","id":"1","session":"side","repo":%q,"name":"x","local":true,"preset":"safe"}`, repo),
 	} {
 		askLocal(t, f, c, req, "invalid")
 	}

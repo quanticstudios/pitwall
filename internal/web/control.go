@@ -1245,6 +1245,8 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, msg proto.NewW
 		return nil, "", ctlErr{"not-found", fmt.Sprintf("no pane %s", parentPane)}
 	case msg.Task != "" && parentPane == "":
 		return nil, "", ctlErr{"invalid", "task requires the orchestrator's parentPane"}
+	case msg.Local && msg.Agent == "" && lane == "":
+		return nil, "", ctlErr{"invalid", "local requires agent or lane"}
 	}
 	settings := s.Control.Settings()
 	if msg.Agent != "" {

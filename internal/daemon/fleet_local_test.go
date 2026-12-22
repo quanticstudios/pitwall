@@ -52,18 +52,30 @@ func TestLocalOnlyPrompts(t *testing.T) {
 	senv := setupStageSkills(t)
 	s := stageSettings()
 	d, _, repo := newStageDaemon(t, &s, clis, senv)
-	start := func(name, agent string) {
+	start := func(name, agent string, local bool) {
 		t.Helper()
 		if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
-			Root: repo, ParentPane: "po", Name: name, Agent: agent, LaneBrief: "Build it.", Local: true,
+			Root: repo, ParentPane: "po", Name: name, Agent: agent, LaneBrief: "Build it.", Local: local,
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	start("solo", "reviewer")
+	// follows checks whether the chain's prompt says that a stage follows.
+	follows := func(when string, want bool) {
+		t.Helper()
+		if got := tabPrompt(t, d, "chain"); strings.Contains(got, "A later stage follows you.") != want {
+			t.Errorf("%s: says a later stage follows = %v, want %v:\n%s", when, !want, want, got)
+		}
+	}
+	start("solo", "reviewer", true)
 	wantLocalPrompt(t, d, "solo", "one stage")
-	start("chain", "engineer")
+	start("default", "reviewer", false)
+	if got := tabPrompt(t, d, "default"); !strings.Contains(got, stageLastLine) || strings.Contains(got, "local-only") {
+		t.Errorf("one stage without the choice:\n%s", got)
+	}
+	start("chain", "engineer", true)
 	wantLocalPrompt(t, d, "chain", "first stage")
+	follows("first stage", true)
 
 	respawn := func() {
 		t.Helper()
@@ -80,6 +92,7 @@ func TestLocalOnlyPrompts(t *testing.T) {
 	}
 	respawn()
 	wantLocalPrompt(t, d, "chain", "respawned first stage")
+	follows("respawned first stage", true)
 
 	path := filepath.Join(t.TempDir(), "state.json")
 	if err := store.Save(path, snapshot(d)); err != nil {
@@ -90,6 +103,7 @@ func TestLocalOnlyPrompts(t *testing.T) {
 	sendStopHook(t, d, d.agentPane(w), fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model)), "Built.\nDONE")
 	waitWorkspaceStage(t, d, "chain", 1)
 	wantLocalPrompt(t, d, "chain", "last stage after a restart")
+	follows("last stage", false)
 
 	respawn()
 	wantLocalPrompt(t, d, "chain", "respawned last stage")

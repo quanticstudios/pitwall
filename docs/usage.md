@@ -3031,7 +3031,8 @@ stage and each respawn gets the same line, also after a daemon restart.
 Your brief and your `[fleet] contract` still go in as you wrote them.
 
 `--local` needs `--as` or `--lane`, since pitwall doesn't write the prompt of
-a command you pass yourself. A plan row with `"local": true` does the same
+a command you pass yourself. On another host, the start check skips the push
+checks. A plan row with `"local": true` does the same
 for the worker started with its `--ticket`. Setting it on a running task
 covers that worker's later stages and respawns, not the prompt it already
 has. Once a task's worker is local-only it stays so while its tab is open,
@@ -3116,7 +3117,8 @@ Each stage's first prompt tells it whether a later stage follows: stages with a
 next stage are told to commit on the branch without pushing or opening a pull
 request, while the last stage (or a named-agent worker with no next stage) is
 told to push the branch and open the pull request unless its brief says
-otherwise. With [`--local`](#local-only-work) no stage is told to push. When a stage hands off, pitwall keeps the replaced pane's last reply
+otherwise. With [`--local`](#local-only-work) no stage is told to push, and a stage with a
+next stage is still told that one follows. When a stage hands off, pitwall keeps the replaced pane's last reply
 for `pitwall read @<pane-id>` until the daemon restarts or closed-tab history
 evicts it, and `pitwall wait --children` lists each finished stage's pane id on
 the worker's line (for example `(engineer @<id>, reviewer @<id>)`) so an
