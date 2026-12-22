@@ -1419,6 +1419,34 @@ A new plan starts with an empty cast.
 retained plan.
 Each mutation replies with an ordinary `result`.
 
+### fleetFix
+
+`fleetFix` runs one fix round, as `pitwall fleet fix` does: a fresh agent
+takes the place of the worker in `tab`, on its worktree, branch, role,
+preset and guard, with `review` and the `rejected` approaches in its first
+prompt. `tab` is a tab address, `@` and a tab or pane id, or a ticket, and
+its tab may have closed. `preset` names another preset. `force` replaces an
+agent that is mid-turn.
+
+`fromPane` is the pane that asks, the value of `$PITWALL_PANE`. Only the tab
+that owns the worker, or the user's own shell, may run a round. The daemon
+cannot tell which pane a script runs in, so a request without `fromPane`
+counts as the user's own shell.
+
+```json
+{"type": "fleetFix", "id": "f7a", "tab": "DEMO-1", "fromPane": "p7c1", "review": "1. The login redirect drops the query string.", "rejected": ["Keep the target in a cookie"]}
+```
+
+The result's data has the worker's `tab` and its new agent's `pane`. The
+codes are `invalid` for an empty review, `refused` for a caller that does
+not own the worker, `busy` for a worker that is mid-turn, waits on the user
+or is between stages, and `conflict` for the rest, such as a worktree that
+is gone or an agent that could not start. After an error the old agent
+still runs, or its tab is still closed.
+
+A task's `Outcome` counts its rounds in `Fixes` and keeps their `Rejected`
+approaches and its first prompt, `Task`.
+
 ```json
 {"type": "fleetClear", "id": "f6", "tab": "@w1"}
 ```

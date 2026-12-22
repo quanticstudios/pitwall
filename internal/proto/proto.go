@@ -401,7 +401,11 @@ const Version = 18
 // Level 153 added model.Chat.HandoffRecap.
 //
 // Level 154 added TriggerAutomation and model.Workspace.Automation.
-const Level = 154
+//
+// Level 158 added model.FleetOutcome.Fixes, Rejected and Task (ENG-4024):
+// a task's review rounds, the approaches they ruled out and its first
+// prompt. An older peer shows none.
+const Level = 158
 
 // AutomationLevel added TriggerAutomation.
 const AutomationLevel = 154

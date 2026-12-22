@@ -1,4 +1,4 @@
-18.154
+18.158
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -23,7 +23,7 @@ model.CouncilVote{Seat string; For bool; Reason string}
 model.FleetActor{Kind model.FleetActorKind; Workspace string; Pane string; Orchestrator string}
 model.FleetMessage{ID string; At time.Time; Seq uint64; From model.FleetActor; To model.FleetActor; Kind model.FleetMessageKind; State model.FleetMessageState; Excerpt string; Broadcast string}
 model.FleetMeta{Ticket string; Title string; Stack string}
-model.FleetOutcome{Started time.Time; FirstPR time.Time; FailingHeads []string; Drivers []string; Agent string; Respawns int; Result model.PRState; Escalated bool; UnknownCI bool}
+model.FleetOutcome{Started time.Time; FirstPR time.Time; FailingHeads []string; Drivers []string; Agent string; Respawns int; Result model.PRState; Escalated bool; UnknownCI bool; Fixes int; Rejected []string; Task string}
 model.FleetPlan{Stacks []model.FleetStack; Tasks []model.FleetTask; Cast map[string]string}
 model.FleetRejection{Preset string; Reason string; UsageUnknown bool}
 model.FleetRoute{UsageUnknown bool; Rejected []model.FleetRejection}

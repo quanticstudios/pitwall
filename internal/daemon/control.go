@@ -101,6 +101,14 @@ func (h ctlHub) CastFleet(owner string, cast map[string]string, clear bool) erro
 	return ctlFail(h.d.castFleetPlan(owner, cast, clear))
 }
 
+func (h ctlHub) FixFleet(ctx context.Context, m web.FleetFix) (tab, pane string, err error) {
+	tab, pane, err = h.d.fixFleet(ctx, m)
+	if ce, ok := errors.AsType[chatError](err); ok {
+		return "", "", web.ControlError(ce.code, err.Error())
+	}
+	return tab, pane, ctlFail(err)
+}
+
 func (h ctlHub) Read(pane string, screen bool) (string, error) {
 	r := h.d.read(proto.Read{Pane: pane, Screen: screen})
 	if r.Err != "" {
