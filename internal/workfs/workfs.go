@@ -253,25 +253,33 @@ func (r *Root) openDir(parts []string, mkdir bool) (*os.Root, error) {
 }
 
 func (r *Root) openElem(dir *os.Root, part, p string, mkdir bool) (*os.Root, error) {
-	fi, err := dir.Lstat(part)
+	want, err := idAt(dir, part)
 	if mkdir && errors.Is(err, fs.ErrNotExist) {
 		err = dir.Mkdir(part, 0o755)
 		if err == nil && flushDir(dir) != nil {
 			r.unflushed = true // the new folder's entry may not be on disk
 		}
 		if err == nil || errors.Is(err, fs.ErrExist) {
-			fi, err = dir.Lstat(part)
+			want, err = idAt(dir, part)
 		}
 	}
 	if err != nil {
 		return nil, osErr(err, p)
 	}
-	if fi.Mode().Type() != fs.ModeDir {
-		return nil, errorf("invalid", "%s is not a folder", p)
+	// why: on the first look, so a guarded folder that moves before the open is refused, not missed as not-found.
+	if r.guard.protects(want) {
+		return nil, errorf("refused", "pitwall does not serve an account folder or the home folder: %s", p)
 	}
-	want, err := idAt(dir, part)
+	// why: by ID, so .git renamed to an allowed name between the trust check and this walk is still refused.
+	if want == r.repo.GitDirID || want == r.repo.CommonDirID {
+		return nil, errorf("refused", "pitwall does not open git's own folder, by any name")
+	}
+	fi, err := dir.Lstat(part)
 	if err != nil {
 		return nil, osErr(err, p)
+	}
+	if fi.Mode().Type() != fs.ModeDir {
+		return nil, errorf("invalid", "%s is not a folder", p)
 	}
 	if afterCheck != nil {
 		afterCheck(part)
@@ -288,16 +296,7 @@ func (r *Root) openElem(dir *os.Root, part, p string, mkdir bool) (*os.Root, err
 		}
 		return nil, changed(p)
 	}
-	if r.guard.protects(got) {
-		next.Close()
-		return nil, errorf("refused", "pitwall does not serve an account folder or the home folder: %s", p)
-	}
-	// why: by ID, so .git renamed to an allowed name between the trust check and this walk is still refused.
-	if got == r.repo.GitDirID || got == r.repo.CommonDirID {
-		next.Close()
-		return nil, errorf("refused", "pitwall does not open git's own folder, by any name")
-	}
-	return next, nil
+	return next, nil // got is want, which passed the guard
 }
 
 // idAt is the ID of name in the folder dir holds, not following a link.

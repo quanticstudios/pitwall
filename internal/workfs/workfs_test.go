@@ -353,6 +353,20 @@ func TestFSGuard(t *testing.T) {
 		if _, err := root.Read("ok.txt"); err != nil {
 			t.Errorf("%s: Read(ok.txt) = %v", name, err)
 		}
+		// TestFSGuardFirstSight: moved away after the walk's first look, the
+		// folder is still refused, not missed as not-found.
+		acct := filepath.Join(dir, "acct")
+		afterCheck = func(part string) {
+			if part == "acct" {
+				os.Rename(acct, acct+".aside")
+			}
+		}
+		_, err = root.Read("acct/creds")
+		afterCheck = nil
+		os.Rename(acct+".aside", acct)
+		if codeOf(err) != "refused" {
+			t.Errorf("%s, moved after its check: Read = %v, want refused", name, err)
+		}
 		root.Close()
 	}
 }
