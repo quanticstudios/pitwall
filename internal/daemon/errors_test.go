@@ -288,6 +288,7 @@ func TestRepeatedErrorStoredSignature(t *testing.T) {
 	for range repeatAfter {
 		must(t, d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderCodex, Payload: payload}))
 	}
+	d.refusalJobs.Wait() // a scan still reads the log
 	l.Close(time.Second)
 	evs, err := errlog.Read(path, time.Time{})
 	if err != nil || len(evs) != repeatAfter {
