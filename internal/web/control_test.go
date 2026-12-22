@@ -900,6 +900,16 @@ func TestControlWorkerGuard(t *testing.T) {
 			t.Errorf("%s: env %s, want %s", tc.req, env, tc.env)
 		}
 	}
+	f.edit(func(f *fakeControl) { f.settings.GuardWorkers, f.settings.GuardSecrets = false, true })
+	for _, tc := range []struct{ req, env string }{
+		{`{"type":"newTab","id":"1","dir":"/src","cmd":["claude"],"parentPane":"p1"}`, "[PITWALL_GUARD_SECRETS=1]"},
+		{`{"type":"newTab","id":"1","dir":"/src","cmd":["claude"],"session":"main"}`, "[]"},
+	} {
+		ask(t, c, tc.req)
+		if env := fmt.Sprint(f.asked().(proto.NewSession).Env); env != tc.env {
+			t.Errorf("guard_secrets: %s: env %s, want %s", tc.req, env, tc.env)
+		}
+	}
 }
 
 // TestControlPrompt: promptPane types once the agent's turn ended, and

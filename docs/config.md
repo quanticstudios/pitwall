@@ -114,6 +114,7 @@ startup_per_agent_delay_ms = 100         # gap after each restored agent; 0 star
 keep_awake = false                      # block Linux sleep or macOS idle sleep during work
 keep_awake_grace = "15m"                 # duration after no agent works; 0s releases at once
 close_done_workers = "10m"              # close Done workers without an open PR; "off" disables
+guard_secrets = true                    # deny env, ps aux and the like to workers agents open
 park_idle_after = "0s"                  # end an idle agent's process after this long; 0s is off
 skills = ["pitwall"]                    # skills loaded for every company agent; [] disables
 
@@ -208,6 +209,14 @@ whole delay. Focus or typing restarts the clock. Pinned tabs stay open.
 The worktree and branch stay on disk. Set `"off"` to disable it, or a positive
 duration such as `"30m"`. Settings, Agents has the same control; it applies
 live. A daemon restart starts a fresh clock.
+
+`[agents] guard_secrets` is on by default. The agent in a tab that an agent
+opens with `pitwall worktree new`, or that an automation starts, gets a deny
+for `env`, `printenv`, `ps aux`, `pgrep -a` and reads of
+`/proc/<pid>/environ`, whose output would put secrets in its transcript. It
+blocks no push and refuses no start. A change applies to tabs opened after
+it. Settings, Agents has the same control. See
+[the secrets rule](usage.md#the-secrets-rule).
 
 `[agents] park_idle_after` takes a duration such as `1h` or `30m`, with a
 default of `0s`, which never parks. See usage.md, Park idle agents, for
@@ -401,7 +410,8 @@ shell. Missing branch and payload values expand to empty strings.
 The branch prefix defaults to the automation name.
 
 Workers default to enabled and guarded. Preset guards still apply when
-`guarded = false`. Each automation allows one running worker by default.
+`guarded = false`, and so does [the secrets rule](usage.md#the-secrets-rule)
+unless `[agents] guard_secrets` is off. Each automation allows one running worker by default.
 A parked or finished worker holds no slot. A worker waiting for an answer
 does. Starts during the cooldown or above the limit are skipped; the daemon
 log notes a skipped schedule or event start once an hour per automation.

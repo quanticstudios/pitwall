@@ -115,6 +115,11 @@ func runDoctor(w io.Writer) int {
 	for _, n := range s.Notes {
 		info(fmt.Sprint(n))
 	}
+	if s.GuardSecrets {
+		info("agents' workers cannot run env, ps aux and the like, where the guard line above is ok")
+	} else {
+		info("[agents] guard_secrets is off, so only a guarded tab's agent is kept from env, ps aux and the like")
+	}
 	for _, st := range checkHosts(nil, s.Hosts) {
 		report(st.OK, "host "+st.Host, st.detail(), st.Fix)
 	}

@@ -100,20 +100,8 @@ var (
 // collapsed. A `sh -c <script>` argv is replaced by its script.
 // ponytail: no shell parser, so `$(git push)`, `eval`, `sh -c '...'` in a string, or a script file slip through; a seatbelt, not a sandbox.
 func shellCommands(toolInput json.RawMessage) []string {
-	var in map[string]json.RawMessage
-	if json.Unmarshal(toolInput, &in) != nil {
-		return nil
-	}
-	raw, ok := in["command"]
-	if !ok {
-		raw = in["cmd"]
-	}
-	script := ""
-	var argv []string
-	if json.Unmarshal(raw, &script) != nil {
-		if json.Unmarshal(raw, &argv) != nil || len(argv) == 0 {
-			return nil
-		}
+	script, argv := toolCommand(toolInput)
+	if len(argv) > 0 {
 		script = strings.Join(argv, " ")
 		if len(argv) >= 3 && strings.HasPrefix(argv[len(argv)-2], "-") && strings.Contains(argv[len(argv)-2], "c") {
 			script = argv[len(argv)-1]
@@ -130,4 +118,21 @@ func shellCommands(toolInput json.RawMessage) []string {
 		}
 	}
 	return out
+}
+
+// toolCommand is the shell command in a tool call's input, a script or an
+// argv; both are empty for another tool.
+func toolCommand(toolInput json.RawMessage) (script string, argv []string) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(toolInput, &in) != nil {
+		return "", nil
+	}
+	raw, ok := in["command"]
+	if !ok {
+		raw = in["cmd"]
+	}
+	if json.Unmarshal(raw, &script) != nil && json.Unmarshal(raw, &argv) != nil {
+		return "", nil
+	}
+	return script, argv
 }

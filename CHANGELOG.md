@@ -48,6 +48,7 @@ takes `--dry-run`.
 - `pitwall agents ls` and `why` print the effort the picked model runs at, so Astra shows `medium` in a working role instead of the role's own effort.
 - Terminal: "repeat the last character" repeats a character of any size, not the last ASCII one. Claude Code 2.1.355 draws its rules that way, so a rule read `─2222─` and its questions showed no card in the chat or on the phone, only Open tab in the sidebar.
 - Fleet: `pitwall fleet notes` keeps a repository's known quirks, and every fleet worker's first prompt carries them. `pitwall fleet claim <name>` hands out numbers that parallel branches must not share, such as a protocol level, each to one caller. (ENG-4023)
+- Agents that another agent opens with `pitwall worktree new`, and automations, can no longer print secrets by accident: `env`, `printenv`, `ps aux`, `ps -ef`, `pgrep -a` and reads of `/proc/<pid>/environ` or `cmdline` get a deny that names what to run instead. Pushes still work, and a missing hook refuses nothing. It is on by default, `[agents] guard_secrets = false` turns it off, and every guarded tab has it. Run `pitwall hooks install` once for pi, omp and OpenCode. (ENG-4022)
 
 ## v0.6.6
 

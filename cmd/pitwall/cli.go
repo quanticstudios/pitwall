@@ -1071,9 +1071,10 @@ func hostLevel(vars []string, worker bool, level int) error {
 
 // varsLevel refuses vars, a preset's or the guard's, for a daemon that
 // would drop them, and the guard for one that would not check its hooks.
+// The secrets rule never stops a start: an older daemon runs without it.
 // Every path that starts a tab calls it.
 func varsLevel(vars []string, level int) error {
-	if len(vars) > 0 && level < proto.EnvLevel {
+	if level < proto.EnvLevel && slices.ContainsFunc(vars, func(kv string) bool { return !guard.SecretsOn(kv) }) {
 		return errors.New("the pitwall daemon running is older than this pitwall and would drop the preset's variables and the guard; they work once it restarts")
 	}
 	if level < proto.GuardGateLevel && slices.ContainsFunc(vars, guard.EnvOn) {

@@ -2706,7 +2706,8 @@ pitwall worktree new login-fix --guard -- codex "fix the login redirect"
 `guard = true` in a preset does the same. With `guard_workers = true` under
 `[agents]` (or **Guard workers** in Settings), every tab an agent opens
 with `pitwall worktree new` gets the guard, so an orchestrator's workers
-can't push or merge. It is off by default.
+can't push or merge. It is off by default. One part of the guard, the
+[secrets rule](#the-secrets-rule), is on for those tabs without it.
 
 When the agent asks to run a denied command, the hook answers with a deny
 and a reason, `` pitwall guard: `git push origin fix` is for the human; stop
@@ -2763,7 +2764,8 @@ over 5 seconds, the extension or plugin denies the command with
 tab is guarded`. Copies from v0.2.13 and earlier allowed the command
 there, and copies that predate the guard have none, so neither counts;
 run `pitwall hooks install` with the same directory override to update
-them. pi and omp launches with `--no-extensions` are refused.
+them. Copies from v0.2.14 to v0.6.6 still count for a guarded tab but lack
+the [secrets rule](#the-secrets-rule) until you update them. pi and omp launches with `--no-extensions` are refused.
 
 OpenCode must report a version in series 1, at least 1.4. OpenCode 2 runs
 plugins in one background service that every OpenCode window shares, so
@@ -2780,6 +2782,50 @@ permission prompt: the guard never allows anything, and pitwall still
 never answers a prompt for you. Use it to catch an agent that forgot its
 instructions, and keep credentials an agent must not use out of its
 environment.
+
+#### The secrets rule
+
+What a command prints lands in the agent's transcript, on disk and at its
+provider, and the environment of a tab often holds tokens. The secrets rule
+denies the commands that print it, or that print other processes'
+arguments:
+
+- `env` with no command to run, `env -u NAME` included, and `printenv` with
+  or without a name
+- `ps` forms that show arguments or the environment: `aux`, `-ef`, `-f`,
+  `e`, `-O`, `-o` with `args`, `cmd` or `command`, and any option without a
+  dash or a bare pid, unless `-o` picks other columns
+- `pgrep -a`, and `pgrep` with both `-l` and `-f`
+- a command that reads `/proc/<pid>/environ` or `/proc/<pid>/cmdline`,
+  `/proc/self` included
+
+A redirect or a pipe does not lift it. The deny names what to run instead:
+`pgrep -c -f PATTERN` to count processes, `ps -p PID -o pid,stat,etime` to
+look at one, `env -u NAME cmd` to run a command without a variable, and
+`[ -n "$NAME" ] && echo set` to check that one is set.
+
+The rule is on by default in every tab an agent opens with `pitwall
+worktree new`, on this machine or with `--host`, and in the tabs of
+[automations](config.md#automations), `guarded = false` ones too. The agent
+that takes over such a tab, in a later stage or a respawn, keeps it. Turn it
+off with `guard_secrets = false` under `[agents]`, or **Keep secrets out of
+workers** in Settings. A guarded tab always has it.
+
+It does not block `git push` or `gh pr create`, and unlike the guard it
+never refuses a start. An agent without pitwall's hook, extension or plugin,
+one that pitwall cannot guard, or a host with an older pitwall starts as
+before, without the rule. pi, omp and OpenCode let a command run when
+pitwall cannot check it. Codex's TUI runs hooks in a background server its
+windows share, with the variables of the tab that started that server, so
+start Codex workers with `--no-daemon`, or with `codex exec`, to be sure of
+the rule and of the guard.
+
+pitwall sets `PITWALL_GUARD_SECRETS=1` for it, and `PITWALL_GUARD=1` for the
+guard. It reads quotes, heredocs, `$(...)`, `sh -c '...'` and wrappers such
+as `sudo` and `timeout`, so `git commit -m "ban env"` runs and
+`bash -lc 'env | sort'` does not. It is a seatbelt too: a script file, an
+alias, a command over ssh, `export -p`, `echo "$TOKEN"` or a program that
+reads its own environment all get through.
 
 ### Fleet mode
 

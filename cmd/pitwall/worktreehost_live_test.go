@@ -172,6 +172,9 @@ host = "box"
 	if w == nil || w.Path != path || w.Parent != orchestrator || !w.RemoteParent || workers()[0].Parent != orchestrator {
 		t.Fatalf("the worker on box: %+v; records %+v", w, workers())
 	}
+	if i := slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == id }); i < 0 || !slices.Contains(bs.Panes[i].Env, "PITWALL_GUARD_SECRETS=1") {
+		t.Fatalf("the worker on box lacks the secrets rule: %+v", bs.Panes)
+	}
 	if got := git(path, "rev-parse", "HEAD"); got != sha {
 		t.Fatalf("box's worktree is at %s, want this machine's %s", got, sha)
 	}

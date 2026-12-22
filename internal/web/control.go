@@ -993,7 +993,11 @@ func (s *Server) newTab(ctx context.Context, st model.State, dir, name, session,
 		return nil, err // with no session open, the daemon makes one
 	}
 	settings := s.Control.Settings()
+	secrets := control.WorkerSecrets(settings, caller, cmd, preset)
 	cmd, vars, err := control.Launch(settings, preset, guarded || control.WorkerGuard(settings, caller, cmd, preset), cmd)
+	if secrets {
+		vars = guard.WithSecrets(vars)
+	}
 	if err == nil {
 		cmd, err = control.WithModel(cmd, modelName)
 	}
@@ -1285,6 +1289,9 @@ func (s *Server) worktreeNew(ctx context.Context, st model.State, msg proto.NewW
 		msg.Cmd, msg.Env, err = control.Launch(settings, preset, guarded || control.WorkerGuard(settings, caller, cmd, preset), cmd)
 		if err != nil {
 			return nil, "", ctlErr{"invalid", err.Error()}
+		}
+		if control.WorkerSecrets(settings, caller, cmd, preset) {
+			msg.Env = guard.WithSecrets(msg.Env)
 		}
 	}
 	root, err := control.MainRoot(ctx, repo)

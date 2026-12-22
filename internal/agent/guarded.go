@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/childproc"
+	"github.com/quanticstudios/pitwall/internal/guard"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -121,13 +122,21 @@ func guardGenerated(ctx context.Context, provider model.Provider, dir string) er
 		return fmt.Errorf("%s must name a pitwall executable for the guard", path)
 	}
 	// why: check the file first, so an edited one never gets its binary run.
-	if !bytes.Equal(b, generate(bin)) && (provider != model.ProviderOmp || !bytes.Equal(b, PiExtension(bin))) {
+	if !bytes.Equal(b, generate(bin)) && !guardsAsBefore(b) && (provider != model.ProviderOmp || !bytes.Equal(b, PiExtension(bin))) {
 		return fmt.Errorf("%s is not the current pitwall guard extension or plugin; install the current unedited copy", path)
 	}
 	if err := probe(ctx, bin); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil
+}
+
+// guardsAsBefore reports whether b is the extension or plugin of v0.2.14 to
+// v0.6.6, unedited: it lacks the secrets rule, but its full guard is the
+// current one, so an update does not refuse guarded tabs until hooks install.
+func guardsAsBefore(b []byte) bool {
+	b = bytes.Replace(b, []byte(ompAgent), []byte(piAgent), 1)
+	return isGenerated(b, "", []string{piBeforeSecrets, openCodeBeforeSecrets})
 }
 
 // probeCommand is in guard.Deny, which config only adds to, so every
@@ -140,6 +149,7 @@ func probe(ctx context.Context, bin string) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "guard")
+	cmd.Env = append(os.Environ(), guard.Env+"=1") // this process may be in a tab with only the secrets rule
 	cmd.Stdin = strings.NewReader(`{"tool_input":{"command":"` + probeCommand + `"}}`)
 	childproc.Bound(cmd)
 	err := cmd.Run()

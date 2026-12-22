@@ -22,6 +22,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
+	"github.com/quanticstudios/pitwall/internal/guard"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -111,6 +112,9 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 	}
 	if argvLimit > 0 && windowsArgv(cmd) > argvLimit {
 		return errLongArgv
+	}
+	if r.settings.GuardSecrets {
+		vars = guard.WithSecrets(vars)
 	}
 	for _, hook := range r.settings.Automations {
 		if hook.SecretEnv != "" {

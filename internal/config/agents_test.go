@@ -75,6 +75,12 @@ env = ["FOO"]
 	if !s.GuardWorkers || !slices.Equal(s.GuardDeny, []string{"npm publish *"}) {
 		t.Errorf("guard_workers %v, guard_deny %q", s.GuardWorkers, s.GuardDeny)
 	}
+	if !s.GuardSecrets {
+		t.Error("guard_secrets is off by default")
+	}
+	if off, _ := LoadFile(write(t, t.TempDir(), "config.toml", "[agents]\nguard_secrets = false\n")); off.GuardSecrets {
+		t.Error("guard_secrets = false left it on")
+	}
 	var msgs []string
 	for _, pr := range probs {
 		msgs = append(msgs, pr.Msg)
