@@ -18,6 +18,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/store"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 // greenAnswer is GitHub's answer to the fresh check for a pull request that
@@ -808,6 +809,53 @@ func TestMergeWhenGreenReopened(t *testing.T) {
 	if w := d.st.Workspace(c.ID); w == nil || w.AutoMerge != (model.AutoMerge{}) {
 		t.Fatalf("reopened as %+v", w)
 	}
+}
+
+// TestMergeWhenGreenFixRound: a fix round never turns the switch on. It keeps
+// it in an open tab, and in a closed one says that it is off.
+func TestMergeWhenGreenFixRound(t *testing.T) {
+	on := model.AutoMerge{On: true, Repo: "o/r", Number: 9, Branch: "fix-login", Base: "main", Tried: "aaaaaaaaaa"}
+	for _, c := range []struct {
+		closed    bool
+		was, want model.AutoMerge
+	}{
+		{false, on, on},
+		{false, model.AutoMerge{}, model.AutoMerge{}},
+		{true, on, model.AutoMerge{Why: "the tab was closed"}},
+		{true, model.AutoMerge{}, model.AutoMerge{}},
+	} {
+		d, _, _ := fixDaemon(t)
+		d.mu.Lock()
+		d.workspace("w").AutoMerge = c.was
+		d.mu.Unlock()
+		if c.closed {
+			closeWorker(d, "w")
+		}
+		tab, _ := fix(t, d, web.FleetFix{Target: "DEMO-1", From: "pa", Review: "r"})
+		st := snapshot(d)
+		if got := st.Workspace(tab).AutoMerge; got != c.want {
+			t.Errorf("closed %v, was %+v: %+v, want %+v", c.closed, c.was, got, c.want)
+		}
+	}
+}
+
+// TestMergeWhenGreenLocalOnly: a local-only worker has no pull request, so
+// the switch stays off until its branch gets one.
+func TestMergeWhenGreenLocalOnly(t *testing.T) {
+	h := newGreenHub(t, "")
+	h.d.st.Workspaces[0].Lane.Local = true
+	pr := h.pr
+	h.pr = nil
+	h.tick(0)
+	if err := h.d.setMergeWhenGreen(proto.MergeWhenGreen{WorkspaceID: "w", On: true}); err == nil || h.auto() != (model.AutoMerge{}) {
+		t.Fatalf("turned on without a pull request: %v, %+v", err, h.auto())
+	}
+	h.want()
+	h.pr = pr
+	h.tick(forge.HiddenTimes * forge.QuietEvery) // no window has focus
+	h.set(true)
+	h.tick(time.Second)
+	h.want("read", mergeA)
 }
 
 // TestMergeWhenGreenRateLimit: a fresh check GitHub refuses for its rate

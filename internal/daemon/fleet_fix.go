@@ -396,6 +396,9 @@ func (d *Daemon) placeClosed(c model.ClosedTab, at closedPlace) (string, error) 
 	}
 	w := d.closedWorkspace(c, at)
 	w.Lane = c.Tab.Lane
+	if c.Tab.AutoMerge.On { // an agent can run this, so it stays off, but the user sees that it is
+		w.AutoMerge.Why = "the tab was closed"
+	}
 	d.st.Workspaces = append(d.st.Workspaces, w)
 	return w.ID, nil
 }

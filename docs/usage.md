@@ -919,6 +919,14 @@ Turning it on again is a new try. It also turns off when the pull request
 closes, its base branch changes, or the tab moves to another branch.
 **Clear merge alert** in the same menu removes the mark and the reason.
 
+A respawn or a [fix round](#fix-rounds) in an open tab leaves the switch as
+it is. It does not pause it either: if the checks pass before the new agent
+pushes, the old commit is merged, so turn it off first when that commit must
+not land. A fix round that opens a closed tab again leaves it off, and the
+row says so when it was on. A [local-only](#local-only-work) worker has no
+pull request, so its switch cannot be turned on until someone opens one for
+its branch.
+
 Only you can turn it on, from a pitwall window or your phone. The daemon
 refuses the CLI, and any window started from a pane, a chat or an agent, so
 start the window from your desktop. A phone counts once you pair it from
