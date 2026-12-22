@@ -24,7 +24,8 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
-## Unreleased
+## v0.6.7
+
 - `pitwall fleet retro` looks back at a fleet plan: each worker's red CI commits, respawns, time to the first pull request, result and final report, closed tabs included, then at most five proposals for the next run from one headless agent without a shell. It applies none of them, and `--no-agent` prints the facts alone. (ENG-4027)
 - When a finished worker's tab closes after a daemon restart, `pitwall read @<pane-id>` says its reply is gone instead of printing the terminal's text, and `pitwall wait --children --done-line` prints `no-done-line` for it. Agents without a final-message hook (Cursor CLI, Amp, Aider) keep the screen text. (ENG-4027)
 - Fleet: `pitwall fleet fix <worker|ticket> --review <file|->` starts a fresh agent on a worker's branch with the task, the last report, the review, the diff stat and every approach rejected so far, also after the worker's tab closed. (ENG-4024)
@@ -55,6 +56,7 @@ takes `--dry-run`.
 - Agents that another agent opens with `pitwall worktree new`, and automations, can no longer print secrets by accident: `env`, `printenv`, `ps aux`, `ps -ef`, `pgrep -a` and reads of `/proc/<pid>/environ` or `cmdline` get a deny that names what to run instead. Pushes still work, and a missing hook refuses nothing. It is on by default, `[agents] guard_secrets = false` turns it off, and every guarded tab has it. Run `pitwall hooks install` once for pi, omp and OpenCode. The full guard now also denies a push, merge or apply behind `env`, such as `env -u NAME git push`. (ENG-4022)
 - Fleet mode: when two workers of one orchestrator have commits that would conflict on merge, the orchestrator gets one line naming both, their tickets and the files, before any pull request opens. `[fleet] conflict_exclude` leaves files out, `CHANGELOG.md` by default, and `pitwall fleet ls` lists the overlaps. (ENG-4025)
 - Fleet: the fleet view and `pitwall fleet ls` read their own copy of each tab, so a tab whose title or split changes at that moment cannot give them a half-written one.
+- Contributing: a pull request adds its changelog lines in a file of its own, `changes/<ticket or slug>.md`, so pull requests no longer conflict in `CHANGELOG.md`. `scripts/release.sh` joins the files into the release section. `sh scripts/preflight.sh` runs the cheap CI checks in a few seconds before a push. (ENG-4028)
 
 ## v0.6.6
 
