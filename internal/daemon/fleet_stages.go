@@ -491,9 +491,10 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		d.mu.Unlock()
 		return fail(fmt.Errorf("tab %s is no longer on stage %d", wsID, fromIdx))
 	}
-	var guarded bool
+	var guarded, secrets bool
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == oldPane }); i >= 0 {
 		guarded = slices.ContainsFunc(d.st.Panes[i].Env, guard.EnvOn)
+		secrets = slices.ContainsFunc(d.st.Panes[i].Env, guard.SecretsOn)
 	}
 	lane := w.Lane
 	workDir := cmp.Or(w.Path, d.st.LivePath(*w))
@@ -580,6 +581,9 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		LaneBrief: taskBrief,
 		Guard:     guarded || s.GuardWorkers && parentID != "",
 		Env:       profEnv,
+	}
+	if secrets || s.GuardSecrets && parentID != "" {
+		nw.Env = guard.WithSecrets(nw.Env)
 	}
 	if err := d.finalizeNamedAgent(pa, workDir, &nw); err != nil {
 		return fail(err)

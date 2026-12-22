@@ -5274,7 +5274,7 @@
         },
         "parentPane": {
           "type": "string",
-          "description": "The pane id of the agent that asks for the tab: its tab becomes the parent, and [agents] guard_workers applies."
+          "description": "The pane id of the agent that asks for the tab: its tab becomes the parent, and [agents] guard_workers and guard_secrets apply."
         },
         "session": {
           "type": "string",
@@ -5920,7 +5920,7 @@
         },
         "parentPane": {
           "type": "string",
-          "description": "The pane id of the agent that asks for the worktree: its tab becomes the parent, the tab joins its group, and [agents] guard_workers applies."
+          "description": "The pane id of the agent that asks for the worktree: its tab becomes the parent, the tab joins its group, and [agents] guard_workers and guard_secrets apply."
         },
         "from": {
           "type": "string",

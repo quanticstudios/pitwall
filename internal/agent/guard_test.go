@@ -23,7 +23,7 @@ func TestGuardPlugins(t *testing.T) {
 	if err := os.WriteFile(fake, []byte(`#!/bin/sh
 in=$(cat)
 [ "$1" = guard ] || exit 0
-case "$in" in *'"git push'*) echo "pitwall guard: no push" >&2; exit 2;; esac
+case "$in" in *'"git push'*) echo "pitwall guard: no push" >&2; exit 2;; *'"env"'*) echo "pitwall secrets guard: no env" >&2; exit 2;; *'"broken"'*) exit 1;; esac
 exit 0
 `), 0o700); err != nil {
 		t.Fatal(err)
@@ -48,14 +48,14 @@ const ocCall = async (command) => {
 		return e.message;
 	}
 };
-console.log([await piCall("git push"), await piCall("go test"), await ocCall("git push origin x"), await ocCall("go test")].join("\n"));
+console.log([await piCall("git push"), await piCall("go test"), await ocCall("git push origin x"), await ocCall("go test"), await piCall("env"), await ocCall("env"), await piCall("broken"), await ocCall("broken")].join("\n"));
 process.exit(0);
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	run := func(guarded string) []string {
+	run := func(guarded, secrets string) []string {
 		cmd := exec.Command(node, "--experimental-strip-types", "--no-warnings", harness, ext, plugin)
-		cmd.Env = append(os.Environ(), "PITWALL_PANE=p1", "PITWALL_GUARD="+guarded)
+		cmd.Env = append(os.Environ(), "PITWALL_PANE=p1", "PITWALL_GUARD="+guarded, "PITWALL_GUARD_SECRETS="+secrets)
 		cmd.WaitDelay = 15 * time.Second
 		b, err := cmd.Output()
 		if err != nil {
@@ -63,12 +63,20 @@ process.exit(0);
 		}
 		return strings.Split(strings.TrimSpace(string(b)), "\n")
 	}
-	want := []string{`{"block":true,"reason":"pitwall guard: no push"}`, "null", "pitwall guard: no push", "ran"}
-	if got := run("1"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	noEnv := []string{`{"block":true,"reason":"pitwall secrets guard: no env"}`, "pitwall secrets guard: no env"}
+	broken := "pitwall guard could not check this command (exit 1); denied because the tab is guarded"
+	want := []string{`{"block":true,"reason":"pitwall guard: no push"}`, "null", "pitwall guard: no push", "ran", noEnv[0], noEnv[1], `{"block":true,"reason":"` + broken + `"}`, broken}
+	if got := run("1", ""); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("guarded:\n got %q\nwant %q", got, want)
 	}
-	want = []string{"null", "null", "ran", "ran"}
-	if got := run(""); strings.Join(got, "\n") != strings.Join(want, "\n") {
+	// The secrets rule alone: no push guard, even from an older pitwall
+	// guard that knows no other, and a check that fails lets the call run.
+	want = []string{"null", "null", "ran", "ran", noEnv[0], noEnv[1], "null", "ran"}
+	if got := run("", "1"); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("secrets only:\n got %q\nwant %q", got, want)
+	}
+	want = []string{"null", "null", "ran", "ran", "null", "ran", "null", "ran"}
+	if got := run("", ""); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("unguarded:\n got %q\nwant %q", got, want)
 	}
 }

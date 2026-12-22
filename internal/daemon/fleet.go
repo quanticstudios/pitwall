@@ -214,15 +214,17 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, preset config.AgentPreset) error {
 	d.mu.Lock()
 	old := d.panes[e.pane]
-	var guarded bool
+	var guarded, secrets bool
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {
 		guarded = slices.ContainsFunc(d.st.Panes[i].Env, guard.EnvOn)
+		secrets = slices.ContainsFunc(d.st.Panes[i].Env, guard.SecretsOn)
 	}
 	var agentName, workDir, repoRoot string
 	var profEnv []string
 	targetStageIdx := -1
 	var hasNextStage bool
 	if w := d.workspace(e.ws); w != nil {
+		secrets = secrets || s.GuardSecrets && w.Parent != ""
 		agentName = w.Lane.Agent
 		stageIdx := w.Lane.StageIndex
 		if !e.asked {
@@ -283,6 +285,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			hasNextStage: hasNextStage,
 		}
 		nw := proto.NewWorkspace{LaneBrief: text, Guard: guarded || s.GuardWorkers, Env: profEnv}
+		if secrets {
+			nw.Env = guard.WithSecrets(nw.Env)
+		}
 		if err := d.finalizeNamedAgent(pa, cmp.Or(workDir, e.dir), &nw); err != nil {
 			return err
 		}
@@ -298,6 +303,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		env = slices.Clone(preset.Env)
 		if preset.Guard || s.GuardWorkers || guarded {
 			env = append(env, guard.Env+"=1")
+		}
+		if secrets {
+			env = guard.WithSecrets(env)
 		}
 	}
 

@@ -5,9 +5,11 @@
 package guard
 
 import (
+	"cmp"
 	"encoding/json"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -65,7 +67,7 @@ func Match(pattern, value string) bool {
 // Check returns the first simple command of a tool call's input that Deny
 // or extra denies, "" when it denies none.
 func Check(extra []string, toolInput json.RawMessage) string {
-	for _, cmd := range shellCommands(toolInput) {
+	for _, cmd := range slices.Concat(shellCommands(toolInput), envCommands(toolInput)) {
 		if DangerousRm(cmd) {
 			return cmd
 		}
@@ -98,26 +100,11 @@ var (
 // shellCommands splits a tool call's command into simple commands: one per
 // `&&`, `||`, `;`, `|`, `&` or newline, leading VAR=val dropped, spaces
 // collapsed. A `sh -c <script>` argv is replaced by its script.
-// ponytail: no shell parser, so `$(git push)`, `eval`, `sh -c '...'` in a string, or a script file slip through; a seatbelt, not a sandbox.
+// ponytail: no shell parser, so `$(git push)`, `eval`, `sh -c '...'` in a string, or a script file slip through (envCommands adds what env runs); a seatbelt, not a sandbox.
 func shellCommands(toolInput json.RawMessage) []string {
-	var in map[string]json.RawMessage
-	if json.Unmarshal(toolInput, &in) != nil {
-		return nil
-	}
-	raw, ok := in["command"]
-	if !ok {
-		raw = in["cmd"]
-	}
-	script := ""
-	var argv []string
-	if json.Unmarshal(raw, &script) != nil {
-		if json.Unmarshal(raw, &argv) != nil || len(argv) == 0 {
-			return nil
-		}
-		script = strings.Join(argv, " ")
-		if len(argv) >= 3 && strings.HasPrefix(argv[len(argv)-2], "-") && strings.Contains(argv[len(argv)-2], "c") {
-			script = argv[len(argv)-1]
-		}
+	script, argv := toolCommand(toolInput)
+	if len(argv) > 0 {
+		script = cmp.Or(argvScript(argv), strings.Join(argv, " "))
 	}
 	var out []string
 	for _, seg := range segmentSep.Split(script, -1) {
@@ -130,4 +117,50 @@ func shellCommands(toolInput json.RawMessage) []string {
 		}
 	}
 	return out
+}
+
+// argvScript is the script of a `sh -c <script>` argv, "" for another argv.
+func argvScript(argv []string) string {
+	if n := len(argv); n >= 3 && strings.HasPrefix(argv[n-2], "-") && strings.Contains(argv[n-2], "c") {
+		return argv[n-1]
+	}
+	return ""
+}
+
+// envCommands is the commands a tool call runs through env, without env, its
+// options and its assignments: `env -u X git push` is a git push.
+func envCommands(toolInput json.RawMessage) (out []string) {
+	script, argv := toolCommand(toolInput)
+	cmds := parse(cmp.Or(script, argvScript(argv)))
+	if len(cmds) == 0 {
+		cmds = []command{{words: argv}}
+	}
+	for _, c := range cmds {
+		name, args := c.program()
+		if name != "env" {
+			continue
+		}
+		for ; name == "env"; name, args = c.program() {
+			c.words = envRuns(args)
+		}
+		out = append(out, strings.Join(c.words, " "))
+	}
+	return out
+}
+
+// toolCommand is the shell command in a tool call's input, a script or an
+// argv; both are empty for another tool.
+func toolCommand(toolInput json.RawMessage) (script string, argv []string) {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(toolInput, &in) != nil {
+		return "", nil
+	}
+	raw, ok := in["command"]
+	if !ok {
+		raw = in["cmd"]
+	}
+	if json.Unmarshal(raw, &script) != nil && json.Unmarshal(raw, &argv) != nil {
+		return "", nil
+	}
+	return script, argv
 }

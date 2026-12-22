@@ -396,6 +396,10 @@ then gets a deny with a reason for `git push`, `gh pr merge` and the like,
 and should stop and report instead. `--preset NAME` starts one of the
 user's [agent presets](usage.md#agent-presets), with the prompt after `--`.
 
+Without `--guard`, a `worktree new` worker can push but not print secrets:
+`env`, `printenv`, `ps aux`, `pgrep -a` and the like get a deny that names
+what to run instead. See [the secrets rule](usage.md#the-secrets-rule).
+
 ### Lanes
 
 When the user turns on fleet mode, `pitwall worktree lanes` lists three
@@ -865,7 +869,8 @@ names what the CLI reads from the pane:
   address needs it, unless it is `@` and an id.
 - `parentPane` on `newTab` and `worktreeNew`, set to the value of
   `$PITWALL_PANE`, makes the tab a worker of your tab, as the CLI does,
-  and with `[agents] guard_workers` on, guards its agent.
+  and with `[agents] guard_workers` on, guards its agent. The secrets rule
+  applies as with the CLI (`[agents] guard_secrets`).
 - `startId` on `newTab`, 16 hex digits the program picks, makes a retry
   after a lost connection answer the tab it already opened.
 

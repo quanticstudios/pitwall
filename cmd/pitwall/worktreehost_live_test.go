@@ -172,6 +172,9 @@ host = "box"
 	if w == nil || w.Path != path || w.Parent != orchestrator || !w.RemoteParent || workers()[0].Parent != orchestrator {
 		t.Fatalf("the worker on box: %+v; records %+v", w, workers())
 	}
+	if i := slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == id }); i < 0 || !slices.Contains(bs.Panes[i].Env, "PITWALL_GUARD_SECRETS=1") {
+		t.Fatalf("the worker on box lacks the secrets rule: %+v", bs.Panes)
+	}
 	if got := git(path, "rev-parse", "HEAD"); got != sha {
 		t.Fatalf("box's worktree is at %s, want this machine's %s", got, sha)
 	}
@@ -215,6 +218,9 @@ host = "box"
 		if p.WorkspaceID == w2.ID && !strings.HasPrefix(p.Cmd[len(p.Cmd)-1], "/tdd Known quirks") {
 			t.Fatalf("the brief's skill is not first: %q", p.Cmd)
 		}
+	}
+	if i := slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == w2.ID }); i < 0 || !slices.Contains(bs.Panes[i].Env, "PITWALL_GUARD_SECRETS=1") {
+		t.Fatalf("the lane worker on box lacks the secrets rule: %+v", bs.Panes)
 	}
 	// --host local keeps one here.
 	if code, out, errOut := worktreeOutput("new", "w3", "--lane", "small", "--host", "local", "--", "Fix it here."); code != 0 || !strings.HasPrefix(out, "#") || strings.HasPrefix(out, "#box:") || len(workers()) != 2 {

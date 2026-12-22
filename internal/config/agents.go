@@ -20,6 +20,7 @@ type AgentLimits struct {
 	ContinueWhenQuiet *bool         `toml:"continue_when_quiet" doc:"Type continue once into a working agent whose screen has stayed still for quiet_after minutes. Only for agents whose prompts pitwall reads from the screen, and never while one shows"`
 	ChatContinue      *bool         `toml:"chat_continue_after_restart" doc:"Send \"Continue where you left off\" to a chat whose turn a daemon restart cut off, when the chat loads again; at most 3 times per chat in 5 minutes"`
 	GuardWorkers      *bool         `toml:"guard_workers" doc:"Turn the guard on in every tab an agent opens with pitwall worktree new, as --guard does. See docs/usage.md"`
+	GuardSecrets      *bool         `toml:"guard_secrets" doc:"Stop the agent in a tab that an agent opens with pitwall worktree new from printing secrets: env, printenv, ps and pgrep forms that show arguments, /proc/*/environ and /proc/*/cmdline. On by default. It blocks no push, and a guarded tab always has it"`
 	GuardDeny         []string      `toml:"guard_deny" doc:"Shell commands the guard denies on top of its own list (git push, gh pr merge, terraform apply and the like), as patterns: * is any run, ? one character, and a trailing \" *\" also matches the bare command, as in \"npm publish *\". It cannot lift a built-in one"`
 	Preset            []AgentPreset `toml:"preset" doc:"Named agent setups, each a [[agents.preset]] table, that the New task dialog lists after the plain agents and pitwall new --preset starts"`
 

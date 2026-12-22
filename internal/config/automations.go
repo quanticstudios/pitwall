@@ -76,7 +76,7 @@ func resolveAutomations(rows []AutomationConfig, s Settings) ([]Automation, []is
 			msg = "set only one trigger"
 		case r.Webhook == "" && r.SecretEnv != "":
 			msg = "secret_env requires webhook"
-		case strings.EqualFold(r.SecretEnv, guard.Env):
+		case strings.EqualFold(r.SecretEnv, guard.Env), strings.EqualFold(r.SecretEnv, guard.SecretsEnv):
 			msg = "secret_env cannot override the worker guard"
 		case r.Webhook != "":
 			if !automationName.MatchString(r.Webhook) || hooks[r.Webhook] || !secretName.MatchString(r.SecretEnv) {

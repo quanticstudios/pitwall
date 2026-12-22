@@ -61,6 +61,16 @@ func TestWorkerGuard(t *testing.T) {
 	}
 }
 
+func TestWorkerSecrets(t *testing.T) {
+	on := config.Settings{GuardSecrets: true}
+	if !WorkerSecrets(on, Caller{Pane: "p1"}, []string{"claude"}, "") || !WorkerSecrets(on, Caller{Pane: "p1"}, nil, "safe") {
+		t.Error("an agent's worker lacks the secrets rule")
+	}
+	if WorkerSecrets(on, Caller{}, []string{"claude"}, "") || WorkerSecrets(on, Caller{Pane: "p1"}, nil, "") || WorkerSecrets(config.Settings{GuardWorkers: true}, Caller{Pane: "p1"}, []string{"claude"}, "") {
+		t.Error("the secrets rule outside an agent's worker, or with guard_secrets off")
+	}
+}
+
 func TestGuarded(t *testing.T) {
 	st := model.State{Panes: []model.Pane{
 		{ID: "a", WorkspaceID: "w1"},

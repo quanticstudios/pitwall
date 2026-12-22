@@ -276,6 +276,9 @@ func (d *Daemon) finalizeNamedAgent(pa *preparedAgent, workDir string, m *proto.
 	if guarded {
 		vars = append(vars, guard.Env+"=1")
 	}
+	if pa.settings.GuardSecrets && (m.ParentPane != "" || m.ParentTab != "") {
+		vars = guard.WithSecrets(vars)
+	}
 	vars = append(vars, m.Env...)
 
 	loaded := make([]string, len(checkRes.Resolved))
