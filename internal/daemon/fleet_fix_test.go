@@ -418,9 +418,19 @@ func TestFleetFixHelper(t *testing.T) {
 			// The next round finds the replacement, not the helper either.
 			claudeHook(t, d, id, `{"hook_event_name":"SessionStart","source":"startup"}`)
 			workerTurn(t, d, id, "Second report.\nDONE")
-			fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "r"})
+			_, id = fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "r"})
 			startedPane(t, d, helper)
 			inOrder(t, fixPrompt(f), "Second report.")
+			// Nor does the closed tab's record take the helper, which is now
+			// the older pane, for the worker.
+			claudeHook(t, d, id, `{"hook_event_name":"SessionStart","source":"startup"}`)
+			workerTurn(t, d, id, "Third report.\nDONE")
+			closeWorker(d, "w")
+			_, id = fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "r"})
+			inOrder(t, fixPrompt(f), "Third report.")
+			if env := startedPane(t, d, id).Env; !slices.ContainsFunc(env, guard.EnvOn) {
+				t.Fatalf("the reopened worker lost its guard: %q", env)
+			}
 		})
 	}
 	t.Run("worker gone", func(t *testing.T) {

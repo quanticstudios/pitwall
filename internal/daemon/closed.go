@@ -37,6 +37,13 @@ func (d *Daemon) recordClosed(w model.Workspace, gone []model.Pane) {
 	if i := slices.IndexFunc(panes, store.Resumes); i >= 0 {
 		p = panes[i]
 	}
+	// why: a helper split beside a worker outlives it over a fix round, and
+	// the next one reads the worker's report, guard and account from here.
+	if d.isWorker(w) {
+		if own := d.workerPane(w); own.ID != "" {
+			p = d.liveCwd(own)
+		}
+	}
 	p.History = nil
 	c := model.ClosedTab{ID: newID(), Pane: p, PR: d.st.PRs[w.ID].Number, ClosedAt: time.Now()}
 	w.Tabs, w.ActiveTab = nil, ""

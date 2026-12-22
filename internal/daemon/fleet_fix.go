@@ -356,12 +356,19 @@ func (d *Daemon) fixClosed(c model.ClosedTab) (model.Workspace, *model.ClosedTab
 	return c.Tab, &c, nil
 }
 
+// isWorker reports whether w is a tab another tab, a lane, a role or a
+// fleet plan started. Callers hold d.mu.
+func (d *Daemon) isWorker(w model.Workspace) bool {
+	_, _, planned := d.st.FleetTaskOf(w.ID)
+	return w.Chat == "" && !w.Monitor && (w.Parent != "" || planned || w.Lane.Name != "" || w.Lane.Agent != "")
+}
+
 // mayFix reports why pane from may not replace the agent of worker w. The
 // tab that owns w may, and so may the user's own shell: a pane that runs no
 // agent, in a tab no other tab started, or no pane at all. Callers hold d.mu.
 func (d *Daemon) mayFix(from string, w model.Workspace) error {
-	owner, _, planned := d.st.FleetTaskOf(w.ID)
-	if w.Chat != "" || w.Monitor || w.Parent == "" && !planned && w.Lane.Name == "" && w.Lane.Agent == "" {
+	owner, _, _ := d.st.FleetTaskOf(w.ID)
+	if !d.isWorker(w) {
 		return fmt.Errorf("%q is not a fleet worker", closedTitle(w))
 	}
 	if from == "" {
