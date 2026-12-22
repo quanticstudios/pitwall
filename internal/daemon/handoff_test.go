@@ -589,3 +589,46 @@ func TestHandoffClearsRestoreHistoryAndKeepsHeldOutput(t *testing.T) {
 		t.Fatalf("handoff lost source output: %q, %v", text, err)
 	}
 }
+
+// TestHandoffKeepsMergeWhenGreen: a daemon too old to know Merge when green
+// would drop the switch, so it does not take over while one is on.
+func TestHandoffKeepsMergeWhenGreen(t *testing.T) {
+	oldSup, oldFault := supervised, handoffFault
+	t.Cleanup(func() { supervised, handoffFault = oldSup, oldFault })
+	supervised = func() (string, bool) { return "", false }
+	handoffFault = func(string) error { return errors.New("reached") } // past every refusal
+	d := newDaemon(t, (&fakes{statsCalls: map[string]int{}}).options())
+	dir, err := os.MkdirTemp("", "pw")
+	must(t, err)
+	defer os.RemoveAll(dir)
+	ln, err := net.Listen("unix", filepath.Join(dir, "s"))
+	must(t, err)
+	defer ln.Close()
+	d.mu.Lock()
+	d.ln = ln
+	d.st.Workspaces = []model.Workspace{{ID: "w"}}
+	d.mu.Unlock()
+	for _, c := range []struct {
+		on    bool
+		level int
+		want  string
+	}{
+		{true, proto.MergeWhenGreenLevel - 1, "keep Merge when green on"},
+		{false, proto.MergeWhenGreenLevel - 1, "reached"},
+		{true, proto.MergeWhenGreenLevel, "reached"},
+	} {
+		d.mu.Lock()
+		d.st.Workspaces[0].AutoMerge.On = c.on
+		d.mu.Unlock()
+		client, err := net.Dial("unix", ln.Addr().String())
+		must(t, err)
+		server, err := ln.Accept()
+		must(t, err)
+		must(t, proto.NewConn(client).Send(handoffRequest{Version: handoffVersion}))
+		if err := d.handOff(server, proto.NewConn(server), c.level); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("on %t, level %d: %v, want %q", c.on, c.level, err, c.want)
+		}
+		client.Close()
+		server.Close()
+	}
+}

@@ -22,7 +22,7 @@ statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
 checkSuites(first:100){pageInfo{hasNextPage} nodes{status conclusion workflowRun{databaseId} checkRuns(first:1){totalCount}}}}}}
 baseRef{compare(headRef:$head){behindBy}
 refUpdateRule{requiredStatusCheckContexts requiresConversationResolution}
-branchProtectionRule{isAdminEnforced lockBranch requiresCommitSignatures requiresDeployments requiresLinearHistory requiresStrictStatusChecks restrictsPushes requiredStatusChecks{context app{databaseId}}}
+branchProtectionRule{isAdminEnforced lockBranch requiresCommitSignatures requiresConversationResolution requiresDeployments requiresLinearHistory requiresStatusChecks requiresStrictStatusChecks restrictsPushes requiredStatusChecks{context app{databaseId}}}
 rules(first:100){pageInfo{hasNextPage} nodes{type parameters{__typename
 ... on RequiredStatusChecksParameters{strictRequiredStatusChecksPolicy requiredStatusChecks{context integrationId}}
 ... on PullRequestParameters{allowedMergeMethods requiredReviewThreadResolution}}}}}
@@ -61,14 +61,33 @@ type gateSuite struct {
 type gateRule struct {
 	Type       string
 	Parameters *struct {
-		Strict               bool `json:"strictRequiredStatusChecksPolicy"`
+		Strict               *bool `json:"strictRequiredStatusChecksPolicy"`
 		RequiredStatusChecks []struct {
 			Context       string
 			IntegrationID int
 		}
 		AllowedMergeMethods []string
-		Threads             bool `json:"requiredReviewThreadResolution"`
+		Threads             *bool `json:"requiredReviewThreadResolution"`
 	}
+}
+
+// gateProtection is a classic branch protection rule. GitHub shows it to an
+// administrator, for whom refUpdateRule may leave it out.
+type gateProtection struct {
+	IsAdminEnforced, LockBranch, RequiresCommitSignatures, RequiresConversationResolution *bool
+	RequiresDeployments, RequiresLinearHistory, RequiresStatusChecks                      *bool
+	RequiresStrictStatusChecks, RestrictsPushes                                           *bool
+	RequiredStatusChecks                                                                  []struct {
+		Context string
+		App     *appID
+	}
+}
+
+// sent reports whether GitHub sent the whole rule.
+func (p gateProtection) sent() bool {
+	return !slices.Contains([]*bool{p.IsAdminEnforced, p.LockBranch, p.RequiresCommitSignatures, p.RequiresConversationResolution,
+		p.RequiresDeployments, p.RequiresLinearHistory, p.RequiresStatusChecks, p.RequiresStrictStatusChecks, p.RestrictsPushes}, nil) &&
+		(!*p.RequiresStatusChecks || p.RequiredStatusChecks != nil)
 }
 
 // MergeView is a pull request as GitHub sees it right before a merge.
@@ -97,40 +116,42 @@ type MergeView struct {
 		Compare *struct{ BehindBy *int }
 		Update  *struct {
 			Contexts []string `json:"requiredStatusCheckContexts"`
-			Threads  bool     `json:"requiresConversationResolution"`
+			Threads  *bool    `json:"requiresConversationResolution"`
 		} `json:"refUpdateRule"`
-		Protection *struct {
-			IsAdminEnforced, LockBranch, RequiresCommitSignatures, RequiresDeployments bool
-			RequiresLinearHistory, RequiresStrictStatusChecks, RestrictsPushes         bool
-			RequiredStatusChecks                                                       []struct {
-				Context string
-				App     *appID
-			}
-		} `json:"branchProtectionRule"`
-		Rules page[gateRule]
+		Protection *gateProtection `json:"branchProtectionRule"`
+		Rules      page[gateRule]
 	}
 }
 
+// gateError is an error GitHub put in its answer, about the field at Path.
+type gateError struct {
+	Message string
+	Path    []any
+}
+
 // ReadMerge reads pull request number of repo, owner/name, through run,
-// which runs gh. head is the commit the caller means to merge.
+// which runs gh. head is the commit the caller means to merge. An answer
+// that only lacks the distance to the base branch is still good, as only a
+// strict base needs it; any other error in the answer fails the read.
 func ReadMerge(run func(args ...string) ([]byte, error), repo string, number int, head string) (MergeView, error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	out, err := run("api", "graphql", "-f", "query="+mergeQuery, "-f", "owner="+owner, "-f", "name="+name,
 		"-F", "number="+strconv.Itoa(number), "-f", "head="+head)
-	if err != nil {
-		return MergeView{}, err
-	}
 	var got struct {
 		Data struct {
 			Repository struct{ PullRequest *MergeView }
 		}
-		Errors []struct{ Message string }
+		Errors []gateError
 	}
-	if err := json.Unmarshal(out, &got); err != nil {
+	jsonErr := json.Unmarshal(out, &got)
+	fatal := slices.IndexFunc(got.Errors, func(e gateError) bool { return !slices.Contains(e.Path, any("compare")) })
+	switch {
+	case errors.Is(err, ErrRateLimited), err != nil && (jsonErr != nil || len(got.Errors) == 0 || fatal >= 0):
 		return MergeView{}, err
-	}
-	if len(got.Errors) > 0 {
-		return MergeView{}, errors.New(got.Errors[0].Message)
+	case jsonErr != nil:
+		return MergeView{}, jsonErr
+	case fatal >= 0:
+		return MergeView{}, errors.New(got.Errors[fatal].Message)
 	}
 	if got.Data.Repository.PullRequest == nil {
 		return MergeView{}, errors.New("GitHub answered without the pull request")
@@ -305,12 +326,19 @@ func (c gateCheck) meets(r requiredCheck, strict bool) bool {
 // threads must be resolved; ok is false when a rule cannot be read.
 func (v MergeView) rules() (required []requiredCheck, threads, ok bool) {
 	if u := v.BaseRef.Update; u != nil {
-		threads = u.Threads
+		if u.Threads == nil {
+			return nil, false, false
+		}
+		threads = *u.Threads
 		for _, c := range u.Contexts {
 			required = append(required, requiredCheck{name: c})
 		}
 	}
 	if p := v.BaseRef.Protection; p != nil {
+		if !p.sent() {
+			return nil, false, false
+		}
+		threads = threads || *p.RequiresConversationResolution
 		for _, c := range p.RequiredStatusChecks {
 			r := requiredCheck{name: c.Context}
 			if c.App != nil {
@@ -326,11 +354,12 @@ func (v MergeView) rules() (required []requiredCheck, threads, ok bool) {
 		case "REQUIRED_REVIEW_THREAD_RESOLUTION":
 			threads = true
 		case "PULL_REQUEST", "REQUIRED_STATUS_CHECKS":
-			if r.Parameters == nil || r.Type == "REQUIRED_STATUS_CHECKS" && r.Parameters.RequiredStatusChecks == nil {
+			p := r.Parameters
+			if p == nil || r.Type == "PULL_REQUEST" && p.Threads == nil || r.Type == "REQUIRED_STATUS_CHECKS" && (p.RequiredStatusChecks == nil || p.Strict == nil) {
 				return nil, false, false
 			}
-			threads = threads || r.Parameters.Threads
-			for _, c := range r.Parameters.RequiredStatusChecks {
+			threads = threads || p.Threads != nil && *p.Threads
+			for _, c := range p.RequiredStatusChecks {
 				required = append(required, requiredCheck{c.Context, c.IntegrationID})
 			}
 		}
@@ -338,26 +367,30 @@ func (v MergeView) rules() (required []requiredCheck, threads, ok bool) {
 	return required, threads, true
 }
 
+// methods names the merges by method.
+var methods = map[string]string{"squash": "squash merges", "merge": "merge commits", "rebase": "rebase merges"}
+
 // onlyApproval is what besides a missing approval stops a merge by method,
 // "" for nothing. gh pr merge --admin skips every rule at once, so each
-// rule must be one pitwall has checked itself.
+// rule must be one pitwall has checked itself. The caller has had rules
+// find them all readable.
 func (v MergeView) onlyApproval(method string) string {
 	unknown := "a rule of " + v.Base + " that pitwall cannot check: "
 	if !v.CanBypass {
 		return "needs an approval, and your GitHub account cannot bypass it"
 	}
 	strict := false
-	if u, p := v.BaseRef.Update, v.BaseRef.Protection; u != nil && (p == nil || u.Contexts == nil && p.RequiredStatusChecks == nil) {
+	if v.BaseRef.Update != nil && v.BaseRef.Protection == nil {
 		return "the rules of " + v.Base + " are unreadable"
 	}
 	if p := v.BaseRef.Protection; p != nil {
 		switch {
-		case p.IsAdminEnforced, p.LockBranch, p.RequiresCommitSignatures, p.RequiresDeployments, p.RestrictsPushes:
+		case *p.IsAdminEnforced, *p.LockBranch, *p.RequiresCommitSignatures, *p.RequiresDeployments, *p.RestrictsPushes:
 			return unknown + "branch protection"
-		case p.RequiresLinearHistory && method == "merge":
+		case *p.RequiresLinearHistory && method == "merge":
 			return v.Base + " does not allow merge commits"
 		}
-		strict = p.RequiresStrictStatusChecks
+		strict = *p.RequiresStrictStatusChecks
 	}
 	for _, r := range v.BaseRef.Rules.Nodes {
 		switch r.Type {
@@ -368,15 +401,19 @@ func (v MergeView) onlyApproval(method string) string {
 			}
 		case "PULL_REQUEST":
 			if !slices.Contains(r.Parameters.AllowedMergeMethods, strings.ToUpper(method)) {
-				return v.Base + " does not allow a " + method + " merge"
+				return v.Base + " does not allow " + methods[method]
 			}
 		case "REQUIRED_STATUS_CHECKS":
-			strict = strict || r.Parameters.Strict
+			strict = strict || *r.Parameters.Strict
 		default:
 			return unknown + strings.ToLower(strings.ReplaceAll(r.Type, "_", " "))
 		}
 	}
-	if c := v.BaseRef.Compare; strict && (c == nil || c.BehindBy == nil || *c.BehindBy != 0) {
+	switch c := v.BaseRef.Compare; {
+	case !strict:
+	case c == nil || c.BehindBy == nil:
+		return "GitHub did not say whether it is behind " + v.Base
+	case *c.BehindBy != 0:
 		return "behind " + v.Base
 	}
 	return ""

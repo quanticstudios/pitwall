@@ -31,9 +31,13 @@ func socketPeer(nc net.Conn) int {
 	return int(pid)
 }
 
-// treeParent is pid's parent, with pid as its group, or 0s for a process
+// treeParent is snapParent; tests swap it for a fake process tree. parentOf
+// stays 0s here: the hook routing built on it expects that.
+var treeParent = snapParent
+
+// snapParent is pid's parent, with pid as its group, or 0s for a process
 // that is gone. A parent that ended reads as 1, as on other systems.
-func treeParent(pid int) (ppid, group int) {
+func snapParent(pid int) (ppid, group int) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return 0, 0

@@ -6,4 +6,5 @@ import "net"
 
 func socketPeer(nc net.Conn) int { return peerPID(nc) }
 
-func treeParent(pid int) (ppid, group int) { return parentOf(pid) }
+// treeParent is a process's parent and group; tests swap parentOf, or this.
+var treeParent = func(pid int) (ppid, group int) { return parentOf(pid) }

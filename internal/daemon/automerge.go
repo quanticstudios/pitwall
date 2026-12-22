@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,7 +98,7 @@ func polledMerge(am model.AutoMerge, pr model.PR, bypass bool) (model.AutoMerge,
 		return off("the base branch changed from " + am.Base + " to " + pr.Base)
 	case pr.Head == "":
 		return wait("waiting for GitHub")
-	case strings.Contains(am.Tried, pr.Head):
+	case slices.Contains(strings.Fields(am.Tried), pr.Head):
 		return wait("already tried " + shortSHA(pr.Head) + "; waits for a new commit")
 	case pr.Draft:
 		return wait("draft")
@@ -119,10 +120,13 @@ func polledMerge(am model.AutoMerge, pr model.PR, bypass bool) (model.AutoMerge,
 	return wait("no checks yet")
 }
 
+// loadConfig is config.Load; tests count its calls.
+var loadConfig = config.Load
+
 // mergeConfig is the settings a merge goes by, and why they cannot be
 // trusted: a key pitwall could not read falls back to its default.
 func mergeConfig() (s config.Settings, why string) {
-	s, probs := config.Load()
+	s, probs := loadConfig()
 	for _, p := range probs {
 		if p.File == "config.toml" {
 			return s, "fix config.toml first: " + p.String()
@@ -136,6 +140,12 @@ func shortSHA(sha string) string { return sha[:min(7, len(sha))] }
 // mergeGreens moves every tab whose switch is on one step, at each tick of
 // the pull request poll.
 func (d *Daemon) mergeGreens(ctx context.Context, now time.Time) {
+	d.mu.Lock()
+	on := slices.ContainsFunc(d.st.Workspaces, func(w model.Workspace) bool { return w.AutoMerge.On })
+	d.mu.Unlock()
+	if !on {
+		return
+	}
 	s, badConfig := mergeConfig()
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -174,6 +184,9 @@ func (d *Daemon) mergeGreens(ctx context.Context, now time.Time) {
 			if ready && badConfig != "" {
 				w.AutoMerge.Why, ready = badConfig, false
 			}
+			if ready && d.githubPaused(now) {
+				w.AutoMerge.Why, ready = rateLimited, false
+			}
 		}
 		if ready {
 			if g.updated != seen.updated || g.method != s.MergeMethod || g.bypass != s.MergeBypassApproval || !reflect.DeepEqual(g.pr, *seen.pr) {
@@ -198,6 +211,15 @@ func (d *Daemon) mergeGreens(ctx context.Context, now time.Time) {
 	}
 }
 
+// rateLimited is what a ready merge waits for while githubPaused.
+const rateLimited = "GitHub's rate limit is used up; asks again later"
+
+// githubPaused reports whether a rate limit stops the poll or the GraphQL
+// reads at now. Callers hold d.mu.
+func (d *Daemon) githubPaused(now time.Time) bool {
+	return now.Before(d.prs.pause) || now.Before(d.prs.groupPause) || d.o.PRWait != nil && d.o.PRWait(now, 0) > 0
+}
+
 // tryMerge asks GitHub once more about tab id's pull request pr, polled as
 // ready, and merges it at that same head when the answer still says so.
 func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerge, pr model.PR, now time.Time) {
@@ -220,6 +242,7 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 		d.mu.Unlock()
 	}()
 	next, admin, unsettled := am, false, false
+	retry := errUnsettled
 	cfg, badConfig := mergeConfig()
 	method := cmp.Or(cfg.MergeMethod, config.DefaultMergeMethod)
 	func() {
@@ -239,6 +262,8 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 		}
 		v, err := forge.ReadMerge(func(args ...string) ([]byte, error) { return d.o.GH(ctx, dir, args...) }, am.Repo, pr.Number, pr.Head)
 		switch {
+		case errors.Is(err, forge.ErrRateLimited):
+			next.Why, unsettled, retry = rateLimited, true, err
 		case err != nil:
 			log.Printf("merge when green: #%d: %q", pr.Number, logs.Redact(err.Error()))
 			next.Why, unsettled = "GitHub did not answer; asks again soon", true
@@ -258,8 +283,11 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 	w := d.workspace(id)
 	if !next.On || next.Why != "" {
 		settle(am, next)
+		if errors.Is(retry, forge.ErrRateLimited) {
+			d.prs.groupPause = now.Add(forge.RateLimitPause) // for every tab: they share the quota
+		}
 		if g := d.prs.gates[id]; g != nil && unsettled {
-			g.next = now.Add(forge.Next(nil, errUnsettled, g.asked, false))
+			g.next = now.Add(forge.Next(nil, retry, g.asked, false))
 		}
 		d.mu.Unlock()
 		return
@@ -310,6 +338,9 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if errors.Is(err, forge.ErrRateLimited) {
+		d.prs.groupPause = now.Add(forge.RateLimitPause)
+	}
 	switch {
 	case err == nil:
 		settle(tried, model.AutoMerge{})

@@ -229,18 +229,22 @@ func paneStrays(pane string, keep map[int]bool) bool {
 
 // carriesPane reports whether pid's environment sets paneVar to pane.
 func carriesPane(pid int, pane string) bool {
-	b, err := os.ReadFile(procRoot + "/" + strconv.Itoa(pid) + "/environ")
-	if err != nil {
-		return false
-	}
-	want := []byte(paneVar + pane + "\x00")
-	return bytes.HasPrefix(b, want) || bytes.Contains(b, append([]byte{0}, want...))
+	return startedIn(pid, []string{pane})
 }
 
 // startedIn reports whether pid was started in one of panes, also after it
 // left their process trees.
 func startedIn(pid int, panes []string) bool {
-	return slices.ContainsFunc(panes, func(id string) bool { return id != "" && carriesPane(pid, id) })
+	b, err := os.ReadFile(procRoot + "/" + strconv.Itoa(pid) + "/environ")
+	if err != nil {
+		return false
+	}
+	for kv := range bytes.SplitSeq(b, []byte{0}) {
+		if id, ok := bytes.CutPrefix(kv, []byte(paneVar)); ok && len(id) > 0 && slices.Contains(panes, string(id)) {
+			return true
+		}
+	}
+	return false
 }
 
 // stdioOnly reports whether every process in kids is a stdio server of

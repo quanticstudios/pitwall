@@ -376,6 +376,7 @@ const (
 	actOpenPR
 	actMergePR
 	actMergeGreen
+	actClearGreen
 	actRerun
 	actSendFailures
 	actSendReview

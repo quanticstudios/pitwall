@@ -904,7 +904,9 @@ request state it already polls. Once that looks ready, it asks GitHub once
 more, then runs `gh pr merge` with `merge_method` and
 `--match-head-commit`, so a commit pushed in between fails the merge. If
 that last answer is not settled, such as a check that started again, it asks
-again after a minute, then less often, up to every 30 minutes. If the answer
+again after a minute, then less often, up to every 30 minutes. When GitHub's
+rate limit is used up, it asks again 15 minutes later, or once the poll's own
+pause ends. If the answer
 is a plain no, such as an unresolved thread, it asks again when the polled
 pull request or your `[git]` settings change, or a `gh` command ends in the
 tab. After you resolve a
@@ -915,6 +917,7 @@ pitwall tries each commit once. If GitHub refuses the merge, the switch
 turns off, the row shows a red mark, and the hover card has GitHub's reason.
 Turning it on again is a new try. It also turns off when the pull request
 closes, its base branch changes, or the tab moves to another branch.
+**Clear merge alert** in the same menu removes the mark and the reason.
 
 Only you can turn it on, from a pitwall window or your phone. The daemon
 refuses the CLI, and any window started from a pane, a chat or an agent, so

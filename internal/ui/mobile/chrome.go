@@ -112,8 +112,7 @@ func (c *chatView) titleBar(gtx C, th *theme.Theme, env chatEnv) D {
 		name = "Tab"
 	}
 	sub := chatSubtitle(env)
-	r, cl := tabActions(env)
-	menu := r || cl || screenAction(env) || c.hasCrew(env)
+	menu := c.hasMenu(env)
 	return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 10}.Layout(gtx, func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx C) D {

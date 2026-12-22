@@ -3,6 +3,9 @@ package forge
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -151,6 +154,19 @@ func TestDecideBypassOnlyApproval(t *testing.T) {
 		return []string{`"refUpdateRule":null,"branchProtectionRule":null`, `"refUpdateRule":` + update + `,"branchProtectionRule":` + protection}
 	}
 	const update = `{"requiredStatusCheckContexts":["linux"],"requiresConversationResolution":false}`
+	// protection is a rule that asks for nothing, but for what edits set.
+	protection := func(edits ...string) string {
+		text := `{"isAdminEnforced":false,"lockBranch":false,"requiresCommitSignatures":false,"requiresConversationResolution":false,"requiresDeployments":false,"requiresLinearHistory":false,"requiresStatusChecks":false,"requiresStrictStatusChecks":false,"restrictsPushes":false,"requiredStatusChecks":null}`
+		for i := 0; i < len(edits); i += 2 {
+			if !strings.Contains(text, edits[i]) {
+				t.Fatalf("the protection has no %s", edits[i])
+			}
+			text = strings.Replace(text, edits[i], edits[i+1], 1)
+		}
+		return text
+	}
+	on := func(field string) string { return protection(`"`+field+`":false`, `"`+field+`":true`) }
+	open := []string{`"isResolved":true`, `"isResolved":false`, `"requiredReviewThreadResolution":true`, `"requiredReviewThreadResolution":false`}
 	for _, c := range []struct {
 		name, method, why string
 		edits             []string
@@ -158,17 +174,25 @@ func TestDecideBypassOnlyApproval(t *testing.T) {
 		{"no right to bypass", "squash", "cannot bypass", []string{`"viewerCanMergeAsAdmin":true`, `"viewerCanMergeAsAdmin":false`}},
 		{"another rule", "squash", "cannot check: required deployments", []string{`"DELETION"`, `"REQUIRED_DEPLOYMENTS"`}},
 		{"a new rule", "squash", "cannot check: something new", []string{`"DELETION"`, `"SOMETHING_NEW"`}},
-		{"method", "rebase", "does not allow a rebase merge", nil},
-		{"merge commits", "merge", "does not allow", nil},
+		{"method", "rebase", "does not allow rebase merges", nil},
+		{"merge commits", "merge", "main does not allow merge commits", nil},
 		{"behind a strict base", "squash", "behind main", []string{`"strictRequiredStatusChecksPolicy":false`, `"strictRequiredStatusChecksPolicy":true`}},
-		{"a strict base, distance unknown", "squash", "behind main", []string{`"strictRequiredStatusChecksPolicy":false`, `"strictRequiredStatusChecksPolicy":true`, `"compare":{"behindBy":3}`, `"compare":null`}},
+		{"a strict base, distance unknown", "squash", "did not say whether it is behind main", []string{`"strictRequiredStatusChecksPolicy":false`, `"strictRequiredStatusChecksPolicy":true`, `"compare":{"behindBy":3}`, `"compare":null`}},
+		{"a base that is not strict, distance unknown", "squash", "", []string{`"compare":{"behindBy":3}`, `"compare":null`}},
 		{"a strict base, up to date", "squash", "", []string{`"strictRequiredStatusChecksPolicy":false`, `"strictRequiredStatusChecksPolicy":true`, `"behindBy":3`, `"behindBy":0`}},
 		{"a required check from another app", "squash", "required checks missing: linux", []string{`"databaseId":15368`, `"databaseId":7`}},
 		{"protection unreadable", "squash", "unreadable", classic(update, `null`)},
-		{"protection for admins too", "squash", "branch protection", classic(update, `{"isAdminEnforced":true}`)},
-		{"protection that wants deployments", "squash", "branch protection", classic(update, `{"requiresDeployments":true}`)},
-		{"protection pitwall can check", "squash", "", classic(update, `{"requiredStatusChecks":[{"context":"linux","app":{"databaseId":15368}},{"context":"docs","app":null}]}`)},
-		{"a check protection wants", "squash", "required checks missing: e2e", classic(update, `{"requiredStatusChecks":[{"context":"e2e","app":null}]}`)},
+		{"protection for admins too", "squash", "branch protection", classic(update, on("isAdminEnforced"))},
+		{"protection that wants deployments", "squash", "branch protection", classic(update, on("requiresDeployments"))},
+		{"protection pitwall can check", "squash", "", classic(update, protection(`"requiredStatusChecks":null`, `"requiredStatusChecks":[{"context":"linux","app":{"databaseId":15368}},{"context":"docs","app":null}]`))},
+		{"a check protection wants", "squash", "required checks missing: e2e", classic(update, protection(`"requiredStatusChecks":null`, `"requiredStatusChecks":[{"context":"e2e","app":null}]`))},
+		{"protection for others only, a thread open", "squash", "unresolved review threads", append(classic(`null`, on("requiresConversationResolution")), open...)},
+		{"protection that does not ask about threads, one open", "squash", "", append(classic(`null`, protection()), open...)},
+		{"protection silent about threads", "squash", "unreadable", classic(`null`, protection(`"requiresConversationResolution":false,`, ``))},
+		{"protection silent about its checks", "squash", "unreadable", classic(`null`, on("requiresStatusChecks"))},
+		{"protection silent about admins", "squash", "unreadable", classic(`null`, protection(`"isAdminEnforced":false,`, ``))},
+		{"a rule silent about threads", "squash", "unreadable", []string{`,"requiredReviewThreadResolution":true`, ``}},
+		{"a rule silent about a strict base", "squash", "unreadable", []string{`"strictRequiredStatusChecksPolicy":false,`, ``}},
 	} {
 		got := decide(t, true, c.method, c.edits...)
 		if c.why == "" && got != (MergeDecision{Admin: true}) || c.why != "" && (got.Admin || !strings.Contains(got.Why, c.why)) {
@@ -194,6 +218,62 @@ func TestReadMergeErrors(t *testing.T) {
 	}
 	if !json.Valid([]byte(gateJSON)) {
 		t.Error("the fixture is not JSON")
+	}
+}
+
+// TestReadMergeCompareFails: GitHub failing to compare the branches costs only
+// the distance, though gh exits with an error for it. Any other error in the
+// same answer, or a rate limit, still fails the read.
+func TestReadMergeCompareFails(t *testing.T) {
+	const compare = `{"message":"no such ref","path":["repository","pullRequest","baseRef","compare"]}`
+	body := strings.Replace(gateJSON, `"compare":{"behindBy":3}`, `"compare":null`, 1)
+	answer := func(errs string) []byte { return []byte(strings.TrimSuffix(body, "}") + `,"errors":[` + errs + `]}`) }
+	exit := errors.New("gh api: gh: no such ref: exit status 1")
+	read := func(out []byte, err error) (MergeView, error) {
+		return ReadMerge(func(...string) ([]byte, error) { return out, err }, "o/r", 9, "abc")
+	}
+	v, err := read(answer(compare), exit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Decide("abc", "squash", true); got != (MergeDecision{Admin: true}) {
+		t.Errorf("a base that is not strict: %+v", got)
+	}
+	strict := true
+	v.BaseRef.Rules.Nodes[1].Parameters.Strict = &strict
+	if got := v.Decide("abc", "squash", true); got.Admin || !strings.Contains(got.Why, "did not say whether it is behind main") {
+		t.Errorf("a strict base: %+v", got)
+	}
+	for name, c := range map[string]struct {
+		out []byte
+		err error
+	}{
+		"another error too": {answer(compare + `,{"message":"nope","path":["repository","pullRequest","reviewThreads"]}`), exit},
+		"no path":           {answer(`{"message":"nope"}`), exit},
+		"rate limit":        {answer(compare), ErrRateLimited},
+		"gh failed alone":   {[]byte(body), exit},
+		"no answer":         {nil, exit},
+	} {
+		if _, err := read(c.out, c.err); !errors.Is(err, c.err) {
+			t.Errorf("%s: %v, want %v", name, err, c.err)
+		}
+	}
+}
+
+// TestRunKeepsFailedAnswer: gh api graphql prints an answer with errors in it
+// and exits 1, and Run gives both.
+func TestRunKeepsFailedAnswer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake gh is a shell script")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\necho '{\"errors\":[]}'\necho 'gh: nope' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err := Run(t.Context(), dir, "api", "graphql")
+	if err == nil || strings.TrimSpace(string(out)) != `{"errors":[]}` {
+		t.Fatalf("%q, %v", out, err)
 	}
 }
 

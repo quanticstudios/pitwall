@@ -141,7 +141,7 @@ func (s *Sidebar) hoverFrame(gtx layout.Context) {
 // card is what a tab's hover card shows. Lines lists which lines, in
 // order: 't' title, 'e' profile, 'k' named agent role and loaded skills,
 // 'f' folder, 'b' branch, 'r' its pull request, 'c'
-// the PR's checks, 'g' its buttons to the agent, 'x' the conflict radar,
+// the PR's checks, 'g' its buttons to the agent, 'M' its Merge when green, 'x' the conflict radar,
 // 'o' the worktree's ports, 's' agent state, 'd' its detail, 'm' the
 // status line pitwall status set, 'l' Claude's own limit resume, 'a' each
 // agent pane, 'u' token use, 'p' pane count.

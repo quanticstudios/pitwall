@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/store"
@@ -457,7 +459,7 @@ func TestMergeWhenGreenSaveFails(t *testing.T) {
 }
 
 // TestMergeWhenGreenNeedsPR: it cannot be turned on without an open pull
-// request, and a reopened tab has it off.
+// request.
 func TestMergeWhenGreenNeedsPR(t *testing.T) {
 	h := newGreenHub(t, "")
 	on := proto.MergeWhenGreen{WorkspaceID: "w", On: true}
@@ -696,7 +698,7 @@ func TestMergeWhenGreenConfigChange(t *testing.T) {
 	h.edits = []string{`"APPROVED"`, `"REVIEW_REQUIRED"`, `"CLEAN"`, `"BLOCKED"`}
 	h.tick(0)
 	h.set(true)
-	if am := h.tick(time.Second); am.Why != "main does not allow a merge merge" {
+	if am := h.tick(time.Second); am.Why != "main does not allow merge commits" {
 		t.Fatalf("%+v", am)
 	}
 	h.want("read")
@@ -741,4 +743,101 @@ func TestMergeWhenGreenClosedWhileSaving(t *testing.T) {
 	h.d.mergeGreens(context.Background(), h.now)
 	h.d.worktreeJobs.Wait()
 	h.want("read")
+}
+
+// TestMergeWhenGreenReopened: a tab closed with the switch on comes back with
+// it off.
+func TestMergeWhenGreenReopened(t *testing.T) {
+	d, _, ws := closedDaemon(t, t.TempDir())
+	d.mu.Lock()
+	d.workspace(ws).AutoMerge = model.AutoMerge{On: true, Repo: "o/r", Number: 9, Branch: "fix", Base: "main"}
+	d.mu.Unlock()
+	must(t, d.handle(context.Background(), proto.ClosePane{Pane: d.st.Panes[0].ID}))
+	c := d.st.Closed[0]
+	if !c.Tab.AutoMerge.On {
+		t.Fatal("the closed tab's record lost the switch, so this proves nothing")
+	}
+	must(t, d.handle(context.Background(), proto.ReopenTab{ID: c.ID}))
+	if w := d.st.Workspace(c.ID); w == nil || w.AutoMerge != (model.AutoMerge{}) {
+		t.Fatalf("reopened as %+v", w)
+	}
+}
+
+// TestMergeWhenGreenRateLimit: a fresh check GitHub refuses for its rate
+// limit pauses every tab's for as long as the poll's own pause, also when the
+// user turns the switch off and on, and a paused poll pauses them too.
+func TestMergeWhenGreenRateLimit(t *testing.T) {
+	h := newGreenHub(t, "")
+	h.tick(0)
+	h.set(true)
+	h.readErr = forge.ErrRateLimited
+	if am := h.tick(time.Second); !am.On || am.Why != rateLimited {
+		t.Fatalf("after the rate limit: %+v", am)
+	}
+	h.want("read")
+	h.readErr = nil
+	h.set(false)
+	h.set(true)
+	for range 2 {
+		if am := h.tick(forge.RateLimitPause/2 - time.Second); !am.On || am.Why != rateLimited {
+			t.Fatalf("during the pause: %+v", am)
+		}
+	}
+	h.want()
+	h.tick(2 * time.Second)
+	h.want("read", mergeA)
+
+	h = newGreenHub(t, "")
+	h.mergeErr = forge.ErrRateLimited
+	h.tick(0)
+	h.set(true)
+	if am := h.tick(time.Second); am.On || !strings.Contains(am.Why, "rate limit") {
+		t.Fatalf("a merge refused for the rate limit: %+v", am)
+	}
+	h.want("read", mergeA)
+	h.set(true)
+	h.tick(time.Second)
+	h.want() // turned on again, it still waits the pause out
+
+	for name, pause := range map[string]func(*greenHub){
+		"the poll's pause": func(h *greenHub) { h.d.prs.pause = h.now.Add(time.Hour) },
+		"no REST budget":   func(h *greenHub) { h.d.o.PRWait = func(time.Time, time.Duration) time.Duration { return time.Hour } },
+	} {
+		h := newGreenHub(t, "")
+		h.tick(0)
+		h.set(true)
+		pause(h)
+		if am := h.tick(time.Second); !am.On || am.Why != rateLimited {
+			t.Errorf("%s: %+v", name, am)
+		}
+		h.want()
+	}
+}
+
+// TestMergeWhenGreenIdleConfig: config.toml is read only while some tab has
+// the switch on.
+func TestMergeWhenGreenIdleConfig(t *testing.T) {
+	h := newGreenHub(t, "")
+	reads, load := 0, loadConfig
+	t.Cleanup(func() { loadConfig = load })
+	loadConfig = func() (config.Settings, []config.Problem) { reads++; return load() }
+	h.tick(0)
+	if h.tick(next); reads != 0 {
+		t.Fatalf("%d reads with every switch off", reads)
+	}
+	h.pr.Checks[0].State = model.CheckPending
+	h.set(true)
+	if h.tick(next); reads != 1 {
+		t.Fatalf("%d reads with one on, want 1", reads)
+	}
+}
+
+// TestPolledMergeTried: only a whole commit id counts as tried.
+func TestPolledMergeTried(t *testing.T) {
+	pr := model.PR{Number: 9, State: model.PROpen, Head: "aaaa", Base: "main", URL: "https://github.com/o/r/pull/9", Checks: []model.Check{{Name: "ci", State: model.CheckPass}}}
+	for tried, want := range map[string]bool{"": true, "aaaab": true, "baaaa aaaac": true, "aaaa": false, "bbbb aaaa": false} {
+		if _, ready := polledMerge(model.AutoMerge{On: true, Repo: "o/r", Number: 9, Base: "main", Tried: tried}, pr, false); ready != want {
+			t.Errorf("tried %q: ready %t, want %t", tried, ready, want)
+		}
+	}
 }

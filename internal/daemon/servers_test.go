@@ -56,11 +56,11 @@ type sysFake struct {
 func (f *sysFake) install(t *testing.T) {
 	t.Helper()
 	oldT, oldL, oldC, oldS, oldR, oldE := procTable, listenPorts, procCwd, signalProc, procRunning, procExe
-	oldComm, oldParent := commOf, parentOf
+	oldComm, oldParent, oldTree := commOf, parentOf, treeParent
 	oldGrace, oldPoll := stopGrace, stopPoll
 	t.Cleanup(func() {
 		procTable, listenPorts, procCwd, signalProc, procRunning, procExe = oldT, oldL, oldC, oldS, oldR, oldE
-		commOf, parentOf = oldComm, oldParent
+		commOf, parentOf, treeParent = oldComm, oldParent, oldTree
 		stopGrace, stopPoll = oldGrace, oldPoll
 	})
 	stopGrace, stopPoll = 60*time.Millisecond, 5*time.Millisecond
@@ -93,6 +93,7 @@ func (f *sysFake) install(t *testing.T) {
 		p := f.table[pid]
 		return p.PPID, p.PGID
 	}
+	treeParent = parentOf // Windows reads its tree another way
 	procRunning = func(pid int) bool { f.mu.Lock(); defer f.mu.Unlock(); _, ok := f.table[pid]; return ok }
 	signalProc = func(pid int, group, force bool) error {
 		f.mu.Lock()

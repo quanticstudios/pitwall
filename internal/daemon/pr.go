@@ -39,7 +39,7 @@ type prPoll struct {
 	// groups are fleet stack group PRs by groupKey, polled by groupPRLoop
 	// with its own rate limit pause.
 	groups     map[string]*prSeen
-	groupPause time.Time
+	groupPause time.Time                // GraphQL's rate limit, met by a group's read or by Merge when green
 	common     map[string]commonDirSeen // repo toplevel: git common dir lookup
 	gates      map[string]*mergeGate    // tab: its Merge when green
 	merging    int                      // merges it started that still run

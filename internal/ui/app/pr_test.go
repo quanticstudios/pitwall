@@ -128,4 +128,9 @@ func TestMergeWhenGreenSwitch(t *testing.T) {
 	if why := u.nav.reviewBlocked(&st, "merge_when_green"); why != "no PR" {
 		t.Fatalf("without a pull request: %q", why)
 	}
+	findWorkspace(&st, "w4").AutoMerge = model.AutoMerge{Why: "the pull request was closed"}
+	n := len(b.Sent())
+	if u.sidebarEvent(&st, sidebar.ClearMergeGreen{WorkspaceID: "w4"}); len(b.Sent()) != n+1 || last() != (proto.MergeWhenGreen{WorkspaceID: "w4"}) {
+		t.Fatalf("clearing the alert sent %+v", last())
+	}
 }

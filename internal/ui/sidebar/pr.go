@@ -238,13 +238,17 @@ func (s *Sidebar) mergeGreenEntry(v *view, ws model.Workspace) menuEntry {
 	return e
 }
 
+// mergeGreenAlert is whether pitwall turned am off and says why, until the
+// user clears it or turns it on again.
+func mergeGreenAlert(am model.AutoMerge) bool { return !am.On && am.Why != "" }
+
 // mergeGreenMark is the mark on a tab's row while Merge when green is on,
 // in red after pitwall turned it off. The hover card has the words.
 func mergeGreenMark(v *view, am model.AutoMerge) []item {
 	icon, col := icGitMerge, v.th.Green
 	switch {
 	case am.On:
-	case am.Why != "":
+	case mergeGreenAlert(am):
 		icon, col = icCircleAlert, v.th.Red
 	default:
 		return nil
@@ -313,6 +317,8 @@ func (s *Sidebar) prClicks(gtx layout.Context, v *view, ws model.Workspace) {
 		e = MergePR{WorkspaceID: ws.ID}
 	case s.menuItem[actMergeGreen].Clicked(gtx) && MergeGreenBlocked(v.st, ws) == "":
 		e = MergeWhenGreen{WorkspaceID: ws.ID}
+	case s.menuItem[actClearGreen].Clicked(gtx) && mergeGreenAlert(ws.AutoMerge):
+		e = ClearMergeGreen{WorkspaceID: ws.ID}
 	case s.menuItem[actRerun].Clicked(gtx) && rerun == "":
 		e = RerunChecks{WorkspaceID: ws.ID}
 	case s.menuItem[actSendFailures].Clicked(gtx) && failures == "":

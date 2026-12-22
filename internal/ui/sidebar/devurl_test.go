@@ -2,6 +2,7 @@ package sidebar
 
 import (
 	"image"
+	"slices"
 	"testing"
 
 	"gioui.org/layout"
@@ -86,5 +87,37 @@ func TestCardHoldsForURL(t *testing.T) {
 	}
 	if !(card{url: "http://fix-login.web-app.localhost:7778"}).holds(crewPort{}) {
 		t.Fatal("a card with a dev-server URL closed under the pointer")
+	}
+}
+
+// TestClearMergeAlert: the red mark pitwall leaves when it turns Merge when
+// green off can be cleared, with or without a pull request. There is nothing
+// to clear while it is on, or off with no reason.
+func TestClearMergeAlert(t *testing.T) {
+	const why = "the pull request was closed"
+	for _, c := range []struct {
+		am   model.AutoMerge
+		pr   model.PRState
+		want bool
+	}{
+		{model.AutoMerge{Why: why}, "", true},
+		{model.AutoMerge{Why: why}, model.PRClosed, true},
+		{model.AutoMerge{Why: why}, model.PROpen, true},
+		{model.AutoMerge{On: true, Why: "checks are running"}, model.PROpen, false},
+		{model.AutoMerge{}, model.PROpen, false},
+	} {
+		h := newWorkersHarness(t, false, true)
+		h.s.MergeGreen = true
+		h.st.Workspaces[1].AutoMerge = c.am
+		if c.pr != "" {
+			h.st.Stats = map[string]model.BranchStats{"x": {}}
+			h.st.PRs = map[string]model.PR{"x": {Number: 9, State: c.pr}}
+		}
+		h.s.menuWS = "x"
+		h.frame()
+		h.s.menuItem[actClearGreen].Click()
+		if got := slices.Contains(h.frame(), Event(ClearMergeGreen{WorkspaceID: "x"})); got != c.want {
+			t.Errorf("%+v, pull request %q: cleared %t, want %t", c.am, c.pr, got, c.want)
+		}
 	}
 }

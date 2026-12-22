@@ -1890,12 +1890,22 @@ $('stop').onclick = () => {
 };
 
 // ---- The tab's actions: Restart an exited tab, Merge when green on and off,
-// Close tab after a second tap.
+// Clear merge alert, Close tab after a second tap.
 
-// mergeGreen is t's Merge when green, or null when the sheet has none.
+// mergeGreen is t's Merge when green, or null when the sheet has neither the
+// switch nor why pitwall turned it off.
 function mergeGreen(t) {
   const m = t.autoMerge;
-  return hello.mergeWhenGreen && m && (m.on || m.canOn) ? m : null;
+  return hello.mergeWhenGreen && m && (m.on || m.canOn || m.why) ? m : null;
+}
+
+// mergeGreenActs are the sheet's buttons for m: the text, what a tap sends,
+// and whether it shows pressed. Off also clears why pitwall turned it off.
+function mergeGreenActs(m) {
+  const acts = [];
+  if (m && (m.on || m.canOn)) acts.push({ text: 'Merge when green: ' + (m.on ? 'on' : 'off'), on: !m.on, pressed: m.on });
+  if (m && !m.on && m.why) acts.push({ text: 'Clear merge alert', on: false });
+  return acts;
 }
 
 $('tmenu').onclick = () => {
@@ -1908,12 +1918,12 @@ $('tmenu').onclick = () => {
     acts.push(r);
   }
   const green = mergeGreen(t);
-  if (green) {
-    const g = el('button', 'btn', 'Merge when green: ' + (green.on ? 'on' : 'off'));
-    g.setAttribute('aria-pressed', String(green.on));
+  for (const act of mergeGreenActs(green)) {
+    const g = el('button', 'btn', act.text);
+    if (act.pressed !== undefined) g.setAttribute('aria-pressed', String(act.pressed));
     g.onclick = () => {
       g.disabled = true;
-      api('/api/merge-when-green', { tab: t.id, on: !green.on }).then(closeTabSheet).catch((e) => {
+      api('/api/merge-when-green', { tab: t.id, on: act.on }).then(closeTabSheet).catch((e) => {
         g.disabled = false;
         if (e.message !== 'unpaired') { $('tnote').hidden = false; $('tnote').className = 'note bad'; $('tnote').textContent = e.message; }
       });

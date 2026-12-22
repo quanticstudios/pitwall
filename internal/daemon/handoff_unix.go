@@ -93,6 +93,9 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	if d.hasLocalWork() && level < proto.LocalLevel {
 		return fmt.Errorf("the new daemon needs protocol level %d to keep local-only workers from pushing; keeping this daemon running", proto.LocalLevel)
 	}
+	if level < proto.MergeWhenGreenLevel && slices.ContainsFunc(d.st.Workspaces, func(w model.Workspace) bool { return w.AutoMerge.On }) {
+		return fmt.Errorf("the new daemon needs protocol level %d to keep Merge when green on; keeping this daemon running", proto.MergeWhenGreenLevel)
+	}
 	log.Printf("handoff: freezing %d panes", len(d.st.Panes))
 	f := &frozen{ln: ln}
 	d.gate.pause(ln)

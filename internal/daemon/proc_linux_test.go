@@ -263,3 +263,22 @@ func withChildren(p fakeProc, children string) fakeProc {
 	p.children = children
 	return p
 }
+
+// TestNotUserStartedInPane: a window that left its pane's process tree is
+// still the pane's, by the variable it inherited, also once the tab closed.
+// One from a pane this daemon never had is the user's.
+func TestNotUserStartedInPane(t *testing.T) {
+	d, sys := serversDaemon(t)
+	fakeProcRoot(t, map[int]fakeProc{70: {pane: "p1"}, 71: {pane: "closed"}, 72: {pane: "p"}, 73: {}})
+	for pid := 70; pid <= 73; pid++ {
+		sys.table[pid] = sys.table[60]
+	}
+	d.mu.Lock()
+	d.st.Closed = []model.ClosedTab{{Pane: model.Pane{ID: "closed"}}}
+	d.mu.Unlock()
+	for pid, ok := range map[int]bool{70: false, 71: false, 72: true, 73: true} {
+		if why := d.notUser("gui", pid); (why == "") != ok {
+			t.Errorf("pid %d: %q, want ok %v", pid, why, ok)
+		}
+	}
+}

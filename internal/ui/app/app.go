@@ -1480,6 +1480,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		u.prAction(st, e.WorkspaceID, "merge_pr")
 	case sidebar.MergeWhenGreen:
 		u.prAction(st, e.WorkspaceID, "merge_when_green")
+	case sidebar.ClearMergeGreen:
+		u.send(proto.MergeWhenGreen{WorkspaceID: e.WorkspaceID})
 	case sidebar.RerunChecks:
 		u.prAction(st, e.WorkspaceID, "rerun_checks")
 	case sidebar.SendFailures:

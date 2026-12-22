@@ -651,7 +651,8 @@ pill on its row in the sidebar; each takes one tap. A failed restart says
 why on that line or over the sidebar.
 
 A tab with an open pull request has Merge when green there too, in the app
-and under ⋯ on the page, with what it waits for or why it turned off. It is
+and under ⋯ on the page, with what it waits for or why it turned off, which
+stays there after the pull request closed until Clear merge alert. It is
 the switch of the tab's menu on the computer
 ([usage](usage.md)), sent as `POST /api/merge-when-green`
 with `{"tab": "<id>", "on": true}`. Turning it on takes a phone paired from

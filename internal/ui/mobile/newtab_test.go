@@ -3,8 +3,14 @@ package mobile
 import (
 	"context"
 	"errors"
+	"image"
+	"slices"
 	"strings"
 	"testing"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/remote"
 )
@@ -89,18 +95,23 @@ func TestTabActions(t *testing.T) {
 }
 
 // TestMergeGreenAction: the menu has Merge when green for a tab whose
-// computer serves it and whose pull request is open, and always while on.
+// computer serves it and whose pull request is open, always while on, and
+// while it says why pitwall turned it off.
 func TestMergeGreenAction(t *testing.T) {
 	env := chatEnv{Open: true, Online: true, CanMergeGreen: true}
 	if mergeGreen(env) != nil {
 		t.Error("offered without a pull request")
 	}
-	env.Tab.AutoMerge = &remote.AutoMerge{Why: "the pull request was closed"}
-	if mergeGreen(env) != nil {
-		t.Error("offered for a closed pull request")
+	c := newChat("p1")
+	env.Tab.AutoMerge = &remote.AutoMerge{}
+	if mergeGreen(env) != nil || c.hasMenu(env) {
+		t.Error("offered for a closed pull request with nothing to say")
 	}
-	for _, am := range []remote.AutoMerge{{CanOn: true}, {On: true}} {
+	for _, am := range []remote.AutoMerge{{CanOn: true}, {On: true}, {Why: "the pull request was closed"}} {
 		env.Tab.AutoMerge = &am
+		if !c.hasMenu(env) {
+			t.Errorf("%+v alone leaves the menu's button off", am)
+		}
 		if mergeGreen(env) != &am {
 			t.Errorf("%+v is not in the menu", am)
 		}
@@ -108,6 +119,53 @@ func TestMergeGreenAction(t *testing.T) {
 	env.CanMergeGreen = false
 	if mergeGreen(env) != nil {
 		t.Error("offered by an older daemon")
+	}
+}
+
+// greenAPI records what Merge when green was set to.
+type greenAPI struct {
+	chatAPI
+	did []bool
+}
+
+func (f *greenAPI) MergeWhenGreen(_ context.Context, _ string, on bool) error {
+	f.did = append(f.did, on)
+	return nil
+}
+
+// TestClearMergeAlert: once pitwall turned Merge when green off, a tap clears
+// why, also without an open pull request, and the switch only turns on where
+// it can.
+func TestClearMergeAlert(t *testing.T) {
+	const why = "the pull request was closed"
+	for _, c := range []struct {
+		am           remote.AutoMerge
+		clear, green []bool // what a tap on each sends
+	}{
+		{remote.AutoMerge{Why: why}, []bool{false}, nil},
+		{remote.AutoMerge{Why: why, CanOn: true}, []bool{false}, []bool{true}},
+		{remote.AutoMerge{On: true, Why: "checks are running"}, nil, []bool{false}},
+		{remote.AutoMerge{CanOn: true}, nil, []bool{true}},
+	} {
+		for _, clear := range []bool{true, false} {
+			api := &greenAPI{}
+			env := chatEnv{Open: true, Online: true, CanMergeGreen: true, Tab: remote.Tab{ID: "w", AutoMerge: &c.am},
+				Do: func(call func(context.Context, chatAPI) error, done func(error)) {
+					done(call(context.Background(), api))
+				}}
+			v := newChat("p1")
+			v.menu.open = true
+			btn, want := &v.menu.green, c.green
+			if clear {
+				btn, want = &v.menu.clear, c.clear
+			}
+			btn.Click()
+			gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(image.Pt(390, 844))}
+			v.tabMenuLayout(gtx, Theme(), env)
+			if !slices.Equal(api.did, want) {
+				t.Errorf("%+v, clear %t: sent %v, want %v", c.am, clear, api.did, want)
+			}
+		}
 	}
 }
 
