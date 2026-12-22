@@ -266,7 +266,7 @@ func (e indexEntry) modified(root *os.Root, since time.Time, filemode bool) (ent
 	}
 	if link {
 		target, err := readlinkAt(root, e.path)
-		if err != nil || !stillAt(root, e.path, fi) {
+		if err != nil || !stillAt(root, e.path, nil, fi, changeTime(nil, fi)) {
 			return entryChanged, nil
 		}
 		fmt.Fprintf(h, "blob %d\x00%s", len(target), target)
@@ -280,8 +280,9 @@ func (e indexEntry) modified(root *os.Root, since time.Time, filemode bool) (ent
 		return entryChanged, nil
 	}
 	defer f.Close()
+	before := changeTime(f, st)
 	fmt.Fprintf(h, "blob %d\x00", st.Size())
-	if n, err := io.Copy(h, io.LimitReader(f, st.Size())); err != nil || n != st.Size() || !stillAt(root, e.path, st) {
+	if n, err := io.Copy(h, io.LimitReader(f, st.Size())); err != nil || n != st.Size() || !stillAt(root, e.path, f, st, before) {
 		return entryChanged, nil
 	}
 	if fmt.Sprintf("%x", h.Sum(nil)) != e.oid {
@@ -405,13 +406,14 @@ func readSmall(root *os.Root, name string, fi fs.FileInfo) ([]byte, error) {
 	if st.Size() > maxConverted {
 		return nil, errors.New(name + " is bigger than pitwall converts")
 	}
+	before := changeTime(f, st)
 	b, err := io.ReadAll(io.LimitReader(f, maxConverted+1))
 	switch {
 	case err != nil:
 		return nil, err
 	case len(b) > maxConverted:
 		return nil, errors.New(name + " grew past the bound")
-	case !stillAt(root, name, st):
+	case !stillAt(root, name, f, st, before):
 		return nil, errors.New(name + " changed while pitwall read it")
 	}
 	return b, nil
@@ -445,22 +447,28 @@ func openAs(root *os.Root, name string, fi fs.FileInfo) (*os.File, fs.FileInfo, 
 }
 
 // stillAt reports whether name in root is still st itself, not a link to
-// it, with st's size, mtime and ctime, after a read through st: a file
-// written to during the read is not.
-func stillAt(root *os.Root, name string, st fs.FileInfo) bool {
+// it, with st's size and mtime and with before, its ctime read before a
+// read through f (nil when none is open): a file written to during the
+// read is not. A ctime unknown, zero, before or now counts as changed.
+func stillAt(root *os.Root, name string, f *os.File, st fs.FileInfo, before time.Time) bool {
 	fi, err := lstatAt(root, name)
 	if err != nil || fi.Mode() != st.Mode() || !os.SameFile(fi, st) || fi.Size() != st.Size() || !fi.ModTime().Equal(st.ModTime()) {
 		return false
 	}
-	a, okA := changeTime(fi)
-	b, okB := changeTime(st)
-	return okA == okB && a.Equal(b)
+	now := changeTime(f, fi) // fi is st's file, so f's ctime is its own
+	return !before.IsZero() && now.Equal(before)
 }
 
 // openParent opens the folder holding name in root one folder at a time,
 // refusing a link on the way, and returns it with name's last part: root
 // follows a link that stays inside it, but git reads a path under a linked
 // folder as deleted. The caller closes the folder.
+//
+// Each folder is checked again after the open, while held: os.Root has no
+// open that refuses a link, but a held folder's ID is not reused, so a
+// folder at its name by Lstat after the open was there, no link, at that
+// moment. The check before the open passes a link swapped in after it; it
+// only keeps OpenRoot, which opens without O_NONBLOCK, off a FIFO.
 func openParent(root *os.Root, name string) (*os.Root, string, error) {
 	dir, err := root.OpenRoot(".")
 	if err != nil {
@@ -474,20 +482,34 @@ func openParent(root *os.Root, name string) (*os.Root, string, error) {
 		}
 		var sub *os.Root
 		if err == nil {
+			beforeOpenDir(p)
 			sub, err = dir.OpenRoot(p)
 		}
+		var st fs.FileInfo
+		if err == nil {
+			st, err = sub.Stat(".")
+		}
+		if err == nil {
+			fi, err = dir.Lstat(p)
+		}
 		dir.Close()
+		if err == nil && (!fi.IsDir() || !os.SameFile(st, fi)) {
+			err = errors.New(name + ": " + p + " is not the folder pitwall opened")
+		}
 		if err != nil {
+			if sub != nil {
+				sub.Close()
+			}
 			return nil, "", err
 		}
 		dir = sub
-		if st, err := dir.Stat("."); err != nil || !os.SameFile(st, fi) {
-			dir.Close()
-			return nil, "", errors.New(name + ": " + p + " changed while pitwall opened it")
-		}
 	}
 	return dir, parts[len(parts)-1], nil
 }
+
+// beforeOpenDir runs just before openParent opens the folder part: a
+// test's window to swap it for a link.
+var beforeOpenDir = func(part string) {}
 
 // lstatAt is root.Lstat(name) through openParent.
 func lstatAt(root *os.Root, name string) (fs.FileInfo, error) {
@@ -529,15 +551,16 @@ func emptyDir(root *os.Root, name string) bool {
 	if st, err := d.Stat(); err != nil || !os.SameFile(st, fi) {
 		return false
 	}
+	before := changeTime(d, fi)
 	_, err = d.Readdirnames(1)
-	return err == io.EOF && stillAt(root, name, fi) // not moved away while read
+	return err == io.EOF && stillAt(root, name, d, fi, before) // not moved away while read
 }
 
 // sameCtime reports whether fi's ctime is the one the index recorded: a
 // same-size edit with its mtime set back still changes ctime.
 func sameCtime(fi fs.FileInfo, ctime time.Time) bool {
-	c, ok := changeTime(fi)
-	return ok && c.Equal(ctime)
+	c := changeTime(nil, fi)
+	return !c.IsZero() && c.Equal(ctime)
 }
 
 // newObjectHash is the hash of the repo's object format, told by the
