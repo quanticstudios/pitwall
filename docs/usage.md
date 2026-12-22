@@ -2952,6 +2952,56 @@ open pull request, fleet mode or not. `pitwall wait --until done` and
 `wait --children --until done` keep waiting until the pull request merges
 or closes; `--until idle` returns at once.
 
+#### Fleet notes and claims
+
+`pitwall fleet notes` keeps a repository's known quirks, such as a flaky
+test or a tool that needs a flag, so each worker does not find them again:
+
+```sh
+pitwall fleet notes add "TestSlow fails under load; rerun it alone"
+pitwall fleet notes            # number, date and text; --json for a list
+pitwall fleet notes rm 2       # the other notes keep their numbers
+pitwall fleet notes clear
+```
+
+The first prompt of every lane worker, named agent, later stage and
+respawned worker carries the notes, after the contract and before the role
+brief and the task. The block starts by saying that these are known quirks,
+not permission to ignore a failure, and that new ones go in the worker's
+final report. Without notes, prompts have no such block. A repository holds
+40 notes of one line, up to 300 characters each; control characters are
+dropped. On Windows, notes that would make the command line too long give
+way to a line that tells the worker to run `pitwall fleet notes`.
+
+Only you and the orchestrator write notes. In a tab that another tab
+started, `add`, `rm` and `clear` are refused and the worker is told to
+report the quirk in its final message. This stops accidents; it is not a
+security boundary.
+
+`pitwall fleet claim` hands out numbers that parallel branches must not
+share, such as a protocol level or a migration number. Each number goes to
+one caller, however many ask at once, and workers may claim:
+
+```sh
+pitwall fleet claim level --from 157 --ticket FEAT-12   # prints 157
+pitwall fleet claim level                               # prints 158
+pitwall fleet claim ls
+pitwall fleet claim release level 158                   # the next caller gets it
+```
+
+`--from` sets the first number of a new counter, which is 1 without it, and
+raises an existing counter that is below it, for when the main branch moved
+on. A ticket that asks again gets its number back, even one below `--from`;
+release it first to get a new one. If the file with the counters is damaged,
+the command fails and names it; pitwall never starts the numbers over.
+
+Notes and claims belong to the repository, so all its worktrees share them.
+They are files under `fleet/` in pitwall's state folder, outside git, and
+each machine has its own. A lane worker started on another host gets this
+machine's notes in its prompt, but a number it claims there comes from that
+host's counter, so claim it here and put it in the brief. Moving the
+repository to another folder starts it with no notes and no claims.
+
 #### Fleet plans
 
 An orchestrator agent can write its plan down, so pitwall can show tasks
@@ -3039,8 +3089,9 @@ loaded skills and cast reason (`pinned`, `cast`, `auto`, `other-family`,
 sidebar hover card.
 
 The first prompt always puts parts in this order: skills first (so `agy` expands
-them at the start), then the `[fleet] contract`, then the agent file's body,
-then the task after `--`. Skills come from `[agents] skills` plus the agent's
+them at the start), then the `[fleet] contract`, then the repository's
+[fleet notes](#fleet-notes-and-claims), then the agent file's body, then the
+task after `--`. Skills come from `[agents] skills` plus the agent's
 own skills. Claude Code slashes the first skill and pastes the `SKILL.md` body
 of the rest, Codex pastes every `SKILL.md`, and `agy` slashes every skill.
 Before starting, pitwall blocks if a user-picked skill is missing for the chosen

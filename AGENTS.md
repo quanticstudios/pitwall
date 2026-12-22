@@ -23,6 +23,7 @@ agent status next to split terminal panes. Sessions survive the window closing
 | `internal/progstatus`  | OSC 7501 (Program Status Protocol) parser and record store     |
 | `internal/gitstat`     | Worktrees and branch stats via `git`                           |
 | `internal/store`       | Persist state, snapshots, resume commands                      |
+| `internal/filelock`    | An exclusive file lock between processes, on each OS           |
 | `internal/logind`      | Hold a Linux shutdown or sleep until the daemon saves          |
 | `internal/repoicon`    | Find a repo's root and its favicon or logo files               |
 | `internal/logs`        | Log files, a non-blocking log writer, a rate limiter, `Redact` |

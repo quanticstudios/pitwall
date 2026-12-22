@@ -185,7 +185,23 @@ host = "box"
 		t.Fatalf("a repeated start: %d %q %q; box has %d tabs, had %d", code, out, errOut, len(box().Workspaces), n)
 	}
 
-	// The small lane's host is box; the worker brings the lane's timebox.
+	// The small lane's host is box; the worker brings the lane's timebox
+	// and this machine's fleet notes.
+	if code, _, errOut := fleetOutput("notes", "add", "TestSlow is flaky"); code != 0 {
+		t.Fatal(errOut)
+	}
+	briefed := func(st model.State, tab, task string) {
+		t.Helper()
+		for _, p := range st.Panes {
+			if p.WorkspaceID == tab {
+				if prompt := p.Cmd[len(p.Cmd)-1]; strings.Count(prompt, "TestSlow is flaky\n\n"+task) != 1 {
+					t.Fatalf("prompt of %s = %q", task, prompt)
+				}
+				return
+			}
+		}
+		t.Fatalf("no pane in tab %s", tab)
+	}
 	if code, out, errOut := worktreeOutput("new", "w2", "--lane", "small", "--repo", "box/app", "--", "Fix it."); code != 0 || !strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
 		t.Fatalf("a lane worker: %d %q %q", code, out, errOut)
 	}
@@ -194,6 +210,7 @@ host = "box"
 	if w2 == nil || w2.Lane.Name != "small" || w2.Lane.Timebox != 15*time.Minute || w2.Lane.Nudge != "Wrap up." {
 		t.Fatalf("the lane worker on box: %+v", w2)
 	}
+	briefed(bs, w2.ID, "Fix it.")
 	// --host local keeps one here.
 	if code, out, errOut := worktreeOutput("new", "w3", "--lane", "small", "--host", "local", "--", "Fix it here."); code != 0 || !strings.HasPrefix(out, "#") || strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
 		t.Fatalf("a lane worker kept here: %d %q %q", code, out, errOut)
@@ -201,6 +218,8 @@ host = "box"
 	if _, err := os.Stat(filepath.Join(repo, ".worktrees", "w3")); err != nil {
 		t.Fatalf("no worktree here: %v", err)
 	}
+	st = here()
+	briefed(st, st.Workspaces[len(st.Workspaces)-1].ID, "Fix it here.")
 
 	// A repository box does not have: box's check gives the clone command,
 	// and nothing is pushed or made.

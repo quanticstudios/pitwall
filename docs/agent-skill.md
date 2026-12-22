@@ -457,6 +457,36 @@ needs a nonblank `--reason`. `--routing static|auto` overrides the user's
 routing for one start. pitwall records the pick and the reason; the user
 sees both in the fleet view.
 
+### Fleet notes and claims
+
+When a worker reports a quirk of the repository that the next one would
+trip over, such as a test that is flaky under load, add it to the notes.
+pitwall puts them in the first prompt of every fleet worker it starts in
+that repository, later stages and respawns included:
+
+```sh
+pitwall fleet notes add "TestSlow fails under load; rerun it alone"
+pitwall fleet notes                # list them; rm <number> or clear removes
+```
+
+Remove a note once it is no longer true. If you are a worker yourself,
+pitwall refuses `add`, `rm` and `clear`: put the quirk in your final message
+and the orchestrator adds it. A note is not permission to ignore a failure.
+
+When parallel branches each need a number of their own, such as a protocol
+level or a migration number, claim it instead of picking the next one you
+see. Workers may claim too:
+
+```sh
+pitwall fleet claim level --from 157 --ticket FEAT-12    # prints the number
+```
+
+Pass `--from` with the first number that is free on the main branch. The
+same ticket gets the same number again. `pitwall fleet claim ls` lists the
+claims, and `pitwall fleet claim release level 157` frees one that was not
+used. Claims are per machine: for a worker on another host, claim here and
+put the number in its brief.
+
 ### Fleet plans
 
 Write your plan down before you start workers, so the user's fleet view
