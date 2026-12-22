@@ -256,9 +256,56 @@ func TestDeleteBranchOtherTab(t *testing.T) {
 	}
 
 	x = newDelRepo(t)
-	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Path: x.dir, Branch: "main"})
+	main := cloneOf(t, "git@github.com:o/a.git")
+	gitIn(t, main, "symbolic-ref", "HEAD", "refs/heads/main")
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Path: main, Branch: "main"})
 	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
 		t.Fatalf("a tab on another branch: %v, %v; want deleted", data, err)
+	}
+}
+
+// TestDeleteBranchStaleCache: the cached branch, repository and folder
+// are only hints; git in each tab's folder decides (ENG-4016). A tab the
+// cache puts on the branch that has since left it, or whose pane is now
+// in an unrelated repository, does not keep it; one in this folder whose
+// cache names another branch does.
+func TestDeleteBranchStaleCache(t *testing.T) {
+	x := newDelRepo(t)
+	left := cloneOf(t, "git@github.com:o/a.git")
+	gitIn(t, left, "symbolic-ref", "HEAD", "refs/heads/main")
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "left", Path: left, Branch: "fix"})
+	x.h.d.st.PRs["v"] = model.PR{Number: 9, State: model.PROpen, URL: "https://github.com/o/a/pull/9"}
+	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
+		t.Fatalf("a tab cached on fix whose checkout left it: %v, %v; want deleted", data, err)
+	}
+
+	x = newDelRepo(t)
+	x.h.d.st.Panes = append(x.h.d.st.Panes, model.Pane{ID: "p", Cwd: cloneOf(t, "git@github.com:o/b.git")})
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "elsewhere", Path: x.dir, Branch: "fix",
+		ActiveTab: "t", Tabs: []model.Tab{{ID: "t", Layout: layout.Leaf("p")}}})
+	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
+		t.Fatalf("a tab cached in this folder whose pane is in another repository: %v, %v; want deleted", data, err)
+	}
+
+	x = newDelRepo(t)
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "here", Path: x.dir, Branch: "main"})
+	data, err := x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: here")
+}
+
+// TestDeleteBranchPresenceUnknown: when git cannot say whether the remote
+// has the branch, the answer is branchUnknown, not branchKept, which says
+// the branch is there (ENG-4016).
+func TestDeleteBranchPresenceUnknown(t *testing.T) {
+	x := newDelRepo(t)
+	x.afterMergeHook = func() {
+		if err := os.Rename(x.bare, x.bare+".away"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := x.merge(context.Background(), nil)
+	if err != nil || data["merged"] != true || !strings.Contains(fmt.Sprint(data["branchUnknown"]), "cannot tell whether") || data["branchKept"] != nil || data["branchDeleted"] != nil {
+		t.Fatalf("got %v, %v; want merged with branchUnknown", data, err)
 	}
 }
 

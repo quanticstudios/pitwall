@@ -1590,7 +1590,7 @@ pitwall cannot say. The answer has exactly one of:
 | --- | --- |
 | `branchDeleted: true` | the remote has no such branch now: this push deleted it, or GitHub did first |
 | `branchKept: "<why>"` | the branch is on the remote, and pitwall did not delete it: `queued` (with `merged: false`), `fork`, `on in other tabs: review`, `commits past the merged head: 2`, `default branch`, `base of open pull requests: #12, #14`, `head of open pull requests: #15`, `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL: ...`, `cancelled`, `unexpected answer from gh`, or git's words |
-| `branchUnknown: "<why>"` | the push, or the `git ls-remote` after it, failed, so pitwall cannot say; check on GitHub or send the request again |
+| `branchUnknown: "<why>"` | the `git ls-remote` that reads the branch before the push, the push, or the `git ls-remote` after it failed, so pitwall cannot say whether the branch is there; check on GitHub or send the request again |
 
 The request can be sent again. A pull request already merged at
 `expectedHead` merges nothing; the answer adds `alreadyMerged: true` and
