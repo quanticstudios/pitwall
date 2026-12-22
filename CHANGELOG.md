@@ -44,6 +44,7 @@ takes `--dry-run`.
 - Phone: a council seat's prompt answers from Needs you without the desktop. agy's folder trust shows Trust and Don't trust, a question shows its options and a permission prompt pitwall can read shows Deny and Allow. A prompt that still needs the desktop says to start pitwall there, where it waits in its tab. (ENG-4002)
 - Named agents: Gemini Helium replaces Gemini 4 Hydrogen in the roster, the Antigravity model chip and Settings. It scores 7.5 for intelligence, 6.5 for UI taste, 8.5 for writing and 9 for cost. The mechanic now needs an intelligence of at least 3, so a change in cost scores cannot hand it to Luna.
 - `pitwall agents ls` and `why` print the effort the picked model runs at, so Astra shows `medium` in a working role instead of the role's own effort.
+- Terminal: "repeat the last character" repeats a character of any size, not the last ASCII one. Claude Code 2.1.355 draws its rules that way, so a rule read `─2222─` and its questions showed no card in the chat or on the phone, only Open tab in the sidebar.
 
 ## v0.6.6
 

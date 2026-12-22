@@ -141,7 +141,8 @@ func (e *Emulator) handleGrapheme(content string, width int) {
 		}
 	}
 
-	if cell.Width == 1 && len(content) == 1 {
+	// pitwall: was one-byte content only, so REP after "─" repeated an older character.
+	if cell.Width > 0 {
 		e.lastChar, _ = utf8.DecodeRuneInString(content)
 	}
 

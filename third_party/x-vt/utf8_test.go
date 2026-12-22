@@ -104,3 +104,27 @@ func TestLongClusterRunStaysLinear(t *testing.T) {
 		t.Fatalf("writing %d bytes of one cluster did not finish in 10s", len(input))
 	}
 }
+
+// REP repeats the character just printed, however many bytes it takes: Claude
+// Code draws its rules as "─" and REP.
+func TestRepeatMultibyte(t *testing.T) {
+	for _, tc := range []struct{ name, input, want string }{
+		{"rule after ASCII", "2\r─\x1b[3b─", "─────"},
+		{"wide", "2\r世\x1b[1b", "世世"},
+		{"line drawing charset", "\x1b(0q\x1b[2b", "───"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := newTestTerminal(t, 5, 1)
+			term.WriteString(tc.input)
+			var got strings.Builder
+			for x := range 5 {
+				if c := term.CellAt(x, 0); c != nil && c.Content != " " {
+					got.WriteString(c.Content)
+				}
+			}
+			if got.String() != tc.want {
+				t.Errorf("got %q, want %q", got.String(), tc.want)
+			}
+		})
+	}
+}
