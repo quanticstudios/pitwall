@@ -79,7 +79,16 @@ func (d *Daemon) workspaceBrief(s config.Settings, m proto.NewWorkspace, root st
 		}
 		s.Fleet.Contract = m.LaneContract
 	}
-	return d.promptWithNotes(root, func(notes string) (string, error) { return s.Fleet.Brief(notes + m.LaneBrief) })
+	if fleet.HasNotes(m.LaneBrief) {
+		return s.Fleet.Brief(m.LaneBrief)
+	}
+	return d.promptWithNotes(root, func(notes string) (string, error) {
+		text, err := fleet.WithNotes(s.Fleet, notes, m.LaneBrief)
+		if err != nil {
+			return "", err
+		}
+		return s.Fleet.Brief(text)
+	})
 }
 
 // routeWorkspace selects and builds the command immediately before launch.

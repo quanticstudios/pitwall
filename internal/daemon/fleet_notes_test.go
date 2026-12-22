@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -165,5 +167,41 @@ func TestFleetNotesTooLongForWindows(t *testing.T) {
 	_, lane := start(proto.NewWorkspace{Name: "lane", Lane: "small", LaneBrief: "LANE TASK"})
 	if lane != "CONTRACT LINE\n\n"+fleet.NotesPointer+"LANE TASK" {
 		t.Fatalf("lane prompt over the limit = %q", lane)
+	}
+}
+
+// Without a contract a brief's leading skill stays first, where the agent
+// expands it, and a brief another machine put its notes in gets no second block.
+func TestFleetNotesKeepLeadingSkill(t *testing.T) {
+	d, start, _, notes := notesDaemon(t)
+	s := d.o.Fleet()
+	s.Fleet.Contract = ""
+	d.o.Fleet = func() config.Settings { return s }
+	if _, got := start(proto.NewWorkspace{Name: "plain", Lane: "small", LaneBrief: "/tdd fix login"}); got != "/tdd fix login" {
+		t.Fatalf("prompt without notes = %q", got)
+	}
+	block := addNote(t, notes, "TestSlow is flaky")
+	_, got := start(proto.NewWorkspace{Name: "skill", Lane: "small", LaneBrief: "/tdd fix login"})
+	if got != "/tdd "+block+"fix login" {
+		t.Fatalf("prompt with a note = %q", got)
+	}
+	addNote(t, notes, "only on this host")
+	if _, again := start(proto.NewWorkspace{Name: "again", Lane: "small", LaneBrief: got}); again != got {
+		t.Fatalf("a brief with notes became %q", again)
+	}
+}
+
+// Notes that git kept pitwall from finding are missed in the log.
+func TestFleetNotesLogsNoCommonDir(t *testing.T) {
+	d, start, _, notes := notesDaemon(t)
+	addNote(t, notes, "TestSlow is flaky")
+	d.o.CommonDir = func(context.Context, string) string { return "" }
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	_, got := start(proto.NewWorkspace{Name: "x", Lane: "small", LaneBrief: "LANE TASK"})
+	log.SetOutput(os.Stderr) // the daemon may still log to it
+	if got != "CONTRACT LINE\n\nLANE TASK" || !strings.Contains(logged.String(), "fleet notes: ") {
+		t.Fatalf("prompt %q, log %q", got, logged.String())
 	}
 }

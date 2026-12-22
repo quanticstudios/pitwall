@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -25,8 +26,8 @@ import (
 
 // Shared is what one repository's fleet workers share, in pitwall's state
 // folder: the notes every worker's first prompt carries, and the counters
-// that hand out numbers. The CLI and the daemon both read and write it, each
-// call under one file lock.
+// that hand out numbers. The CLI and the daemon both use it; each change is
+// made under one file lock.
 type Shared struct{ dir string }
 
 // SharedOf is the shared files of the repository whose git common directory
@@ -39,7 +40,9 @@ func SharedOf(commonDir string) Shared {
 	return Shared{filepath.Join(config.StateDir(), "fleet", hex.EncodeToString(sum[:12]))}
 }
 
-func (s Shared) locked(do func() error) error {
+func (s Shared) locked(do func() error) error { return s.lockedBy(filelock.Wait, do) }
+
+func (s Shared) lockedBy(lock func(*os.File) error, do func() error) error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
@@ -48,19 +51,41 @@ func (s Shared) locked(do func() error) error {
 		return err
 	}
 	defer f.Close()
-	if err := filelock.Wait(f); err != nil {
+	if err := lock(f); err != nil {
 		return err
 	}
 	return do()
 }
 
-// view is locked for a read of file name; a missing file makes nothing.
+// lockReads is whether a read takes the lock: Windows cannot replace a file
+// that a reader has open. Elsewhere the rename is atomic, so a read needs no
+// lock and works where the folder is read-only. Tests set it.
+var lockReads = runtime.GOOS == "windows"
+
+// readWait is how long a read waits for the lock: it can hold up the start
+// of a worker.
+const readWait = 2 * time.Second
+
+func lockSoon(f *os.File) error {
+	for deadline := time.Now().Add(readWait); ; time.Sleep(20 * time.Millisecond) {
+		if ok, err := filelock.Try(f); ok || err != nil {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s: another pitwall process holds the lock", f.Name())
+		}
+	}
+}
+
+// view runs do, a read of file name; a missing file makes nothing.
 func (s Shared) view(name string, do func() error) error {
 	if _, err := os.Stat(filepath.Join(s.dir, name)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	// why: Windows cannot replace a file that a reader has open.
-	return s.locked(do)
+	if !lockReads {
+		return do()
+	}
+	return s.lockedBy(lockSoon, do)
 }
 
 func (s Shared) read(name string, v any) (found bool, err error) {
@@ -196,6 +221,38 @@ func (s Shared) NotesBlock() string {
 		fmt.Fprintf(&b, "- %s: %s\n", n.Date, n.Text)
 	}
 	return b.String() + "\n"
+}
+
+// NotesFor is NotesBlock of the repository at dir, whose git common
+// directory is commonDir, "" when git did not say.
+func NotesFor(dir, commonDir string) string {
+	if commonDir == "" {
+		log.Printf("fleet notes: none for %s: it is not in a git repository, or git failed or took too long", dir)
+		return ""
+	}
+	return SharedOf(commonDir).NotesBlock()
+}
+
+// HasNotes reports whether a brief already carries a NotesBlock, as one from
+// another machine can.
+func HasNotes(brief string) bool { return strings.Contains(brief, notesIntro) }
+
+// leadingSkills are the /skill words a brief starts with.
+var leadingSkills = regexp.MustCompile(`^\s*(?:/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s+|$))+`)
+
+// WithNotes is a lane's brief with notes, a NotesBlock or "", for f.Brief.
+// They go before the brief, but after the skills it starts with when no
+// contract precedes it: an agent expands a skill only at the very start.
+func WithNotes(f config.FleetSettings, notes, brief string) (string, error) {
+	if notes == "" {
+		return brief, nil
+	}
+	contract, err := f.ReadContract()
+	lead := leadingSkills.FindString(brief)
+	if err != nil || contract != "" || lead == "" {
+		return notes + brief, err
+	}
+	return strings.TrimSpace(strings.TrimSpace(lead) + " " + notes + brief[len(lead):]), nil
 }
 
 const (

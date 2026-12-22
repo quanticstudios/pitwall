@@ -5,12 +5,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/quanticstudios/pitwall/internal/config"
 )
 
 // TestClaimHelper is one process of TestClaimConcurrentProcesses.
@@ -232,5 +236,92 @@ func TestSharedOfSymlink(t *testing.T) {
 	}
 	if SharedOf(dir) != SharedOf(link) || SharedOf(dir) == SharedOf(t.TempDir()) {
 		t.Fatal("the key does not follow the directory")
+	}
+}
+
+// A sandboxed worker has no write access to the state folder.
+func TestNotesReadOnlyFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs folder permissions that hold")
+	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := SharedOf(t.TempDir())
+	if _, err := s.AddNote("a quirk"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Claim("level", "", 155); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(s.dir, "lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(s.dir, 0o700) })
+	if notes, err := s.Notes(); err != nil || len(notes) != 1 {
+		t.Errorf("notes: %v, %v", notes, err)
+	}
+	if claims, err := s.Claims(); err != nil || len(claims) != 1 {
+		t.Errorf("claims: %v, %v", claims, err)
+	}
+	if _, err := s.Claim("level", "", 0); err == nil {
+		t.Error("claimed a number it could not save")
+	}
+}
+
+// A process that holds the lock delays no reader for long. Where reads take
+// the lock, as on Windows, they give up and a prompt goes without notes.
+func TestNotesHeldLock(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	s := SharedOf(t.TempDir())
+	if _, err := s.AddNote("a quirk"); err != nil {
+		t.Fatal(err)
+	}
+	prev := lockReads
+	t.Cleanup(func() { lockReads = prev })
+	for _, lockReads = range []bool{prev, true} {
+		if err := s.locked(func() error {
+			start := time.Now()
+			got := s.NotesBlock()
+			if took := time.Since(start); took > readWait+3*time.Second {
+				t.Errorf("lockReads %v: the read took %s", lockReads, took)
+			}
+			if (got == "") != lockReads {
+				t.Errorf("lockReads %v: block %q", lockReads, got)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if s.NotesBlock() == "" {
+			t.Errorf("lockReads %v: no notes once the lock is free", lockReads)
+		}
+	}
+}
+
+func TestWithNotes(t *testing.T) {
+	empty, contract := filepath.Join(t.TempDir(), "empty"), filepath.Join(t.TempDir(), "contract")
+	for path, text := range map[string]string{empty: "\n", contract: "CONTRACT"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const n = "NOTES\n\n"
+	for _, tc := range []struct{ contract, notes, brief, want string }{
+		{"", "", "/tdd  fix login ", "/tdd  fix login "},
+		{"", n, "fix login", n + "fix login"},
+		{"", n, "/tdd fix login", "/tdd " + n + "fix login"},
+		{empty, n, "/tdd fix login", "/tdd " + n + "fix login"},
+		{"", n, "/ux-ui:pro-design\nfix login", "/ux-ui:pro-design " + n + "fix login"},
+		{"", n, "/tdd /code-review fix login", "/tdd /code-review " + n + "fix login"}, // agy expands both
+		{"", n, "/tdd", "/tdd NOTES"},
+		{"", n, "/etc/hosts is wrong", n + "/etc/hosts is wrong"},
+		{contract, n, "/tdd fix login", n + "/tdd fix login"}, // no longer first anyway
+	} {
+		got, err := WithNotes(config.FleetSettings{Contract: tc.contract}, tc.notes, tc.brief)
+		if err != nil || got != tc.want {
+			t.Errorf("contract %q, brief %q: %q, %v, want %q", filepath.Base(tc.contract), tc.brief, got, err, tc.want)
+		}
 	}
 }

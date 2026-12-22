@@ -239,8 +239,16 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		// Keep a prepared command for old daemons and hosts without local fleet settings.
 		if worker.Agent == "" && lane != "" && (host != "" || level < proto.FleetRoutingLevel) {
 			// Notes are this machine's, so a host's daemon does not have them.
-			laneBrief = fleet.SharedOf(gitstat.CommonDir(ctx, root)).NotesBlock() + laneBrief
-			if preset, cmd, _, err = control.Lane(fleetConfig, lane, preset, []string{laneBrief}); err != nil {
+			notes := fleet.NotesFor(root, gitstat.CommonDir(ctx, root))
+			text, err := fleet.WithNotes(fleetConfig.Fleet, notes, laneBrief)
+			if err != nil {
+				return err
+			}
+			// why: a host that routes the worker itself puts its own contract, or none, before this.
+			if laneBrief, err = fleet.WithNotes(config.FleetSettings{}, notes, laneBrief); err != nil {
+				return err
+			}
+			if preset, cmd, _, err = control.Lane(fleetConfig, lane, preset, []string{text}); err != nil {
 				return err
 			}
 			guarded = guarded || control.WorkerGuard(fleetConfig, envCaller(""), cmd, preset)
