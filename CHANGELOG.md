@@ -24,6 +24,7 @@ takes `--dry-run`.
 
 ## Unreleased
 - Web: `mergePR` with `deleteBranch: true` deletes the merged branch from the base repository on Linux, by a push that deletes it only while it is still at the merged commit, so a push made after the merge is never lost. It keeps the branch of a queued merge, a fork, the default branch and a branch other open pull requests are based on or come from, and answers `branchDeleted`, `branchKept` or `branchUnknown`. Servers that serve it list `deleteBranch` in `welcome.capabilities`. (ENG-3971)
+- A web client with the git.write token can clone a repo into a chat's trusted repo top again, on Linux (`gitClone`). git clones into a private folder under pitwall's state folder, and the clone moves into place with one no-replace rename through folder handles, so an agent in the tab cannot redirect where git writes. A destination on another file system, or on another bind mount of the same one, gets a copy made through handles and renamed into place, and a copy a stopped daemon left is removed at the next start only if it is still the folder pitwall made. git runs in a session of its own, so ssh and credential helpers have no terminal to prompt on. ssh clones use your own `core.sshCommand` with `-o BatchMode=yes` added. macOS and Windows still answer `unsupported`.
 
 ## v0.6.6
 
@@ -42,7 +43,6 @@ takes `--dry-run`.
 - Start guarded worktree workers on a schedule, from a local webhook, when PR checks fail or when a tab finishes. See `pitwall automations ls` and [configuration](docs/config.md#automations). (ENG-3987)
 - `pitwall codemode` lets an MCP client call several stdio tools from one sandboxed JavaScript function.
 - The fs commands refuse an account folder or the home folder on the walk's first look at it, so one that moves before the open is refused instead of answered `not-found`. A request whose account folder moves while the guard opens it uses the folder's last known ID instead of failing with `conflict`. The daemon stops only after a chat archived a moment before has its folder in the archive. (ENG-4000)
-- A web client with the git.write token can clone a repo into a chat's trusted repo top again, on Linux (`gitClone`). git clones into a private folder under pitwall's state folder, and the clone moves into place with one no-replace rename through folder handles, so an agent in the tab cannot redirect where git writes. A destination on another file system, or on another bind mount of the same one, gets a copy made through handles and renamed into place, and a copy a stopped daemon left is removed at the next start only if it is still the folder pitwall made. git runs in a session of its own, so ssh and credential helpers have no terminal to prompt on. ssh clones use your own `core.sshCommand` with `-o BatchMode=yes` added. macOS and Windows still answer `unsupported`.
 
 ## v0.6.5
 
