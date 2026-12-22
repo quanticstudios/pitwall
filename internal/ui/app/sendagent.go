@@ -68,9 +68,7 @@ func (u *ui) startSend(st *model.State, ws *model.Workspace, act string) {
 		defer cancel()
 		res := agentSend{ws: ws.ID, act: act}
 		res.text, res.err = forge.SendPrompt(ctx, dir, number, act, fetchFailures, fetchReviews)
-		if local {
-			res.text = forge.ForLocal(res.text)
-		}
+		res.text = forge.ForLocal(res.text, local)
 		s.mu.Lock()
 		delete(s.busy, key)
 		s.done = append(s.done, res)

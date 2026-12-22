@@ -52,6 +52,12 @@ func TestWebForge(t *testing.T) {
 	if err != nil || !strings.Contains(text, "a.go:3\nrev: why?") {
 		t.Fatalf("Prompt review = %q, %v", text, err)
 	}
+	d.st.Workspaces[0].Lane.Local = true
+	for _, what := range []string{"failures", "review"} {
+		if text, err := hub.Prompt(ctx, "w", what); err != nil || !strings.Contains(text, "Don't push") || strings.Contains(text, "and push") {
+			t.Fatalf("Prompt %s for a local-only worker = %q, %v", what, text, err)
+		}
+	}
 	if _, _, err := hub.Reviews(ctx, "x"); code(err) != "not-found" {
 		t.Fatalf("Reviews of a tab with no pull request: %v", err)
 	}

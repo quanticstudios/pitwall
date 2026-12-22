@@ -136,10 +136,7 @@ func (d *Daemon) sendAgent(ctx context.Context, a autoSend) {
 		what = "review comments"
 		kind = model.FleetSend
 	}
-	if a.local {
-		text = forge.ForLocal(text)
-	}
-	m := proto.Send{Pane: a.pane, Text: text}
+	m := proto.Send{Pane: a.pane, Text: forge.ForLocal(text, a.local)}
 	if _, err := d.enqueueFleetSend(m, "Sent "+what+" to ", true, 0, nil, false, model.FleetPitwall, kind, ""); err != nil {
 		log.Printf("%s: pane %s: %q", a.act, a.pane, err)
 		return

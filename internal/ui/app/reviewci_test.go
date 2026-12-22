@@ -314,6 +314,11 @@ func TestSendCI(t *testing.T) {
 	if !strings.Contains(b.delivered[0].Text, "a.go:2 (test, failure): boom") {
 		t.Errorf("note %q", b.delivered[0].Text)
 	}
+	st.Workspaces[0].Lane.Local = true
+	u.sendCI(&st, 7, anns, time.Now())
+	if len(b.delivered) != 2 || !strings.Contains(b.delivered[1].Text, "Don't push") || strings.Contains(b.delivered[1].Text, "and push") {
+		t.Errorf("a local-only worker got %+v", b.delivered[1:])
+	}
 	st.Panes = nil
 	u.sendCI(&st, 7, anns, time.Now())
 	if len(u.review.queue) != 0 || u.review.status != "The tab has no agent to send to" {
