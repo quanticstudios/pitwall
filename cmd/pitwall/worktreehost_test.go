@@ -163,6 +163,12 @@ func TestHostCheck(t *testing.T) {
 	if got := warned.String(); got != "pitwall: box: no claude login in /p\n    fix on box: start claude there once and log in\n" {
 		t.Errorf("warnings %q", got)
 	}
+	// A local-only worker's check says so, and the host skips the push checks.
+	want.Local, wt.msg.Local = true, true
+	hostConns(t, []cliExchange{{state: model.State{}, level: proto.LocalLevel}, {request: want, checked: problems[1:]}})
+	if _, err := startOnHost(nil, "here", session, "box", tab, false, wt); err == nil || !strings.Contains(err.Error(), "box cannot start this worker") {
+		t.Fatalf("a local-only worker's check: %v", err)
+	}
 	// A plain new carries its launch directory too, without a repository check.
 	tab.Cwd = "~/project"
 	hostConns(t, []cliExchange{{state: model.State{}, level: proto.HostCheckLevel}, {request: proto.HostCheck{Cmd: tab.Cmd, Env: tab.Env, Cwd: tab.Cwd}, checked: []proto.HostProblem{{What: "missing hooks", Fix: "install hooks"}}}})

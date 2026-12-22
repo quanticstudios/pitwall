@@ -409,8 +409,9 @@ const Version = 18
 // a task's review rounds, the approaches they ruled out and its first
 // prompt. An older peer shows none.
 //
-// Level 157 added NewWorkspace.Local, model.Lane.Local and
-// model.FleetTask.Local (LocalLevel).
+// Level 157 added NewWorkspace.Local, HostCheck.Local, model.Lane.Local and
+// model.FleetTask.Local (LocalLevel). An older daemon ignores HostCheck.Local
+// and checks the push too.
 const Level = 157
 
 // LocalLevel added local-only workers. An older daemon would drop the flag
@@ -608,15 +609,16 @@ const HostCheckLevel = 79
 // NewSession or NewWorkspace would start it: Cmd on the daemon's PATH,
 // pitwall's hooks and the agent's login in the config dir Env over the
 // daemon's environment names, and with Repo set, a git work tree there
-// whose origin git can read and attempt a dry-run push to, and gh can open a pull request
-// on when it is on GitHub. A leading ~/ in Repo is the daemon's home
-// folder. Clone, origin's URL on the asking machine, goes in the clone
-// command a missing Repo's fix gives. The daemon answers this client alone
-// with a HostCheckResult.
+// whose origin git can read and, unless Local, attempt a dry-run push to, and
+// gh can open a pull request on when it is on GitHub. A leading ~/ in Repo is
+// the daemon's home folder. Clone, origin's URL on the asking machine, goes in
+// the clone command a missing Repo's fix gives. The daemon answers this client
+// alone with a HostCheckResult.
 type HostCheck struct {
 	Cmd, Env    []string
 	Repo, Clone string
 	Cwd         string // the worker's launch directory, including a leading ~/
+	Local       bool   // NewWorkspace.Local: the worker never pushes, so skip the push checks
 }
 
 // HostCheckResult is what would stop a HostCheck's worker, or with Warn

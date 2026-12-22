@@ -241,6 +241,8 @@ func (d *Daemon) finalizeNamedAgent(pa *preparedAgent, workDir string, m *proto.
 	}
 	stageLine := stageLastLine
 	switch {
+	case m.Local && pa.hasNextStage:
+		stageLine = "A later stage follows you. " + control.LocalLine
 	case m.Local:
 		stageLine = control.LocalLine
 	case pa.hasNextStage:

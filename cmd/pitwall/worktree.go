@@ -244,6 +244,9 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 			// why: a start on another host never reaches this daemon's plan.
 			plan := state.Fleet[parent.ID]
 			if t := plan.Task(worker.FleetMeta.Ticket); t != nil && t.Local {
+				if worker.Agent == "" && lane == "" && len(cmd) > 0 {
+					return fmt.Errorf("task %s is local-only: start it with --as or --lane, so pitwall can write the worker's prompt", t.ID)
+				}
 				worker.Local = true
 			}
 		}
