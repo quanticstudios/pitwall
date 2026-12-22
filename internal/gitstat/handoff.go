@@ -376,7 +376,7 @@ func (x *exporter) base(branchRef string) (string, error) {
 // readConfig reads core.autocrlf, core.filemode and core.symlinks, as git
 // add would see them.
 func (x *exporter) readConfig() error {
-	out, err := x.outBytes(nil, nil, "config", "-z", "--get-regexp", coreConfigKeys)
+	out, err := x.outBytes(nil, nil, coreConfigArgs...)
 	if err != nil && exitCode(err) != 1 {
 		return err
 	}
@@ -384,11 +384,12 @@ func (x *exporter) readConfig() error {
 	return nil
 }
 
-// coreConfigKeys is the config --get-regexp pattern parseCoreConfig reads.
-const coreConfigKeys = `^core\.(autocrlf|filemode|symlinks)$`
+// coreConfigArgs reads the keys parseCoreConfig takes, each bool as git
+// parses it (0x1 and 1k are true), printed as true or false.
+var coreConfigArgs = []string{"config", "-z", "--type=bool-or-str", "--get-regexp", `^core\.(autocrlf|filemode|symlinks)$`}
 
-// parseCoreConfig reads config -z --get-regexp coreConfigKeys: autocrlf
-// as false, input or true, and git's defaults for the keys not set.
+// parseCoreConfig reads the output of coreConfigArgs: autocrlf as false,
+// input or true, and git's defaults for the keys not set.
 func parseCoreConfig(out []byte) (autocrlf string, filemode, symlinks bool) {
 	autocrlf, filemode, symlinks = "false", true, true
 	for _, kv := range bytes.Split(out, []byte{0}) {
@@ -403,27 +404,16 @@ func parseCoreConfig(out []byte) (autocrlf string, filemode, symlinks bool) {
 		switch key {
 		case "core.autocrlf":
 			autocrlf = "false"
-			if value == "input" {
-				autocrlf = "input"
-			} else if gitBool(value) {
-				autocrlf = "true"
+			if value == "input" || value == "true" {
+				autocrlf = value
 			}
 		case "core.filemode":
-			filemode = gitBool(value)
+			filemode = value != "false" // a value git takes for no bool counts as on, so an exec-bit change still shows
 		case "core.symlinks":
-			symlinks = gitBool(value)
+			symlinks = value == "true"
 		}
 	}
 	return autocrlf, filemode, symlinks
-}
-
-func gitBool(v string) bool {
-	switch v {
-	case "true", "yes", "on":
-		return true
-	}
-	n, err := strconv.Atoi(v)
-	return err == nil && n != 0
 }
 
 // headTree is HEAD's entries by path, its gitlinks listed in h.
