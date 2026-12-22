@@ -1114,13 +1114,17 @@ func ToolRun(payload []byte) (command, output string, failed, ok bool) {
 
 // Failure is a failed tool call as ToolFailure reads it. Shell marks a
 // shell command; Exit is its exit code, 0 when unknown. Quiet marks a
-// command that exited 1 with no output, as grep finding nothing does, and
-// Interrupted one the user stopped. Ms is how long it ran, 0 when unknown.
+// command that exited 1 because its last part, Probe, found nothing, or
+// with no output to say why, and Interrupted one the user stopped. Ms is
+// how long it ran, 0 when unknown.
 type Failure struct {
 	Tool, Command, Output, Cwd string
 	Exit                       int
 	Ms                         int64
 	Shell, Quiet, Interrupted  bool
+	Probe                      string // the search or test that found nothing, see foundNothing
+	Refused                    bool   // a hook refused the call; Output is its reason
+	Hook                       string // the hook that refused, when the agent says
 }
 
 var (
@@ -1174,16 +1178,7 @@ func ToolFailure(provider model.Provider, payload []byte) (f Failure, ok bool) {
 		return Failure{}, false
 	}
 	f = Failure{Tool: p.ToolName, Cwd: p.Cwd, Interrupted: p.Interrupt, Ms: cmp.Or(p.DurationMs, int64(p.Duration))}
-	if c, _ := p.ToolInput["command"].(string); c != "" {
-		f.Command, f.Shell = c, true
-	} else {
-		for _, k := range []string{"file_path", "path", "filePath", "pattern", "url", "query"} {
-			if s, _ := p.ToolInput[k].(string); s != "" {
-				f.Command = s
-				break
-			}
-		}
-	}
+	f.Command, f.Shell = callTarget(p.ToolInput)
 	if p.ExitCode != nil {
 		f.Exit = *p.ExitCode
 	}
@@ -1251,8 +1246,30 @@ func ToolFailure(provider model.Provider, payload []byte) (f Failure, ok bool) {
 		f.Exit, _ = strconv.Atoi(m[1])
 		f.Output = f.Output[len(m[0]):]
 	}
-	f.Quiet = f.Shell && f.Exit == 1 && f.Output == "" && !f.Interrupted
+	if hook, reason, ok := refusedBy(provider, f.Output); ok {
+		f.Refused, f.Hook, f.Output = true, hook, reason
+		return f, true
+	}
+	if f.Shell && f.Exit == 1 && !f.Interrupted {
+		f.Probe = foundNothing(f.Command, f.Output)
+		// why: a failing run that sends its output to a file prints nothing either.
+		f.Quiet = f.Probe != "" || f.Output == "" && !strings.Contains(f.Command, ">")
+	}
 	return f, true
+}
+
+// callTarget is what a tool call's input acts on: its shell command, or
+// else its file, pattern, address or query.
+func callTarget(input map[string]any) (target string, shell bool) {
+	if c, _ := input["command"].(string); c != "" {
+		return c, true
+	}
+	for _, k := range []string{"file_path", "path", "filePath", "pattern", "url", "query"} {
+		if s, _ := input[k].(string); s != "" {
+			return s, false
+		}
+	}
+	return "", false
 }
 
 // Call is the start or end of a tool call, as ToolCall reads it. ID is

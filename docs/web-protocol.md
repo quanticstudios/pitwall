@@ -3151,7 +3151,10 @@ one still running after a minute answers `timeout`; neither has checks.
 ```
 
 `errlog` reads `errors.jsonl`, the agents' failed commands and tool calls
-that Settings, Agent errors groups. `timelog` reads `timing.jsonl`, each
+that Settings, Agent errors groups. A line of kind `refusal` is a call a
+hook refused: `output` is the reason, `hook` the hook when the agent names
+it, and `call` the agent's id for the call. `probe` names the search that
+found nothing in a `quiet` command. `timelog` reads `timing.jsonl`, each
 agent turn split into model, tool and wait time, and pull request
 milestones. Both take `since`, an RFC 3339 time (a day ago when left out),
 and `limit`, from 1 to 1000 (200 when left out). They answer the newest

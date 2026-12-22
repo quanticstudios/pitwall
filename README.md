@@ -375,8 +375,8 @@ that open a pane, which are your own git.
 
 ### Find where agents waste time and tokens
 
-**Settings, Agent errors lists the failed commands, tool calls and API
-errors your agents' hooks report, grouped by cause.** `zsh: command not found: rg` thirty-eight times
+**Settings, Agent errors lists your agents' failed commands and tool calls,
+API errors and the calls your hooks refused, grouped by cause.** `zsh: command not found: rg` thirty-eight times
 is one row, with its count and about how many tokens it cost. Sort by count
 or by tokens, over 7 days, 30 days or all time. Copy report puts the list
 on the clipboard as Markdown, so you can hand it to an agent and ask it to

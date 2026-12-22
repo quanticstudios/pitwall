@@ -78,7 +78,7 @@ var categories = []struct{ name, desc string }{
 	{"Council", "Seats answer a question from an agent tab, read each other, and the chair writes one verdict for that tab's agent."},
 	{"Notifications", "Desktop notifications for a pane that needs you while you are looking elsewhere."},
 	{"Usage", "Your plan limits and what your coding agents cost, from their own files."},
-	{"Agent errors", "Commands, tool calls and turns of your agents that failed, grouped so the ones that repeat stand out. Copy the report into an agent to fix the causes."},
+	{"Agent errors", "Commands, tool calls and turns of your agents that failed, and calls a hook refused, grouped so the ones that repeat stand out. Copy the report into an agent to fix the causes."},
 	{"Timing", "Where your agents' time goes: the model, tests, builds, CI and waiting on you, per day and per task. Copy the report into an agent to ask what to speed up."},
 	{"Phone", "See which agents need you and answer them from your phone, over your own network."},
 	{"About", "Version, config file and documentation."},
