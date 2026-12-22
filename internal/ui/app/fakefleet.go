@@ -66,7 +66,7 @@ func NewFakeFleet() *FakeFleet {
 		}
 		st.PRs[id] = p
 	}
-	sol, opus, sonnet := "gpt-6-2-sol", "claude-opus-5-5", "claude-sonnet-5-5"
+	sol, opus, sonnet := "gpt-6-2-sol", "claude-opus-5-6", "claude-sonnet-5-6"
 
 	tab("orch", "", "orchestrator", "main", model.ProviderClaude, model.Lane{})
 	act("orch", model.ProviderClaude, model.StateWorking, 0)

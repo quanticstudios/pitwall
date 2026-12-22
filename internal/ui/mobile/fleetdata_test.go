@@ -59,7 +59,7 @@ func TestFleetMeter(t *testing.T) {
 func TestCrewSheetFleetBadges(t *testing.T) {
 	w3 := findLane(fakeSnaps(fleetNow), "m1/w3")
 	b := crewBadges(w3, fleetNow)
-	if b.driver != "Sonnet 5.5" || b.meter != "38/30m" || !b.over {
+	if b.driver != "Sonnet 5.6" || b.meter != "38/30m" || !b.over {
 		t.Fatalf("badges = %+v", b)
 	}
 	if crewBadges(nil, fleetNow) != (laneBadges{}) {

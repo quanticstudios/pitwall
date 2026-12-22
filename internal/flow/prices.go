@@ -28,6 +28,8 @@ type modelRow struct {
 var models = map[string]modelRow{
 	"claude-fable-5-1":       {Price{10, 50, 0.25, 12.5, 20}, 1_000_000},
 	"claude-fable-5":         {Price{10, 50, 1, 12.5, 20}, 1_000_000},
+	"claude-opus-5-6":        {Price{4, 20, 0.20, 5, 8}, 1_000_000},
+	"claude-opus-5-6 (fast)": {Price{8, 40, 0.40, 10, 16}, 1_000_000},
 	"claude-opus-5-5":        {Price{4, 20, 0.20, 5, 8}, 1_000_000},
 	"claude-opus-5-5 (fast)": {Price{8, 40, 0.40, 10, 16}, 1_000_000},
 	"claude-opus-5 (fast)":   {Price{10, 50, 1, 12.5, 20}, 1_000_000},
@@ -37,6 +39,7 @@ var models = map[string]modelRow{
 	"claude-opus-4-7":        {Price{5, 25, 0.50, 6.25, 10}, 1_000_000},
 	"claude-opus-4-6":        {Price{5, 25, 0.50, 6.25, 10}, 1_000_000},
 	"claude-opus-4-5":        {Price{5, 25, 0.50, 6.25, 10}, 200_000},
+	"claude-sonnet-5-6":      {Price{2, 10, 0.10, 2.5, 4}, 1_000_000},
 	"claude-sonnet-5-5":      {Price{2, 10, 0.10, 2.5, 4}, 1_000_000},
 	"claude-sonnet-5":        {Price{2, 10, 0.20, 2.5, 4}, 1_000_000},
 	"claude-sonnet-4-6":      {Price{3, 15, 0.30, 3.75, 6}, 1_000_000},

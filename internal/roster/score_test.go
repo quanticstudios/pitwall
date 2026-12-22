@@ -10,16 +10,16 @@ import (
 // ComputeScores reproduce every model and axis score from the tuning design.
 func TestComputeScoresShippedDefaults(t *testing.T) {
 	want := map[string]map[Axis]float64{
-		"opus":     {AxisIntel: 9.5, AxisUITaste: 8, AxisWriting: 5, AxisCost: 6},
-		"fable":    {AxisIntel: 10, AxisUITaste: 9, AxisWriting: 5, AxisCost: 1.5},
-		"sonnet":   {AxisIntel: 7, AxisUITaste: 6.5, AxisWriting: 5, AxisCost: 6.5},
-		"haiku":    {AxisIntel: 4.5, AxisUITaste: 2.5, AxisWriting: 5, AxisCost: 10},
-		"sol":      {AxisIntel: 8, AxisUITaste: 7.5, AxisWriting: 7.5, AxisCost: 9},
-		"astra":    {AxisIntel: 10, AxisUITaste: 10, AxisWriting: 10, AxisCost: 4},
-		"luna":     {AxisIntel: 1, AxisUITaste: 5, AxisWriting: 5, AxisCost: 10},
-		"neon":     {AxisIntel: 9.5, AxisUITaste: 7.5, AxisWriting: 9.5, AxisCost: 7.5},
-		"carbon":   {AxisIntel: 9, AxisUITaste: 5, AxisWriting: 9.5, AxisCost: 6.5},
-		"hydrogen": {AxisIntel: 8, AxisUITaste: 4, AxisWriting: 8.5, AxisCost: 8.5},
+		"opus":     {AxisIntel: 10, AxisUITaste: 5, AxisWriting: 5, AxisCost: 7},
+		"fable":    {AxisIntel: 9.5, AxisUITaste: 8, AxisWriting: 6, AxisCost: 1},
+		"sonnet":   {AxisIntel: 9, AxisUITaste: 5, AxisWriting: 4, AxisCost: 8},
+		"haiku":    {AxisIntel: 3.5, AxisUITaste: 2.5, AxisWriting: 2, AxisCost: 10},
+		"sol":      {AxisIntel: 8, AxisUITaste: 7, AxisWriting: 7.5, AxisCost: 9},
+		"astra":    {AxisIntel: 9.5, AxisUITaste: 10, AxisWriting: 10, AxisCost: 3.5},
+		"luna":     {AxisIntel: 1, AxisUITaste: 5, AxisWriting: 2, AxisCost: 10},
+		"neon":     {AxisIntel: 9.5, AxisUITaste: 7, AxisWriting: 9.5, AxisCost: 7.5},
+		"carbon":   {AxisIntel: 8.5, AxisUITaste: 7, AxisWriting: 7, AxisCost: 6.5},
+		"hydrogen": {AxisIntel: 8, AxisUITaste: 5, AxisWriting: 7, AxisCost: 8.5},
 	}
 
 	got := ComputeScores(Boards(), nil, nil)
@@ -152,8 +152,8 @@ func TestComputeScoresNoBoard(t *testing.T) {
 		axis  Axis
 	}{
 		{"luna", AxisUITaste},
-		{"luna", AxisWriting},
-		{"haiku", AxisWriting},
+		{"opus", AxisUITaste},
+		{"sonnet", AxisUITaste},
 	} {
 		sc := scores[tc.model][tc.axis]
 		if !sc.NoBoard || sc.Value != 5 || sc.Default != 5 || len(sc.Sources) != 0 {
@@ -176,7 +176,7 @@ func TestComputeScoresNoBoard(t *testing.T) {
 func TestComputeScoresOverride(t *testing.T) {
 	ov := map[string]map[Axis]float64{
 		"sol":  {AxisCost: 5},
-		"luna": {AxisWriting: 7.5},
+		"luna": {AxisUITaste: 7.5},
 	}
 	scores := ComputeScores(Boards(), nil, ov)
 
@@ -185,9 +185,9 @@ func TestComputeScoresOverride(t *testing.T) {
 		t.Errorf("sol.cost = %+v; want Value=5, Default=9, Overridden=true, NoBoard=false, non-empty Sources", solCost)
 	}
 
-	lunaWrite := scores["luna"][AxisWriting]
-	if lunaWrite.Value != 7.5 || lunaWrite.Default != 5 || !lunaWrite.Overridden || !lunaWrite.NoBoard {
-		t.Errorf("luna.writing = %+v; want Value=7.5, Default=5, Overridden=true, NoBoard=true", lunaWrite)
+	lunaTaste := scores["luna"][AxisUITaste]
+	if lunaTaste.Value != 7.5 || lunaTaste.Default != 5 || !lunaTaste.Overridden || !lunaTaste.NoBoard {
+		t.Errorf("luna.ui_taste = %+v; want Value=7.5, Default=5, Overridden=true, NoBoard=true", lunaTaste)
 	}
 
 	// Unoverridden axes stay untouched.

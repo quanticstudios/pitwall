@@ -43,7 +43,7 @@ func (f fakeLane) lane(now time.Time) *graph.Lane {
 // failing PR with a queued third, and two lanes on their own.
 func Fake(now time.Time) Frame {
 	m := func(n int) time.Duration { return time.Duration(n) * time.Minute }
-	sol, opus, sonnet, neon := "gpt-6-2-sol", "claude-opus-5-5", "claude-sonnet-5-5", "gemini-4-neon"
+	sol, opus, sonnet, neon := "gpt-6-2-sol", "claude-opus-5-6", "claude-sonnet-5-6", "gemini-4-neon"
 
 	g652 := &graph.Ring{Branch: "fleet/chat-tables", Base: "main", PR: 652, State: model.PROpen, CI: model.CheckPending, Group: true}
 	w1 := fakeLane{"w1", "ENG-3531", "Select table cells on the phone", "eng-3531-phone-cells", model.ProviderCodex, sol, "high", model.LaneDone, graph.StagePushed, 0, m(87), m(26), m(30), 62, 7}.lane(now)

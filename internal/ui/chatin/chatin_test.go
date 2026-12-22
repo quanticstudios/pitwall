@@ -609,7 +609,7 @@ func TestTranscriptKeys(t *testing.T) {
 	}
 }
 
-// TestEffortChip: model and effort share one chip ("Opus 5.5 · High", or
+// TestEffortChip: model and effort share one chip ("Opus 5.6 · High", or
 // the model alone when EffortsOf is nil or no effort is set), and its two-column menu holds Model
 // on the left, Effort on the right, and a footer with permissions submenu,
 // Copy branch (repos only) and stashed drafts button (while any exist).
@@ -624,9 +624,9 @@ func TestEffortChip(t *testing.T) {
 		mdl, eff  string
 		wantLabel string
 	}{
-		{model.ProviderClaude, "claude-opus-5-5", "high", "Opus 5.5 · High"},
-		{model.ProviderClaude, "claude-opus-5-5", "", "Opus 5.5"}, // no effort set: the model's default, unsaid
-		{model.ProviderClaude, "claude-opus-5-5", "default", "Opus 5.5"},
+		{model.ProviderClaude, "claude-opus-5-6", "high", "Opus 5.6 · High"},
+		{model.ProviderClaude, "claude-opus-5-6", "", "Opus 5.6"}, // no effort set: the model's default, unsaid
+		{model.ProviderClaude, "claude-opus-5-6", "default", "Opus 5.6"},
 		{model.ProviderClaude, "", "", "Model"},
 		{model.ProviderAntigravity, "gemini-4-neon", "xhigh", "Gemini 4 Neon · Extra high"},
 		{model.ProviderCodex, "gpt-6.2-sol", "high", "GPT-6.2 Sol"},
@@ -734,7 +734,7 @@ func TestEffortChip(t *testing.T) {
 func TestModelMenuPickBehavior(t *testing.T) {
 	h := newHarness(t)
 	h.snap.Provider = model.ProviderClaude
-	h.snap.Model = ptr("claude-opus-5-5")
+	h.snap.Model = ptr("claude-opus-5-6")
 	h.snap.Effort = ptr("high")
 	h.frame()
 
@@ -750,8 +750,8 @@ func TestModelMenuPickBehavior(t *testing.T) {
 	if !h.c.modelMenuOpen() {
 		t.Fatal("model click closed the menu; want it to stay open for effort pick")
 	}
-	if _, name := h.c.modelMenuPreview(h.env(), h.now); name != "Sonnet 5.5" {
-		t.Fatalf("Effort header preview after model click = %q, want Sonnet 5.5", name)
+	if _, name := h.c.modelMenuPreview(h.env(), h.now); name != "Sonnet 5.6" {
+		t.Fatalf("Effort header preview after model click = %q, want Sonnet 5.6", name)
 	}
 
 	// Mouse click on an effort closes the menu.
@@ -772,7 +772,7 @@ func TestModelMenuPickBehavior(t *testing.T) {
 func TestModelMenuKeyboardNavigation(t *testing.T) {
 	h := newHarness(t)
 	h.snap.Provider = model.ProviderClaude
-	h.snap.Model = ptr("claude-opus-5-5") // index 2 ("opus")
+	h.snap.Model = ptr("claude-opus-5-6") // index 2 ("opus")
 	h.snap.Effort = ptr("high")           // index 2 ("high")
 	h.snap.PermissionMode = ModeBypass    // enables bypass in permissions submenu
 	h.frame()
@@ -791,8 +791,8 @@ func TestModelMenuKeyboardNavigation(t *testing.T) {
 	if h.c.mmenu.col != 0 || h.c.mmenu.modelRow != 4 {
 		t.Fatalf("after 2x Down: col=%d modelRow=%d, want 0, 4", h.c.mmenu.col, h.c.mmenu.modelRow)
 	}
-	if _, name := h.c.modelMenuPreview(h.env(), h.now); name != "Sonnet 5.5" {
-		t.Fatalf("preview model = %q, want Sonnet 5.5", name)
+	if _, name := h.c.modelMenuPreview(h.env(), h.now); name != "Sonnet 5.6" {
+		t.Fatalf("preview model = %q, want Sonnet 5.6", name)
 	}
 
 	// Up moves back to opus[1m] (3).
@@ -902,7 +902,7 @@ func TestModelMenuKeyboardFromHaikuToOpusEffort(t *testing.T) {
 
 	h.c.modelBtn.Click()
 	h.frame()
-	// Move Down until Opus 5.5 ("opus") is highlighted in the Model column.
+	// Move Down until Opus 5.6 ("opus") is highlighted in the Model column.
 	opusIdx := slices.Index(ModelsOf(model.ProviderClaude), "opus")
 	for range len(ModelsOf(model.ProviderClaude)) {
 		if h.c.mmenu.keyed && h.c.mmenu.modelRow == opusIdx {
@@ -913,8 +913,8 @@ func TestModelMenuKeyboardFromHaikuToOpusEffort(t *testing.T) {
 	if !h.c.mmenu.keyed || h.c.mmenu.modelRow != opusIdx {
 		t.Fatalf("could not reach opus (%d): keyed=%v row=%d", opusIdx, h.c.mmenu.keyed, h.c.mmenu.modelRow)
 	}
-	if id, name := h.c.modelMenuPreview(h.env(), h.now); id != "opus" || name != "Opus 5.5" {
-		t.Fatalf("preview = (%q, %q), want (opus, Opus 5.5)", id, name)
+	if id, name := h.c.modelMenuPreview(h.env(), h.now); id != "opus" || name != "Opus 5.6" {
+		t.Fatalf("preview = (%q, %q), want (opus, Opus 5.6)", id, name)
 	}
 
 	// Right must move focus into the Effort column (col 1).
@@ -975,10 +975,10 @@ func TestModelMenuMouseClickEffort(t *testing.T) {
 		return append(mPress, mRel...)
 	}
 
-	// Case 1: already on Opus 5.5, clicking High applies Effort: high and closes.
+	// Case 1: already on Opus 5.6, clicking High applies Effort: high and closes.
 	h := newHarness(t)
 	h.snap.Provider = model.ProviderClaude
-	h.snap.Model = ptr("claude-opus-5-5")
+	h.snap.Model = ptr("claude-opus-5-6")
 	h.snap.Effort = ptr("medium")
 	h.frame()
 	h.c.modelBtn.Click()
@@ -1139,7 +1139,7 @@ func TestAgyChoices(t *testing.T) {
 	if got := NextModeOf(agy, "accept-edits", true); got != "auto" {
 		t.Errorf("after accept-edits: %q", got)
 	}
-	for id, want := range map[string]string{"gemini-4-neon": "Gemini 4 Neon", "gemini-3.8-flash": "Gemini 3.8 Flash", "claude-opus-5-5": "Opus 5.5"} {
+	for id, want := range map[string]string{"gemini-4-neon": "Gemini 4 Neon", "gemini-3.8-flash": "Gemini 3.8 Flash", "claude-opus-5-6": "Opus 5.6"} {
 		if got := ModelName(id); got != want {
 			t.Errorf("ModelName(%q) = %q, want %q", id, got, want)
 		}

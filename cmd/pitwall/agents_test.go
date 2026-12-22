@@ -166,7 +166,7 @@ func TestModelsAndSources(t *testing.T) {
 		t.Fatalf("models --sources exit %d: %s", code, &errOut)
 	}
 	got = out.String()
-	for _, want := range []string{"opus  Opus 5.5", "override; board default", "AA index [aa]:", "Output $/1M [price]:", "1817 Elo", "1x"} {
+	for _, want := range []string{"opus  Opus 5.6", "override; board default", "AA index [aa]:", "Output $/1M [price]:", "1817 Elo", "1x"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("models --sources missing %q:\n%s", want, got)
 		}

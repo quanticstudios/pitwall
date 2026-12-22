@@ -8,19 +8,19 @@
     "short": "AA index",
     "unit": "",
     "url": "https://artificialanalysis.ai/leaderboards/models",
-    "date": "read 2026-12-16",
-    "note": "v5, max effort; Neon and Hydrogen at xhigh, Carbon at high. Astra is 6.3; its persistent mode scores 63 at $18.53",
+    "date": "read 2026-12-22",
+    "note": "v5.1, which scores lower than v5, so every model is re-read; max effort, Neon and Hydrogen at xhigh, Carbon at high. Opus 5.6 at medium: 59, at high: 61",
     "values": {
-      "opus": 59,
-      "fable": 65,
-      "sonnet": 55,
-      "sol": 57,
-      "neon": 62,
-      "carbon": 60,
-      "astra": 64,
-      "luna": 28,
-      "hydrogen": 54,
-      "haiku": 37
+      "opus": 65,
+      "fable": 62,
+      "sonnet": 59,
+      "sol": 54,
+      "neon": 59,
+      "carbon": 55,
+      "astra": 61,
+      "luna": 24,
+      "hydrogen": 50,
+      "haiku": 34
     }
   },
   {
@@ -32,14 +32,19 @@
     "short": "AA coding agent",
     "unit": "",
     "url": "https://artificialanalysis.ai/agents/coding-agents",
-    "date": "Nov 2026",
-    "note": "Claude Code, Codex at xhigh, Antigravity CLI at xhigh; no Sonnet run",
+    "date": "read 2026-12-22",
+    "note": "v2.1, each model in its vendor's CLI at max effort; Antigravity CLI at xhigh, Carbon at high",
     "values": {
-      "opus": 58,
-      "fable": 58,
-      "sol": 50,
-      "neon": 59,
-      "carbon": 55
+      "opus": 59.8,
+      "fable": 55.7,
+      "sonnet": 57.3,
+      "sol": 48.6,
+      "neon": 58.8,
+      "carbon": 55.5,
+      "astra": 55.3,
+      "luna": 25.9,
+      "hydrogen": 52.3,
+      "haiku": 29.6
     }
   },
   {
@@ -52,17 +57,18 @@
     "short": "Terminal-Bench 4.1",
     "unit": "%",
     "url": "https://www.tbench.ai/leaderboard",
-    "date": "read 2026-12-04",
-    "note": "every gap at the top is inside its ±3 error bars, so it starts unticked. Hydrogen from Google's model card, Luna from its Codex run. Astra 6.3's 67.3 is OpenAI's launch figure",
+    "date": "read 2026-12-22",
+    "note": "the gaps at the top are close to the ±2 to 3 error bars, so it starts unticked. No Sonnet 5.6 run yet",
     "values": {
-      "opus": 65.8,
+      "opus": 70.3,
       "fable": 65.8,
-      "sonnet": 63.9,
       "sol": 61.5,
       "neon": 61.2,
-      "hydrogen": 57.0,
+      "carbon": 64.6,
+      "hydrogen": 56.4,
       "luna": 15.2,
-      "astra": 67.3
+      "astra": 68.2,
+      "haiku": 40.0
     }
   },
   {
@@ -74,12 +80,12 @@
     "short": "Vals index",
     "unit": "%",
     "url": "https://www.vals.ai/benchmarks/vals_index",
-    "date": "2026-12-15",
+    "date": "2026-12-21",
     "note": "no effort labels",
     "values": {
-      "opus": 68.6,
+      "opus": 70.03,
       "fable": 70.35,
-      "sonnet": 69.67,
+      "sonnet": 68.28,
       "sol": 65.0,
       "neon": 69.76,
       "carbon": 69.27,
@@ -97,31 +103,13 @@
     "short": "Epoch ECI",
     "unit": "",
     "url": "https://epoch.ai/data/eci_scores.csv",
-    "date": "2026-12-04",
-    "note": "aggregate of many benchmarks",
+    "date": "read 2026-12-22",
+    "note": "aggregate of many benchmarks; no Opus 5.6 or Sonnet 5.6 yet",
     "values": {
-      "opus": 168.27,
-      "fable": 172.87,
-      "sonnet": 166.15,
-      "sol": 168.08,
-      "neon": 171.58
-    }
-  },
-  {
-    "id": "merge",
-    "axis": "intel",
-    "kind": "bench",
-    "dir": 1,
-    "name": "MergeReady-Bench, PRs a maintainer would merge as is",
-    "short": "MergeReady",
-    "unit": "%",
-    "url": "https://arxiv.org/html/2612.02506",
-    "date": "2026-11-30",
-    "note": "20 real repos, ±8 points; code quality, not design, so it counts as intelligence. Fable and Neon not tested",
-    "values": {
-      "opus": 26,
-      "sonnet": 11,
-      "sol": 21
+      "fable": 172.11,
+      "sol": 169.37,
+      "neon": 170.9,
+      "astra": 174.75
     }
   },
   {
@@ -134,11 +122,9 @@
     "unit": " Elo",
     "url": "https://arena.ai/leaderboard/code/webdev",
     "date": "2026-12-15",
-    "note": "Astra 6.3 at max leads by 131. Haiku and Hydrogen unranked there, still from aggregator snapshots",
+    "note": "Astra 6.3 at max leads by 132. Opus 5.6 and Sonnet 5.6 not read yet. Haiku and Hydrogen unranked there, still from aggregator snapshots",
     "values": {
-      "opus": 1818,
       "fable": 1817,
-      "sonnet": 1771,
       "sol": 1755,
       "neon": 1758,
       "carbon": 1758,
@@ -156,13 +142,14 @@
     "short": "Design Arena web",
     "unit": " Elo",
     "url": "https://www.designarena.ai/leaderboard/website",
-    "date": "2026-12-04",
-    "note": "Sonnet not in the top 15",
+    "date": "read 2026-12-22",
+    "note": "no Opus 5.6 or Sonnet 5.6 yet",
     "values": {
-      "opus": 1321,
-      "fable": 1351,
-      "sol": 1353,
-      "neon": 1336
+      "fable": 1345,
+      "sol": 1323,
+      "neon": 1329,
+      "carbon": 1324,
+      "astra": 1372
     }
   },
   {
@@ -174,12 +161,15 @@
     "short": "Design Arena HII",
     "unit": "",
     "url": "https://www.designarena.ai/leaderboard/agentic",
-    "date": "2026-12-04",
-    "note": "Sol and Neon not on this board",
+    "date": "read 2026-12-22",
+    "note": "blind human votes; no Opus 5.6 or Sonnet 5.6 yet",
     "values": {
-      "opus": 50,
       "fable": 54,
-      "sonnet": 42
+      "sol": 47,
+      "neon": 47,
+      "carbon": 46,
+      "astra": 61,
+      "hydrogen": 42
     }
   },
   {
@@ -192,9 +182,8 @@
     "unit": " Elo",
     "url": "https://arena.ai/leaderboard/text",
     "date": "2026-12-15",
-    "note": "Astra 6.3 at max is first. Sol from the 22 Nov board (out of the top 15 now). Sonnet, Haiku and Luna not found",
+    "note": "Astra 6.3 at max is first. Opus 5.6 not read yet. Sol from the 22 Nov board (out of the top 15 now). Sonnet, Haiku and Luna not found",
     "values": {
-      "opus": 1504,
       "fable": 1507,
       "neon": 1511,
       "carbon": 1528,
@@ -211,12 +200,20 @@
     "name": "AA-Briefcase, presentation quality",
     "short": "AA-Briefcase",
     "unit": " Elo",
-    "url": "https://artificialanalysis.ai/articles/gemini-4-neon-intelligence-gain",
-    "date": "2026-11-18",
-    "note": "documents and slides, only two of these models",
+    "url": "https://artificialanalysis.ai/evaluations/aa-briefcase",
+    "date": "read 2026-12-22",
+    "note": "v1.1, documents and slides; max effort, Neon and Hydrogen at xhigh, Carbon at high",
     "values": {
-      "neon": 1771,
-      "sonnet": 1726
+      "opus": 1766,
+      "fable": 1711,
+      "sonnet": 1686,
+      "sol": 1699,
+      "neon": 1764,
+      "carbon": 1601,
+      "astra": 1801,
+      "luna": 1396,
+      "hydrogen": 1615,
+      "haiku": 1437
     }
   },
   {
@@ -242,7 +239,7 @@
     "axis": "cost",
     "kind": "bench",
     "dir": -1,
-    "name": "Your plan: quota per token, Opus 5.5 = 1",
+    "name": "Your plan: quota per token, Opus = 1",
     "short": "Your plan",
     "unit": "x",
     "url": "#calls",
@@ -262,19 +259,19 @@
     "short": "AA $/task",
     "unit": "",
     "url": "https://artificialanalysis.ai/leaderboards/models",
-    "date": "read 2026-12-16",
-    "note": "max effort; Neon and Hydrogen at xhigh, Carbon at high. Fable at high: $9.08",
+    "date": "read 2026-12-22",
+    "note": "v5.1, max effort; Neon and Hydrogen at xhigh, Carbon at high. Opus 5.6 at high: $2.20",
     "values": {
-      "opus": 10.04,
-      "fable": 26.54,
-      "sonnet": 10.02,
-      "sol": 1.01,
-      "neon": 6.44,
-      "carbon": 7.76,
-      "astra": 6.13,
-      "haiku": 1.87,
-      "luna": 0.2,
-      "hydrogen": 3.16
+      "opus": 11.56,
+      "fable": 32.63,
+      "sonnet": 7.89,
+      "sol": 1.14,
+      "neon": 7.52,
+      "carbon": 8.8,
+      "astra": 8.06,
+      "haiku": 2.28,
+      "luna": 0.27,
+      "hydrogen": 3.61
     }
   },
   {
@@ -286,12 +283,12 @@
     "short": "Vals $/test",
     "unit": "",
     "url": "https://www.vals.ai/benchmarks/vals_index",
-    "date": "2026-12-15",
+    "date": "2026-12-21",
     "note": "",
     "values": {
-      "opus": 24.93,
+      "opus": 10.98,
       "fable": 17.93,
-      "sonnet": 16.17,
+      "sonnet": 6.1,
       "sol": 3.17,
       "neon": 7.36,
       "carbon": 10.51,
@@ -309,7 +306,7 @@
     "short": "Output $/1M",
     "unit": "",
     "url": "https://platform.claude.com/docs/en/about-claude/pricing",
-    "date": "2026-12-04",
+    "date": "read 2026-12-22",
     "note": "Claude docs, OpenAI and Google pricing pages. Haiku 5.5 under 100K tokens a prompt, $2.50 above",
     "values": {
       "opus": 20,
