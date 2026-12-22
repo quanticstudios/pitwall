@@ -213,8 +213,8 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 		}
 		// why: a start's --local must outlive its tab, and a plan can mark
 		// work already running; an open worker never goes back to pushing.
-		if w := d.workspace(t.Workspace); w != nil && w.Lane.Local != t.Local {
-			t.Local, w.Lane.Local = true, true
+		if l := d.taskLane(t.Workspace); l != nil && l.Local != t.Local && (t.Local || d.workspace(t.Workspace) != nil) {
+			t.Local, l.Local = true, true
 		}
 	}
 	m := maps.Clone(d.st.Fleet)

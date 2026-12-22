@@ -3193,7 +3193,8 @@ pitwall worktree new feat-12 --as engineer --local -- "Fix the login redirect."
 
 The worker's first prompt says to commit on the branch and not to push or
 open a pull request, even where another instruction says to. Each later
-stage and each respawn gets the same line, also after a daemon restart.
+stage, respawn and [fix round](#fix-rounds) gets the same line, also after a
+daemon restart.
 Your brief and your `[fleet] contract` still go in as you wrote them.
 
 `--local` needs `--as` or `--lane`, since pitwall doesn't write the prompt of
@@ -3241,7 +3242,8 @@ The new agent's first prompt has the contract and the role's brief, and then:
 4. the branch's diff stat
 5. the rejected approaches, a line each
 6. what to do: fix the findings, say which ones it rejects and why, then
-   commit, or commit and push when no later stage follows
+   commit, or commit and push when no later stage follows and the task
+   is not [local-only](#local-only-work)
 
 pitwall cuts the task to 24 KiB, the report to 12, the review to 32, the
 diff stat to 6 and the rejected approaches to 8, and marks each cut. On

@@ -306,6 +306,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		text = askedBrief(stat, screen, push)
 	}
 	if e.fix != nil {
+		e.fix.lane.Local = local
 		text = e.fix.brief(task, stat, push, 100)
 	}
 	var brief string

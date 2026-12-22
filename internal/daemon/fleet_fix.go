@@ -178,7 +178,7 @@ func (d *Daemon) workerPane(w model.Workspace) model.Pane {
 				own = id == stage
 			case len(p.Cmd) == 0: // the user started the agent in the tab's shell
 				own = w.Lane.Driver == ""
-			case handOverBrief(prompt), strings.Contains(prompt, stageMiddleLine), strings.Contains(prompt, stageLastLine):
+			case handOverBrief(prompt), strings.Contains(prompt, stageMiddleLine), strings.Contains(prompt, stageLastLine), strings.Contains(prompt, control.LocalLine):
 				own = true
 			default:
 				own = p.Held && !replaced // a tab's command is held, a split's is not
@@ -444,7 +444,7 @@ func (f *fixRound) fit(task, stat string, push bool, units int) string {
 }
 
 // brief is the round's prompt, after the contract and the role's brief.
-// push is false for a stage that a later stage follows. share is how much of
+// push is as for askedBrief. share is how much of
 // each part's size it may use, in percent.
 func (f *fixRound) brief(task, stat string, push bool, share int) string {
 	if share < 100 { // originalTask already cut it to the whole size
@@ -465,9 +465,12 @@ func (f *fixRound) brief(task, stat string, push bool, share int) string {
 	part("The branch's changes against the default branch", "diffstat", bound(fixText(stat), maxFixStat*share/100), "pitwall found none. Check with git.")
 	b.WriteString("\nRejected approaches, which earlier rounds or the reviewer ruled out. Don't try them again:\n" + rejectedLines(f.rejected, max(maxFixRejected*share/100, 2*maxRejection)))
 	b.WriteString("\nWhat to do:\nFix the findings in the review. If you reject a finding, say which one you reject and why instead of changing the code for it. Run the checks the task asks for. ")
-	if push {
+	switch {
+	case push:
 		b.WriteString("Then commit and push, unless the task says not to push. If the branch has an open pull request, the push updates it: don't open a second one.")
-	} else {
+	case f.lane.Local:
+		b.WriteString("Commit on the branch, and don't push or open a pull request: this task is local-only.")
+	default:
 		b.WriteString("Commit on the branch, and don't push or open a pull request: a later stage does.")
 	}
 	return b.String()
@@ -533,7 +536,10 @@ func (d *Daemon) originalTask(w model.Workspace, was model.Pane, contract string
 		return "" // a flag or its value
 	}
 	task = fleet.WithoutNotes(strings.TrimPrefix(task, contract))
-	for _, line := range []string{stageMiddleLine, stageLastLine} {
+	if w.Lane.Agent == "" { // a lane's brief has the line at its end, a role's before the task
+		task = strings.TrimSuffix(task, "\n\n"+control.LocalLine)
+	}
+	for _, line := range []string{stageMiddleLine, stageLastLine, control.LocalLine} {
 		if _, after, ok := strings.Cut(task, line); ok {
 			task = after
 			break

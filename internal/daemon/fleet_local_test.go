@@ -15,6 +15,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/store"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 // tabPrompt is the first prompt of tab name's agent: its command's last word.
@@ -39,7 +40,7 @@ func wantLocalPrompt(t *testing.T, d *Daemon, name, when string) {
 	if !strings.Contains(got, "commit on the branch, and don't push or open a pull request") {
 		t.Errorf("%s: prompt lacks the local-only line:\n%s", when, got)
 	}
-	for _, order := range []string{stageLastLine, stageMiddleLine, "finish the task and push"} {
+	for _, order := range []string{stageLastLine, stageMiddleLine, "finish the task and push", "commit and push", "a later stage does"} {
 		if strings.Contains(got, order) {
 			t.Errorf("%s: prompt still has %q:\n%s", when, order, got)
 		}
@@ -202,6 +203,74 @@ func TestLocalOnlyWithNotes(t *testing.T) {
 	check("chain", "last stage")
 	respawnWorker(t, d, w)
 	check("chain", "respawned last stage")
+}
+
+// TestLocalOnlyFixRounds: the fresh agent of a fix round is local-only too,
+// round after round, also when the worker's tab closed or only the plan
+// marks its task, then or later.
+func TestLocalOnlyFixRounds(t *testing.T) {
+	for _, how := range []string{"open", "closed", "marked after it closed", "marked, then the plan cleared"} {
+		t.Run(how, func(t *testing.T) {
+			d, f, _ := fixDaemon(t)
+			mark := func() {
+				t.Helper()
+				must(t, d.patchFleetPlan("p", model.FleetPatch{Tasks: []model.FleetTask{{ID: "DEMO-1", Ticket: "DEMO-1", Title: "Fix login", Workspace: "w", Local: true}}}))
+			}
+			if how == "open" || how == "closed" {
+				d.mu.Lock()
+				d.workspace("w").Lane.Local = true
+				for i := range d.st.Panes {
+					if d.st.Panes[i].ID == "wa" {
+						d.st.Panes[i].Cmd[3] = control.LocalBrief("Fix the login redirect.", true)
+					}
+				}
+				d.mu.Unlock()
+			}
+			target := "DEMO-1"
+			if how != "open" {
+				closeWorker(d, "w")
+			}
+			if strings.HasPrefix(how, "marked") {
+				mark()
+			}
+			if strings.HasSuffix(how, "cleared") {
+				d.clearFleetPlan("p")
+				target = "@w"
+			}
+			tab, id := fix(t, d, web.FleetFix{Target: target, Review: "one"})
+			wantLocalPrompt(t, d, "fix-login", "round 1")
+			inOrder(t, fixPrompt(f), "<task>\nFix the login redirect.\n</task>", "What to do", "this task is local-only", control.LocalLine)
+			claudeHook(t, d, id, `{"hook_event_name":"SessionStart","source":"startup"}`)
+			workerTurn(t, d, id, "Second report.\nDONE")
+			if how == "closed" {
+				closeWorker(d, tab)
+			}
+			fix(t, d, web.FleetFix{Target: "@" + id, Review: "two"})
+			wantLocalPrompt(t, d, "fix-login", "round 2")
+			inOrder(t, fixPrompt(f), "fix round 2", "<task>\nFix the login redirect.\n</task>", "Second report.")
+			if w, _ := workspaceByName(snapshot(d), "fix-login"); !w.Lane.Local {
+				t.Error("the lane lost Local")
+			}
+		})
+	}
+}
+
+// TestLocalOnlyFixStages: in a chain the round goes back to the stage that
+// wrote the code, and it and the stages after it stay local-only.
+func TestLocalOnlyFixStages(t *testing.T) {
+	d, start, last, notes := notesDaemon(t)
+	addNote(t, notes, "TestSlow is flaky")
+	w, _ := start(proto.NewWorkspace{Name: "chain", Agent: "engineer", LaneBrief: "NAMED TASK", Local: true})
+	author := d.agentPane(w)
+	sendStopHook(t, d, author, model.ProviderCodex, "Built it.\nDONE")
+	w = waitWorkspaceStage(t, d, "chain", 1)
+	sendStopHook(t, d, d.agentPane(w), fleet.FamilyProvider(modelFamilyForDriver(t, d.o.Fleet(), w.Lane.Driver, w.Lane.Model)), "Two findings.")
+	_, id := fix(t, d, web.FleetFix{Target: "@" + w.ID, Review: "one"})
+	wantLocalPrompt(t, d, "chain", "fix round")
+	inOrder(t, last(), "A later stage follows you. "+control.LocalLine, "<task>\nNAMED TASK\n</task>", "this task is local-only")
+	sendStopHook(t, d, id, model.ProviderCodex, "Fixed.\nDONE")
+	waitWorkspaceStage(t, d, "chain", 1)
+	wantLocalPrompt(t, d, "chain", "last stage after the round")
 }
 
 // TestLocalOnlyLaneRespawn: a lane worker with no agent role keeps the choice
