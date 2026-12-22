@@ -135,7 +135,10 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 
 // oom matches how the Go runtime (or, under -race, TSan) dies at the OS memory
 // limit or the stack cap; Windows reports a refused commit as failed to commit pages.
-var oom = regexp.MustCompile(`out of memory|cannot allocate memory|failed to allocate|failed to commit pages|stack exceeds`)
+// A runtime fault dump whose faulting frame is a span queue method is Go 1.27's
+// GC writing through the nil ring runtime.newSpanSPMC keeps when its mmap fails
+// at RLIMIT_DATA; any other fault, or a Go nil-pointer panic, is not a memory limit.
+var oom = regexp.MustCompile(`out of memory|cannot allocate memory|failed to allocate|failed to commit pages|stack exceeds|(?m:^SIGSEGV: segmentation violation\nPC=.*\n\ngoroutine .*\nruntime\.\(\*span(?:Queue|SPMC)\)\.)`)
 
 // oomWatch is the interpreter's stderr. It ends the interpreter as soon as
 // the runtime reports running out of memory, without waiting for an exit:
