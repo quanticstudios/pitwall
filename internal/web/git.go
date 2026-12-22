@@ -91,6 +91,9 @@ func (s *Server) withGit(c *conn, caps []string) []string {
 	if d, ok := s.Chats.(BranchDeleter); ok && d.DeletesBranches() {
 		caps = append(caps, DeleteBranch)
 	}
+	if s.cloner() != nil {
+		caps = append(caps, "gitClone")
+	}
 	return caps
 }
 

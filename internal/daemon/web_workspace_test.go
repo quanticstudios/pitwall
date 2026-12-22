@@ -29,8 +29,7 @@ import (
 
 // TestWebProfileAndFiles: start takes a profile by name, whose folders the
 // chat's provider gets from config; the workspace file commands refuse
-// every chat a web client started, whatever its folder, and gitClone is
-// not served.
+// every chat a web client started, whatever its folder.
 func TestWebProfileAndFiles(t *testing.T) {
 	account := filepath.Join(t.TempDir(), "claude-other")
 	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
@@ -41,9 +40,9 @@ func TestWebProfileAndFiles(t *testing.T) {
 	})
 	t.Cleanup(stop)
 	c, welcome := dialWebHello(t, webOn(t, d), "files", webToken)
-	files := []string{"fsListDir", "fsReadFile", "fsSearchContent", "fsWriteFile", "gitClone"}
+	files := []string{"fsListDir", "fsReadFile", "fsSearchContent", "fsWriteFile"}
 	for _, typ := range files {
-		served := runtime.GOOS == "linux" && typ != "fsWriteFile" && typ != "gitClone" // fsWriteFile needs git.write
+		served := runtime.GOOS == "linux" && typ != "fsWriteFile" // fsWriteFile needs git.write
 		if slices.Contains(welcome["capabilities"].([]any), any(typ)) != served {
 			t.Errorf("welcome offers %s: %v, want %v", typ, !served, served)
 		}
@@ -81,9 +80,9 @@ func TestWebProfileAndFiles(t *testing.T) {
 	for _, dir := range []string{project, homeDir(), account} {
 		sid, _ := at(start(dir, ""), "data.sessionId").(string)
 		for _, typ := range files {
-			r := c.call(map[string]any{"type": typ, "sessionId": sid, "path": "notes.txt", "text": "hi", "query": "hi", "url": "https://example.com/r.git"})
+			r := c.call(map[string]any{"type": typ, "sessionId": sid, "path": "notes.txt", "text": "hi", "query": "hi"})
 			want := "refused"
-			if typ == "gitClone" || runtime.GOOS != "linux" {
+			if runtime.GOOS != "linux" {
 				want = "unsupported"
 			}
 			if r["code"] != want {

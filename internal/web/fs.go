@@ -58,13 +58,10 @@ func (s *Server) withFiles(c *conn, caps []string) []string {
 	return caps
 }
 
-// workspaceCommand runs an fs command, and answers gitClone unsupported.
+// workspaceCommand runs an fs command; false for any other command.
 func (s *Server) workspaceCommand(c *conn, typ, id string, msg []byte) bool {
 	wf, isWF := s.Chats.(WorkspaceFiles)
 	switch {
-	case typ == "gitClone":
-		c.reply(result(id, "unsupported", "gitClone is not served in this release: pitwall cannot yet clone into a chat's folder safely"))
-		return true
 	case !slices.Contains(fsReads, typ) && !slices.Contains(fsWrites, typ):
 		return false
 	case !isWF || !fsServed:

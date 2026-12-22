@@ -295,6 +295,8 @@ func TestRejects(t *testing.T) {
 		{"validateConfig without text", `{"type": "validateConfig", "id": "1"}`, `missing "text"`},
 		{"errlog limit over 1000", `{"type": "errlog", "id": "1", "limit": 1001}`, `above 1000`},
 		{"bad doctor status", `{"type": "result", "id": "1", "ok": true, "data": {"checks": [{"status": "error", "text": "x"}]}}`, `not one of`},
+		{"gitClone without path", `{"type": "gitClone", "id": "1", "sessionId": "s", "url": "https://example.com/o/r"}`, `missing "path"`},
+		{"gitCloneProgress past 100", `{"type": "gitCloneProgress", "id": "1", "phase": "Receiving objects", "percent": 101}`, `above 100`},
 		{"bad provider signed_in", `{"type": "result", "id": "1", "ok": true, "data": {"providers": [{"id": "claude", "name": "claude", "signed_in": "maybe"}]}}`, `matches none of 2 alternatives`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -440,6 +442,9 @@ func TestSchemaLiveFields(t *testing.T) {
 		`{"type": "updateQueue", "id": "3", "sessionId": "s", "action": "separate", "messageId": "m1"}`,
 		`{"type": "updateQueue", "id": "4", "sessionId": "s", "action": "together", "messageId": "m1"}`,
 		`{"type": "result", "id": "5", "ok": true, "warning": "the trash was not flushed; pitwall finishes it at the next start"}`,
+		`{"type": "gitClone", "id": "6", "sessionId": "s", "url": "git@github.com:o/r.git", "path": "deps/r"}`,
+		`{"type": "gitCloneProgress", "id": "6", "phase": "Receiving objects", "percent": 45}`,
+		`{"type": "result", "id": "6", "ok": true, "warning": "the clone's staging folder was not removed; pitwall removes it at its next start", "data": {"path": "deps/r"}}`,
 	} {
 		var v any
 		if err := json.Unmarshal([]byte(frame), &v); err != nil {
