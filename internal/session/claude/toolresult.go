@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/session"
 )
@@ -66,6 +67,7 @@ func (s *stream) finish(t *session.ToolCall, b block, raw json.RawMessage) {
 				task = m[1]
 			}
 			s.tasks[task] = t.CallID
+			s.followTask(t.CallID, r.BackgroundTaskID)
 		case t.Status == "failed":
 			if m := exitCodeLine.FindStringSubmatch(t.Output); m != nil {
 				n, _ := strconv.Atoi(m[1])
@@ -147,10 +149,14 @@ func (s *stream) background(id, state string) []session.Event {
 	if !ok || state == "" || state == t.Background {
 		return nil
 	}
-	t.Background = state
 	if state == "running" || state == "pending" {
-		t.Background = "running"
+		state = "running"
+	} else {
+		s.taskOutput(id) // the last it printed goes with its end
+		delete(s.outs, id)
+		t = s.bg[id]
 	}
+	t.Background = state
 	if cur, ok := s.tools[id]; ok {
 		cur.Background = t.Background
 		s.tools[id] = cur
@@ -166,34 +172,55 @@ func (s *stream) background(id, state string) []session.Event {
 	return []session.Event{{Type: session.EventContent, ItemID: id, Kind: session.KindToolCall, Tool: &t}}
 }
 
-// monitorKeep is how much of a Monitor call's output it keeps: its newest
-// whole lines up to that many bytes, as each event's delta carries the call.
-const monitorKeep = 64 << 10
+// outputKeep is how much of a Monitor's or a background command's output its
+// call keeps: its newest whole lines up to that many bytes, as each event's
+// delta can carry the call.
+const outputKeep = 64 << 10
 
 // monitorEvent is a Monitor watch's event, which Claude Code notifies as
 // it happens: a line more of its call's output, after the line that
 // started it.
 func (s *stream) monitorEvent(task, event string) []session.Event {
-	id := s.tasks[task]
-	t, ok := s.bg[id]
 	event = strings.TrimSpace(event)
-	if !ok || event == "" {
+	if event == "" {
+		return nil
+	}
+	return s.grow(s.tasks[task], event, true)
+}
+
+// grow adds text to the output of background call id, on a line of its own
+// when line is set.
+func (s *stream) grow(id, text string, line bool) []session.Event {
+	t, ok := s.bg[id]
+	if !ok {
 		return nil
 	}
 	if cur, ok := s.tools[id]; ok {
 		t = cur
 	}
-	t.Output = strings.TrimRight(t.Output, "\n") + "\n" + event
-	if n := len(t.Output); n > monitorKeep {
-		cut := t.Output[n-monitorKeep:]
-		if i := strings.IndexByte(cut, '\n'); i >= 0 {
-			cut = cut[i+1:] // whole lines only
-		}
-		t.Output = cut
+	if line {
+		t.Output = strings.TrimRight(t.Output, "\n") + "\n"
 	}
+	t.Output = newest(t.Output + text)
 	s.bg[id] = t
 	if _, ok := s.tools[id]; ok {
 		s.tools[id] = t
 	}
 	return []session.Event{{Type: session.EventContent, ItemID: id, Kind: session.KindToolCall, Tool: &t}}
+}
+
+// newest is the end of s that a call keeps: whole lines, or whole
+// characters of a last line that is too long.
+func newest(s string) string {
+	if len(s) <= outputKeep {
+		return s
+	}
+	s = s[len(s)-outputKeep:]
+	if i := strings.IndexByte(s, '\n'); i >= 0 && i < len(s)-1 {
+		return s[i+1:]
+	}
+	for s != "" && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
 }

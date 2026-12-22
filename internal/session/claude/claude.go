@@ -85,6 +85,7 @@ func (Provider) Start(ctx context.Context, cfg session.Config, from session.Orig
 		s:      newStream(id),
 	}
 	d.s.conf, d.s.cwd = ConfigDir(cfg.Env, cfg.Cwd), cfg.Cwd
+	d.s.taskTmp, d.s.taskDir = taskRoot(c.Env, cfg.Cwd)
 	c.Stderr = d.stderr
 	err = ctx.Err()
 	if err == nil {
@@ -320,6 +321,8 @@ type driver struct {
 	closing bool                  // Close was called
 	reqs    int                   // control requests the driver sent
 	pending map[string]chan error // control requests waiting for a control_response
+
+	following bool // follow runs
 }
 
 // post queues e for emitLoop, stamped now. d.mu is held.
@@ -396,6 +399,10 @@ func (d *driver) read(stdout io.Reader) {
 			d.mu.Lock()
 			for _, e := range d.s.line(b) {
 				d.post(e)
+			}
+			if len(d.s.outs) > 0 && !d.following {
+				d.following = true
+				go d.follow()
 			}
 			if d.s.reply != nil {
 				reply, d.s.reply = d.s.reply, nil
