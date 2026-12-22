@@ -137,6 +137,23 @@ func Serve(ctx context.Context, servers map[string]Server, timeout time.Duration
 // limit or the stack cap; Windows reports a refused commit as failed to commit pages.
 var oom = regexp.MustCompile(`out of memory|cannot allocate memory|failed to allocate|failed to commit pages|stack exceeds`)
 
+// oomWatch is the interpreter's stderr. It ends the interpreter as soon as
+// the runtime reports running out of memory, without waiting for an exit:
+// on Windows the runtime first commits all the job allows, so the exit can
+// hang with no commit left.
+type oomWatch struct {
+	head
+	kill context.CancelFunc
+}
+
+func (w *oomWatch) Write(b []byte) (int, error) {
+	n, err := w.head.Write(b)
+	if oom.Match(w.head) {
+		w.kill()
+	}
+	return n, err
+}
+
 func errorText(msg string) string {
 	n := min(len(msg), 4096)
 	for n > 0 && n < len(msg) && !utf8.RuneStart(msg[n]) {
@@ -155,16 +172,18 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 	if err != nil {
 		return failure("InterpreterError", err.Error())
 	}
-	var stderr head
+	dead, kill := context.WithCancel(ctx)
+	defer kill()
+	stderr := oomWatch{kill: kill}
 	// The interpreter gets no environment: nothing in it is a script's business.
-	w, err := start(ctx, Server{exe, []string{"codemode", "--interpreter"}}, &stderr, []string{})
+	w, err := start(dead, Server{exe, []string{"codemode", "--interpreter"}}, &stderr, []string{})
 	if err != nil {
 		return failure("InterpreterError", err.Error())
 	}
 	defer w.close()
 	defer func() {
 		// The interpreter's own notes reach the proxy's log; a crash dump does not.
-		if first, _, _ := bytes.Cut(stderr, []byte("\n")); bytes.HasPrefix(first, []byte("pitwall codemode: ")) {
+		if first, _, _ := bytes.Cut(stderr.head, []byte("\n")); bytes.HasPrefix(first, []byte("pitwall codemode: ")) {
 			fmt.Fprintf(os.Stderr, "%s\n", first)
 		}
 	}()
@@ -247,9 +266,9 @@ func (p *proxy) execute(lifetime, ctx context.Context, code string) object {
 	}
 	// Wait has copied all of stderr once close returns.
 	w.close()
-	if oom.Match(stderr) {
+	if oom.Match(stderr.head) {
 		return failure("MemoryLimitExceeded", fmt.Sprintf("maximum %d bytes of heap and %d bytes of stack", maxMemory, maxStack))
 	}
-	first, _, _ := bytes.Cut(stderr, []byte("\n"))
+	first, _, _ := bytes.Cut(stderr.head, []byte("\n"))
 	return failure("InterpreterError", strings.TrimSpace("interpreter exited without a result "+string(first)))
 }

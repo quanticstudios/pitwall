@@ -1,6 +1,7 @@
 package codemode_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -26,7 +27,13 @@ func TestMain(m *testing.M) {
 				fmt.Println(`{"Text":"\"leaked\""}`)
 				os.Exit(0)
 			}
-			codemode.Worker(os.Stdin, os.Stdout)
+			in := bufio.NewReader(os.Stdin)
+			if b, _ := in.Peek(len(wedged)); string(b) == wedged {
+				// How Go on Windows ends at the job's commit limit: the fatal error, then an exit that never finishes.
+				fmt.Fprintln(os.Stderr, "fatal error: runtime: failed to commit pages")
+				time.Sleep(time.Minute)
+			}
+			codemode.Worker(in, os.Stdout)
 			os.Exit(0)
 		case "stall":
 			time.Sleep(time.Minute)
@@ -185,6 +192,16 @@ func TestLimits(t *testing.T) {
 				t.Fatalf("%.200s", got)
 			}
 		})
+	}
+}
+
+const wedged = `{"Code":"/*wedged*/"`
+
+// An interpreter that reported running out of memory gets MemoryLimitExceeded
+// even when its exit hangs.
+func TestMemoryLimitWithoutExit(t *testing.T) {
+	if got := run(t, "/*wedged*/", 5*time.Second); !strings.Contains(got, "MemoryLimitExceeded") {
+		t.Fatalf("%.200s", got)
 	}
 }
 
