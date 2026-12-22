@@ -207,6 +207,29 @@ func TestLocalWorkerLaneState(t *testing.T) {
 	}
 }
 
+// TestHeldWorkerLaneState: a held stage needs you once its agent stops, also
+// with no activity left after a restart, and works while a turn runs.
+func TestHeldWorkerLaneState(t *testing.T) {
+	w := Workspace{ID: "w1", Lane: Lane{StageIndex: 1, Stages: []StageStep{{Agent: "engineer"}, {Agent: "reviewer", Hold: HoldNoVerdict}}}}
+	act := func(s AgentState, r ReportStatus) []Activity {
+		return []Activity{{PaneID: "p1", WorkspaceID: "w1", State: s, ReportStatus: r}}
+	}
+	for name, tc := range map[string]struct {
+		st   State
+		want LaneState
+	}{
+		"no activity":     {State{Panes: []Pane{{ID: "p1", WorkspaceID: "w1"}}}, LaneNeedsYou},
+		"in progress":     {State{Activities: act(StateCompleted, ReportProgress)}, LaneNeedsYou},
+		"working":         {State{Activities: act(StateWorking, "")}, LaneWorking},
+		"merged":          {State{Activities: act(StateCompleted, ReportDone), PRs: map[string]PR{"w1": {State: PRMerged}}}, LaneMerged},
+		"open, CI passes": {State{Activities: act(StateCompleted, ReportDone), PRs: map[string]PR{"w1": {State: PROpen}}}, LaneNeedsYou},
+	} {
+		if got := tc.st.WorkerLaneState(w); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestViewWorkerHistory(t *testing.T) {
 	now := time.Now()
 	st := State{

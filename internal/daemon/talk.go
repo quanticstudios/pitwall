@@ -248,6 +248,9 @@ type mail struct {
 	// admit is, per pane, the release of the checkout lease the last
 	// prompt typed there holds until its agent works (holdCheckout).
 	admit map[string]func()
+	// handed is what replacePane took from a pane it removed, for the queue
+	// file until the state with the prompt that has it is saved.
+	handed map[string]savedQueue
 }
 
 func newMail() mail {
@@ -292,10 +295,9 @@ type letter struct {
 	// notify receives the delivery outcome for sendReport / send --wait.
 	notify       chan sendOutcome
 	waitDelivery bool
-	restored     bool   // loaded from disk after restart: needs a hook or InputReady
-	was          string // who it was sent to, "the previous engineer", once moveMail gave it to that agent's successor
-	miss         int    // consecutive non-busy ready() failures in deliver
-	retries      int    // retries on transient errInputFull before pasting
+	restored     bool // loaded from disk after restart: needs a hook or InputReady
+	miss         int  // consecutive non-busy ready() failures in deliver
+	retries      int  // retries on transient errInputFull before pasting
 }
 
 // send queues m for its pane's agent, which gets it when it next sits at
@@ -428,20 +430,18 @@ func (d *Daemon) finishSend(ctx context.Context, m proto.Send, notify chan sendO
 		defer t.Stop()
 		timeoutC = t.C
 	}
-	at := m.Pane // where the message waits now: moveMail can give it to another pane
 	detach := func() (beingTyped bool) {
 		d.mu.Lock()
-		defer d.mu.Unlock()
-		for pane, q := range d.mail.queue {
-			for i := range q {
-				if q[i].notify == notify {
-					q[i].notify, at = nil, pane
-				}
+		q := d.mail.queue[m.Pane]
+		for i := range q {
+			if q[i].notify == notify {
+				q[i].notify = nil
 			}
 		}
-		for _, ch := range d.mail.typing {
-			beingTyped = beingTyped || ch == notify
+		if d.mail.typing[m.Pane] == notify {
+			beingTyped = true
 		}
+		d.mu.Unlock()
 		return beingTyped
 	}
 	select {
@@ -463,7 +463,7 @@ func (d *Daemon) finishSend(ctx context.Context, m proto.Send, notify chan sendO
 		if beingTyped {
 			return proto.SendResult{Pane: m.Pane, TimedOut: m.Wait, Reason: "being typed"}, nil
 		}
-		return proto.SendResult{Pane: m.Pane, Queued: true, TimedOut: m.Wait, Reason: d.holdReason(at)}, nil
+		return proto.SendResult{Pane: m.Pane, Queued: true, TimedOut: m.Wait, Reason: d.holdReason(m.Pane)}, nil
 	case <-ctx.Done():
 		detach()
 		select {
@@ -731,7 +731,7 @@ func (d *Daemon) deliver(pane string) {
 		return
 	}
 	if why := d.handingOff(pane); why != "" {
-		// why: typed now, a message would go to the agent about to be replaced, or before its successor's own prompt.
+		// why: typed now, a message would go to the agent about to be replaced.
 		q := d.mail.queue[pane]
 		for i := range q {
 			if !q[i].waitDelivery && q[i].notify != nil {
@@ -880,6 +880,11 @@ func (d *Daemon) deliver(pane string) {
 		d.mu.Unlock()
 		return
 	}
+	if d.handingOff(pane) != "" { // why: the stage can end while the pane is read above
+		d.wake(pane, sendLook.get())
+		d.mu.Unlock()
+		return
+	}
 	q[i].miss = 0
 	l := q[i]
 	// why: Claude 2.1.330 drops a Return typed while --resume still loads, though its hooks already came, and the line stays in its box.
@@ -994,9 +999,6 @@ func (d *Daemon) deliver(pane string) {
 	if !l.plain {
 		text = d.header(l.from) + "\n" + text
 	}
-	if l.was != "" && !l.window { // the user's own words go in as they are
-		text = "[pitwall: sent to " + l.was + ", which you replaced before it arrived]\n" + text
-	}
 	// why: here, with the letter leaving the queue, so no state shows it in neither.
 	if l.seq > d.mail.delivered[pane] {
 		d.mail.delivered[pane] = l.seq
@@ -1063,7 +1065,6 @@ func (d *Daemon) deliver(pane string) {
 				d.changed()
 			} else {
 				d.fleetJournal.add(l.fleet, model.FleetDropped)
-				d.tellSender(l, pane, "its agent was closed or replaced")
 				notifyLetter(l.notify, sendOutcome{err: err})
 				l.notify = nil
 			}
@@ -1086,7 +1087,6 @@ func (d *Daemon) deliver(pane string) {
 			}
 		default:
 			d.fleetJournal.add(l.fleet, model.FleetDropped)
-			d.tellSender(l, pane, err.Error())
 			if l.phone != 0 {
 				d.notePhoneDropped(pane, l.phone)
 			}
@@ -1172,7 +1172,6 @@ func (d *Daemon) dropLetterErrLocked(pane string, i int, err error, event string
 	if l.from != "" && d.mail.sent[pane] > 0 {
 		d.mail.sent[pane]--
 	}
-	d.tellSender(l, pane, err.Error())
 	notifyLetter(l.notify, sendOutcome{err: err})
 	rem := len(d.mail.queue[pane])
 	d.emitEventLocked(web.ControlEvent{
@@ -1231,9 +1230,6 @@ func (d *Daemon) dropQueuedMail(pane, why string, keepChat bool) {
 	for _, l := range dropped {
 		if !d.closing {
 			d.fleetJournal.add(l.fleet, model.FleetDropped)
-		}
-		if l.was != "" { // the sender only knows the pane it was moved from
-			d.tellSender(l, pane, deliverErr.Error())
 		}
 		if l.notify != nil {
 			notifyLetter(l.notify, sendOutcome{err: deliverErr})

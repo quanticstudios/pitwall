@@ -19,10 +19,12 @@ type StageStep struct {
 	Hold       string     `json:",omitempty"` // why this stage's DONE did not hand off, such as HoldNoVerdict
 }
 
-// Holds of a reviewer stage that ended with DONE.
+// Holds of a stage that ended with DONE: a reviewer, or any for HoldNoPane.
 const (
 	HoldNoVerdict = "no verdict"           // its report has no readable SHIP or FIX
 	HoldNoAuthor  = "FIX, no stage to fix" // no stage before it wrote the code
+	HoldBlocked   = "BLOCKED: "            // and then why, once a held reviewer says that it is blocked
+	HoldNoPane    = "pane unknown"         // DONE came from another agent, and the pane pitwall started for it is gone or, after a restart, not known
 )
 
 // StageHold is why the active stage's DONE did not hand off, or "".
@@ -31,6 +33,16 @@ func (l Lane) StageHold() string {
 		return ""
 	}
 	return l.Stages[l.StageIndex].Hold
+}
+
+// HoldReason is StageHold for a line about the tab: the reviewer's own reason,
+// or the stage and its hold, as "reviewer (no verdict)". "" for no hold.
+func (l Lane) HoldReason() string {
+	hold := l.StageHold()
+	if why, ok := strings.CutPrefix(hold, HoldBlocked); ok || hold == "" {
+		return why
+	}
+	return l.CurrentStage() + " (" + hold + ")"
 }
 
 // StageSignOff holds the pending user sign-off for the active stage until a

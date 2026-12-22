@@ -52,6 +52,9 @@ func (d *Daemon) hasStageState() bool {
 }
 
 func (d *Daemon) stagePaneLocked(w model.Workspace) string {
+	if own := d.startedPane(w); own.ID != "" {
+		return own.ID
+	}
 	if paneID := d.agentPane(w); paneID != "" {
 		return paneID
 	}
@@ -144,8 +147,8 @@ func (d *Daemon) noteMergeVerdict(p model.Pane, reply string, status model.Repor
 // so stage DONE detection agrees with Activity.ReportStatus.
 // Callers hold d.mu.
 func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.ReportStatus, now time.Time) func() {
-	w := d.activeStage(p)
-	if w == nil {
+	w, lost := d.activeStage(p)
+	if w == nil || lost {
 		return nil
 	}
 	parsedStatus, line, _ := parseReport(reply)
@@ -166,7 +169,7 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 			isFix = true
 		}
 	}
-	report := d.wholeReport(w, p.ID, reply)
+	held := w.Lane.StageHold() != ""
 	stages := slices.Clone(w.Lane.Stages)
 	stages[fromIdx].Hold = ""
 	w.Lane.Stages = stages
@@ -181,10 +184,8 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	wsID, paneID := w.ID, p.ID
 	workDir := cmp.Or(w.Path, d.st.LivePath(*w))
 	ticket := d.st.Ticket(*w)
-	file := d.saveReport(p.ID, report)
-	// The state keeps a short copy; advanceStage reads the file.
-	shortReport := boundIn(report, maxStageReport, file)
-	summary := boundIn(logs.Redact(cmp.Or(reportText(reply), line)), maxStageReport, file)
+	summary := logs.Redact(cmp.Or(reportText(reply), line))
+	reply = logs.Redact(reply)
 
 	if d.stageAdvancing == nil {
 		d.stageAdvancing = map[string]bool{}
@@ -193,6 +194,7 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 
 	if !isFix && fleet.NeedsSignOff(curAgent, nextAgent) {
 		return func() {
+			report, file := d.keepReport(paneID, reply, held)
 			spec := fleet.ExtractDesignSpec(report, workDir, ticket)
 			images := fleet.ExtractDesignImages(report, workDir)
 			d.mu.Lock()
@@ -205,8 +207,8 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 			so := &model.StageSignOff{
 				NextAgent: nextAgent,
 				Spec:      spec,
-				Summary:   summary,
-				Report:    shortReport,
+				Summary:   boundIn(summary, maxStageReport, file),
+				Report:    boundIn(report, maxStageReport, file),
 				Images:    images,
 				OpenedAt:  now,
 			}
@@ -223,12 +225,13 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	w.Lane.PendingAdvance = &model.StageAdvance{
 		FromIndex:   fromIdx,
 		TargetIndex: targetIdx,
-		Report:      shortReport,
+		Report:      bound(reply, maxStageReport), // the state's short copy: advanceStage reads the file
 		Fix:         isFix,
 	}
 	d.changed()
 	return func() {
 		d.worktreeJobs.Go(func() {
+			report, _ := d.keepReport(paneID, reply, held)
 			if err := d.advanceStage(d.stageCtx(), wsID, paneID, fromIdx, targetIdx, "", report, false, isFix); err != nil {
 				log.Printf("fleet: tab %s: stage hand-off to %s: %v", wsID, nextAgent, err)
 			}
@@ -236,37 +239,46 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	}
 }
 
-// wholeReport is reply, the turn stage pane ended with, redacted, after the
-// report it had already given when it ended without a verdict: the findings
-// are there. Callers hold d.mu.
-func (d *Daemon) wholeReport(w *model.Workspace, pane, reply string) string {
-	reply = logs.Redact(reply)
-	if w.Lane.StageHold() != "" {
-		if earlier, _ := d.savedReport(pane); earlier != "" {
-			return earlier + "\n\n" + reply
-		}
-	}
-	return reply
-}
-
 // holdStage keeps a reviewer stage that ended its turn with DONE and reply
 // where it is when that says neither SHIP nor FIX, or asks for a fix no
-// earlier stage can make: neither counts as a pass. held is why, "" when the
-// stage may go on. tell, for after d.mu, tells the worker's parent, once per
-// run of the stage. Callers hold d.mu.
+// earlier stage can make: neither counts as a pass. It keeps any stage when
+// pitwall cannot tell that the DONE is the stage's own. held is why, "" when the
+// stage may go on. tell, for after d.mu, keeps the report and tells the
+// worker's parent, once per hold. A held stage that says BLOCKED has its own
+// reason as the hold from then on. Callers hold d.mu.
 func (d *Daemon) holdStage(p model.Pane, reply string, status model.ReportStatus) (held string, tell func()) {
-	w := d.activeStage(p)
-	if w == nil || status != model.ReportDone || w.Lane.CurrentStage() != "reviewer" {
+	w, lost := d.activeStage(p)
+	if w == nil || !lost && w.Lane.CurrentStage() != "reviewer" {
 		return "", nil
 	}
-	idx := w.Lane.StageIndex
+	if status == "" { // as onStageReplyLocked
+		status, _, _ = parseReport(reply)
+	}
+	idx, was := w.Lane.StageIndex, w.Lane.StageHold()
+	setHold := func(hold string) {
+		stages := slices.Clone(w.Lane.Stages)
+		stages[idx].Hold = hold
+		w.Lane.Stages = stages
+		d.changed()
+	}
+	if status == model.ReportBlocked && was != "" && !lost {
+		_, why, _ := parseReport(reply)
+		setHold(model.HoldBlocked + logs.Redact(cmp.Or(why, "it gave no reason")))
+	}
+	if status != model.ReportDone {
+		return "", nil
+	}
 	hold, ask := "", ""
-	switch fleet.ParseReviewVerdict(reply) {
-	case "":
+	switch verdict := fleet.ParseReviewVerdict(reply); {
+	case lost:
+		hold = model.HoldNoPane
+		held = "The pane that pitwall started for this stage is gone or, after a restart, not known, so this DONE does not count."
+		ask = "Check the work, then respawn the stage with Respawn as in the fleet view, or send it back with pitwall fleet fix."
+	case verdict == "":
 		hold = model.HoldNoVerdict
 		held = "The review has no readable verdict, so it does not count as SHIP."
 		ask = `Ask for one with pitwall send: a line "Verdict: SHIP" or "Verdict: FIX" alone, then DONE.`
-	case "FIX":
+	case verdict == "FIX":
 		if fleet.StageAuthorIndex(w.Lane, idx-1) < 0 && idx+1 < len(w.Lane.Stages) {
 			hold = model.HoldNoAuthor
 			held = "The review asks for a fix, and no earlier stage can make it."
@@ -276,25 +288,23 @@ func (d *Daemon) holdStage(p model.Pane, reply string, status model.ReportStatus
 	if hold == "" {
 		return "", nil
 	}
-	file := d.saveReport(p.ID, d.wholeReport(w, p.ID, reply))
-	stages := slices.Clone(w.Lane.Stages)
-	told := stages[idx].Hold != ""
-	stages[idx].Hold = hold
-	w.Lane.Stages = stages
-	d.changed()
-	parent := d.workspace(w.Parent)
-	if told || parent == nil || w.RemoteParent {
-		return held, nil
+	setHold(hold)
+	to := "" // a chat parent gets the report card
+	if parent := d.workspace(w.Parent); was != hold && parent != nil && !w.RemoteParent {
+		to = d.agentPane(*parent)
 	}
-	to := d.agentPane(*parent)
-	if to == "" {
-		return held, nil // a chat parent gets the report card
+	text := fmt.Sprintf("pitwall: worker %s stopped at its %s. %s Read it with pitwall read @%s", d.workerName(*w, p.ID), w.Lane.CurrentStage(), held, p.ID)
+	reply = logs.Redact(reply)
+	return held, func() {
+		_, file := d.keepReport(p.ID, reply, was != "")
+		if to == "" {
+			return
+		}
+		if file != "" {
+			text += " or in " + file
+		}
+		d.sendNotes([]note{{pane: to, text: text + ". " + ask, kind: model.FleetEscalation}})
 	}
-	text := fmt.Sprintf("pitwall: worker %s stopped at its reviewer. %s Read it with pitwall read @%s", d.workerName(*w, p.ID), held, p.ID)
-	if file != "" {
-		text += " or in " + file
-	}
-	return held, func() { d.sendNotes([]note{{pane: to, text: text + ". " + ask, kind: model.FleetEscalation}}) }
 }
 
 // openStageSignOffLocked opens the daemon-owned sign-off form over w's tab.
@@ -601,6 +611,11 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 	cooldowns := cloneCooldowns(d.routing.cooldowns)
 	stSnap := d.snapshot()
 	key := prKey(workDir, w.Branch)
+	mailRoom := 0 // what the waiting messages need of a Windows command line
+	if argvLimit > 0 {
+		block, _, _ := d.withMail(oldPane, fromAgent, []string{""})
+		mailRoom = min(windowsArgv(block), argvLimit/4)
+	}
 	d.mu.Unlock()
 
 	if len(limits) == 0 && d.o.Limits != nil {
@@ -636,55 +651,73 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		sctx, cancel := context.WithTimeout(ctx, stageStatWait)
 		stat, _ = d.o.DiffStat(sctx, workDir)
 		cancel()
+		stat = bound(fixText(stat), maxFixStat)
 	}
 	effectiveSpec := cmp.Or(specPath, existingSpec)
 	saved, reportFile := d.savedReport(oldPane)
-	lastReport = cmp.Or(saved, lastReport)
+	short, _, _ := strings.Cut(lastReport, "\n[pitwall cut the last ")
+	switch {
+	case saved == "":
+		reportFile = ""
+	case strings.Contains(saved, strings.TrimSpace(short)):
+		lastReport = saved
+	default: // why: pitwall stopped before it saved this turn's report, and now resumes the hand-off
+		lastReport, reportFile = d.keepReport(oldPane, lastReport, true)
+	}
 
 	laneName := lane.Name
 	if slices.Contains(config.LaneNames, nextAg.Lane) {
 		laneName = nextAg.Lane
 	}
-	var pa *preparedAgent
-	var nw proto.NewWorkspace
-	prepare := func(limit int) error {
+	brief := func(limit int) string {
 		report := boundIn(lastReport, limit, reportFile)
-		taskBrief := fleet.StageHandoffBrief(fromAgent, nextAgent, effectiveSpec, report, stat, signedOff)
 		if isFix {
-			taskBrief = fleet.StageFixBrief(fromAgent, nextAgent, effectiveSpec, report, stat)
+			return fleet.StageFixBrief(fromAgent, nextAgent, effectiveSpec, report, stat)
 		}
-		pa = &preparedAgent{
-			agent:        nextAg,
-			roster:       agents,
-			settings:     s,
-			preset:       preset,
-			model:        modelID,
-			args:         slices.Clone(args),
-			cli:          agent.Identify("", preset.Agent),
-			lane:         laneName,
-			contract:     contract,
-			reason:       reason,
-			hasNextStage: targetIdx >= 0 && targetIdx+1 < len(lane.Stages),
-		}
-		nw = proto.NewWorkspace{
-			LaneBrief: taskBrief,
-			Guard:     guarded || s.GuardWorkers && parentID != "",
-			Env:       slices.Clone(profEnv),
-			Local:     lane.Local,
-		}
-		if secrets || s.GuardSecrets && parentID != "" {
-			nw.Env = guard.WithSecrets(nw.Env)
-		}
-		return d.finalizeNamedAgent(pa, workDir, &nw)
+		return fleet.StageHandoffBrief(fromAgent, nextAgent, effectiveSpec, report, stat, signedOff)
 	}
-	limit := min(maxStagePrompt, len(lastReport))
-	err = prepare(limit)
-	for err == nil && argvLimit > 0 && windowsArgv(nw.Cmd) > argvLimit && limit > 500 {
-		limit /= 2
-		err = prepare(limit)
+	pa := &preparedAgent{
+		agent:        nextAg,
+		roster:       agents,
+		settings:     s,
+		preset:       preset,
+		model:        modelID,
+		args:         args,
+		cli:          agent.Identify("", preset.Agent),
+		lane:         laneName,
+		contract:     contract,
+		reason:       reason,
+		hasNextStage: targetIdx >= 0 && targetIdx+1 < len(lane.Stages),
 	}
-	if err != nil {
+	text := brief(maxStagePrompt)
+	nw := proto.NewWorkspace{
+		LaneBrief: text,
+		Guard:     guarded || s.GuardWorkers && parentID != "",
+		Env:       profEnv,
+		Local:     lane.Local,
+	}
+	if secrets || s.GuardSecrets && parentID != "" {
+		nw.Env = guard.WithSecrets(nw.Env)
+	}
+	if err := d.finalizeNamedAgent(pa, workDir, &nw); err != nil {
 		return fail(err)
+	}
+	if over := windowsArgv(nw.Cmd) - argvLimit; argvLimit > 0 && over+mailRoom > 0 {
+		fit := func(units int) string {
+			for limit := maxStagePrompt; limit > 0; limit /= 2 {
+				if s := brief(limit); windowsArgv([]string{s}) <= units {
+					return s
+				}
+			}
+			return ""
+		}
+		units := windowsArgv([]string{text}) - over
+		shorter := cmp.Or(fit(units-mailRoom), fit(units))
+		if shorter == "" {
+			return fail(fmt.Errorf("the prompt is too long for a Windows command line by %d characters, even with the report cut: shorten the fleet contract or the role's brief and skills", over))
+		}
+		last := len(nw.Cmd) - 1
+		nw.Cmd[last] = strings.Replace(nw.Cmd[last], text, shorter, 1)
 	}
 
 	d.mu.Lock()
@@ -699,11 +732,12 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		return fail(fmt.Errorf("pane %s is in no tab", oldPane))
 	}
 	id := newID()
-	if err := d.start(id, nw.Cmd, w.Path, w.Ports, nw.Env); err != nil {
+	cmd, in, out := d.withMail(oldPane, fromAgent, nw.Cmd)
+	if err := d.start(id, cmd, w.Path, w.Ports, nw.Env); err != nil {
 		d.mu.Unlock()
 		return fail(err)
 	}
-	p := paneRecord(id, w.ID, w.Path, nw.Cmd, nw.Env)
+	p := paneRecord(id, w.ID, w.Path, cmd, nw.Env)
 	d.st.Panes = append(d.st.Panes, p)
 
 	handoffNote := fmt.Sprintf("Hand-off: %s → %s (%s)", fromAgent, nextAg.Name, preset.Name)
@@ -729,8 +763,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 	l := w.Lane
 	w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, oldPane, id, layout.Horizontal)
 	d.keepStageReply(wsID, oldPane, lastReport)
-	d.moveMail(oldPane, id, fromAgent)
-	closing := d.removePane(oldPane)
+	closing, done := d.replacePane(oldPane, id, in, out)
 	if w = d.workspace(wsID); w != nil {
 		now := time.Now()
 		stages := slices.Clone(l.Stages)
@@ -790,6 +823,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 	delete(d.prs.red, key)
 	d.changed()
 	d.mu.Unlock()
+	done()
 	closeAll(closing)
 	log.Printf("fleet: tab %s: stage %s -> %s (%s) in place of pane %s", wsID, fromAgent, nextAg.Name, preset.Name, oldPane)
 	return nil

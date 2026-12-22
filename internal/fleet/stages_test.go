@@ -224,6 +224,10 @@ func TestParseReviewVerdictStrict(t *testing.T) {
 		{"CRLF", "Verdict: FIX, two findings\r\nDONE\r\n", "FIX"},
 
 		{"both words", "Verdict: SHIP or FIX\nDONE", ""},
+		{"both words, capitals", "Verdict: SHIP OR FIX\nDONE", ""},
+		{"indented fence", "Example:\n\n    ```\n\nVerdict: FIX\nDONE", "FIX"},
+		{"tab-indented fence", "Example:\n\n\t```\n\nVerdict: FIX\nDONE", "FIX"},
+		{"fence with an indented mark in it", "```\n    ```\nVerdict: FIX\n```\nDONE", ""},
 		{"both with slash", "Verdict: SHIP / FIX\nDONE", ""},
 		{"both with pipe", "Verdict: SHIP|FIX\nDONE", ""},
 		{"longer word", "Verdict: FIXED\nDONE", ""},

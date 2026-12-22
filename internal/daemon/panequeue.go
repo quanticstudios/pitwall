@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -575,7 +576,6 @@ type savedMail struct {
 	Plain  bool                `json:"plain,omitempty"`
 	Notice string              `json:"notice,omitempty"`
 	Owner  model.Provider      `json:"owner,omitempty"`
-	Was    string              `json:"was,omitempty"` // letter.was
 	Fleet  *model.FleetMessage `json:"fleet,omitempty"`
 }
 
@@ -619,6 +619,15 @@ func loadRows(rows []savedRow) []chatRow {
 // queuesJSON is every pane's chat queue and queued mail as Options.Queues keeps
 // it, and its generation. Callers hold d.mu.
 func (d *Daemon) queuesJSON() ([]byte, uint64) {
+	all := d.savedQueues()
+	maps.Copy(all, d.mail.handed)
+	b, _ := json.MarshalIndent(all, "", "  ")
+	d.queueGen++
+	return append(b, '\n'), d.queueGen
+}
+
+// savedQueues is every pane's queue as queuesJSON keeps it. Callers hold d.mu.
+func (d *Daemon) savedQueues() map[string]savedQueue {
 	all := map[string]savedQueue{}
 	for pane, q := range d.mail.chat {
 		if len(q.rows)+len(q.sending) == 0 {
@@ -630,7 +639,7 @@ func (d *Daemon) queuesJSON() ([]byte, uint64) {
 		var mail []savedMail
 		for _, l := range q {
 			if persistableMail(l) {
-				m := savedMail{From: l.from, Text: l.text, Plain: l.plain, Notice: l.notice, Owner: l.owner, Was: l.was}
+				m := savedMail{From: l.from, Text: l.text, Plain: l.plain, Notice: l.notice, Owner: l.owner}
 				if fm := l.fleet; fm.ID != "" {
 					fm.Excerpt = "" // Text already holds what the daemon will type.
 					fm.State = model.FleetQueued
@@ -646,9 +655,7 @@ func (d *Daemon) queuesJSON() ([]byte, uint64) {
 		sq.Mail = mail
 		all[pane] = sq
 	}
-	b, _ := json.MarshalIndent(all, "", "  ")
-	d.queueGen++
-	return append(b, '\n'), d.queueGen
+	return all
 }
 
 // queuesChanged saves the queues soon. Callers hold d.mu.
@@ -722,7 +729,7 @@ func (d *Daemon) loadQueuesMode(handoff bool) {
 		pi := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == pane })
 		if pi < 0 {
 			if len(s.Mail) > 0 {
-				d.dropSavedFleetMail(pane, "its pane was gone after pitwall restarted", s.Mail)
+				d.dropSavedFleetMail(s.Mail)
 				dropped += len(s.Mail)
 				log.Printf("pane %s: dropped %d queued message(s) after restart (pane closed)", pane, len(s.Mail))
 			}
@@ -745,16 +752,16 @@ func (d *Daemon) loadQueuesMode(handoff bool) {
 				keep = !sp.Exited && sp.Provider != "" && sp.Provider != model.ProviderTerminal
 			}
 			if w := d.workspace(sp.WorkspaceID); w != nil && w.Lane.PendingAdvance != nil && d.stagePaneLocked(*w) == pane {
-				keep = true // the hand-off resumes, and the next stage gets them
+				keep = true // the hand-off resumes, and the next stage's prompt gets them
 			}
 			if !keep {
-				d.dropSavedFleetMail(pane, "its agent did not resume after pitwall restarted", s.Mail)
+				d.dropSavedFleetMail(s.Mail)
 				dropped += len(s.Mail)
 				log.Printf("pane %s: dropped %d queued message(s) after restart (agent did not resume)", pane, len(s.Mail))
 				continue
 			}
 			for _, m := range s.Mail {
-				l := letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner, was: m.Was, restored: !handoff}
+				l := letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner, restored: !handoff}
 				if d.fleetJournal.path != "" {
 					l.fleet = m.fleetMessage()
 					if l.fleet.ID != "" {
@@ -774,14 +781,11 @@ func (d *Daemon) loadQueuesMode(handoff bool) {
 	}
 }
 
-// dropSavedFleetMail records that mail for pane was dropped and tells its
-// senders why. Callers hold d.mu.
-func (d *Daemon) dropSavedFleetMail(pane, why string, mail []savedMail) {
-	for _, m := range mail {
-		if d.fleetJournal.path != "" {
+func (d *Daemon) dropSavedFleetMail(mail []savedMail) {
+	if d.fleetJournal.path != "" {
+		for _, m := range mail {
 			d.fleetJournal.add(m.fleetMessage(), model.FleetDropped)
 		}
-		d.tellSender(letter{from: m.From, text: m.Text}, pane, why)
 	}
 }
 

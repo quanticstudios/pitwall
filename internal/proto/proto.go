@@ -416,7 +416,7 @@ const Version = 18
 // Level 158 added MergeWhenGreen and model.Workspace.AutoMerge
 // (MergeWhenGreenLevel, ENG-4031).
 //
-// Level 159 added model.StageStep.Hold (ENG-4044): why a reviewer's DONE did
+// Level 159 added model.StageStep.Hold (ENG-4044): why a stage's DONE did
 // not hand off. An older peer drops it and still shows the tab as needing the
 // user, from its Activity.ReportStatus.
 const Level = 159

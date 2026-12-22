@@ -1104,8 +1104,7 @@ func TestMergeWhenGreenSplitVerdict(t *testing.T) {
 }
 
 // TestMergeWhenGreenRestartedReviewer: after a restart the daemon no longer
-// knows the reviewer's pane, so no SHIP releases the hold, not even once the
-// chain ended.
+// knows the reviewer's pane, so no SHIP ends the stage or releases the hold.
 func TestMergeWhenGreenRestartedReviewer(t *testing.T) {
 	h, turn, restart := stageHub(t, "engineer")
 	turn("Added cache.\nDONE", 1)
@@ -1113,9 +1112,16 @@ func TestMergeWhenGreenRestartedReviewer(t *testing.T) {
 	turn("Added mutex.\nDONE", 1)
 	restart()
 	for range 2 {
-		turn("SHIP\nDONE", 2)
+		turn("SHIP\nDONE", 1)
 		h.wantWhy("SHIP after a restart", sentBack)
 	}
+
+	// Its FIX still holds the merge, although the stage itself is held.
+	h, turn, restart = stageHub(t, "engineer")
+	turn("Added cache.\nDONE", 1)
+	restart()
+	turn("FIX: 1 finding\nDONE", 1)
+	h.wantWhy("FIX after a restart", sentBack)
 }
 
 // TestMergeWhenGreenReviewerAlone: a FIX with no author stage to go back to

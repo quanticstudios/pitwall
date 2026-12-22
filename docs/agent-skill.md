@@ -167,11 +167,10 @@ address. The `@` address keeps working if tabs are renumbered. A pane
 cannot send to itself, and the agent must report through hooks, as for
 `prompt`. Queued messages are saved to disk and survive a daemon restart or
 handoff when the pane's agent resumes; if the pane or agent did not resume,
-pitwall logs it, shows a notice and tells the pane that sent it. When a
-worker's next stage, a fix round or a respawn replaces the agent, its queued
-messages move to the new one and go in after its first turn, under a line that
-says who they were for. If that agent ends before then, pitwall sends the
-sender a line that the message was not delivered. Closing a pane, exiting a held pane, or an
+pitwall logs it and shows a notice. When a worker's next stage, a fix round or a
+respawn replaces the agent, its queued messages go at the end of the new one's
+first prompt, each with who sent it. When one does not fit there, pitwall sends
+its sender a line that it was not delivered. Closing a pane, exiting a held pane, or an
 agent exiting back to a shell drops its queued messages loudly: `--wait`
 senders get an error, pitwall logs it, shows a notice, and emits
 `queued.dropped`. `queued` in `ls --json` counts a pane's messages not yet
@@ -321,7 +320,9 @@ a last line `DONE` or `BLOCKED: <why>`:
 | neither, again   | counts it finished but unverified: `#N <name> no-done-line`                           |
 
 A reviewer stage that ends with `DONE` and no readable verdict ends the wait
-with 2, with or without `--done-line`: `#N <name> blocked: reviewer (no verdict)`.
+with 2, with or without `--done-line`: `#N <name> blocked: reviewer (no verdict)`,
+or with the reviewer's own reason once it ends with `BLOCKED: <why>`. A wait on
+that one tab, `pitwall wait #N --until done`, exits 2 too.
 
 The nudge goes through `send`, from your pane:
 
@@ -734,7 +735,10 @@ A reviewer stage puts `Verdict: SHIP` or `Verdict: FIX` on a line of its own.
 Without one the chain stops there: `stage_chain` reads `reviewer ● (no verdict)`,
 the tab needs you, and pitwall sends you one line. Read the review, then ask
 the reviewer for the verdict line with `pitwall send`. Never treat the missing
-verdict as SHIP. When a prompt cuts a stage's report, it names the file that
+verdict as SHIP. `engineer ● (pane unknown)` means that a daemon restart, or a
+closed pane, left pitwall unable to tell which pane runs the stage, so a `DONE`
+there does not count. Check that work, then send it back with
+`pitwall fleet fix`, or tell the user to respawn it. When a prompt cuts a stage's report, it names the file that
 has all of it.
 
 ### Workers on another machine

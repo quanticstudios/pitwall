@@ -101,6 +101,7 @@ func TestLocalOnlyPrompts(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = newDaemonFromSavedState(t, path, &s, clis, senv)
+	respawn() // why: after a restart only a respawn tells which pane may end the stage
 	w, _ := workspaceByName(snapshot(d), "chain")
 	sendStopHook(t, d, d.agentPane(w), fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model)), "Built.\nDONE")
 	waitWorkspaceStage(t, d, "chain", 1)

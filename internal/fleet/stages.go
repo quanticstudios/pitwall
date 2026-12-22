@@ -153,15 +153,19 @@ func ParseReviewVerdict(report string) string {
 	verdict, fence := "", ""
 	for line := range strings.SplitSeq(report, "\n") {
 		trimmed := strings.TrimSpace(line)
-		mark := fenceMark(trimmed)
+		indented := strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") // code, not a fence
+		mark := ""
+		if !indented {
+			mark = fenceMark(trimmed)
+		}
 		switch {
 		case fence != "":
-			if strings.HasPrefix(mark, fence) && mark == trimmed {
+			if mark != "" && strings.HasPrefix(mark, fence) && mark == trimmed {
 				fence = ""
 			}
 		case mark != "" && !(mark[0] == '`' && strings.Contains(trimmed[len(mark):], "`")): // else ```code``` on one line
 			fence = mark
-		case strings.HasPrefix(line, "    "), strings.HasPrefix(line, "\t"): // an indented code block
+		case indented:
 		default:
 			verdict = cmp.Or(matchVerdictLine(trimmed), verdict)
 		}
@@ -186,7 +190,7 @@ var (
 	// ends it. "FIX the typo", "FIX.md" and "FIX-level" are prose.
 	verdictTailRe = regexp.MustCompile("^(?:[.!]*[*_`\\s]*$|:|[.,;!]+[*_`]*\\s|\\s*[—–(]|\\s+-)")
 	// verdictBothRe is a line that names both words, as instructions do.
-	verdictBothRe = regexp.MustCompile("^\\s*(?:or\\b|[/|])")
+	verdictBothRe = regexp.MustCompile("^\\s*(?:(?i:or)\\b|[/|])")
 )
 
 func matchVerdictLine(line string) string {

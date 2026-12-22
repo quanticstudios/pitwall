@@ -2770,8 +2770,8 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 				next.ReportStatus, next.Detail = model.ReportBlocked, held
 			}
 		}
-		if kept {
-			d.noteReport(*p, msg, held, now)
+		if kept || held != "" {
+			d.noteReport(*p, reply, held, now)
 		}
 		if next.State == model.StateCompleted && (bgEnded || msg != "") {
 			d.relayReview(p.ID)

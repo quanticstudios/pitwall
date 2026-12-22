@@ -2,21 +2,27 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/pane"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/skills"
 	"github.com/quanticstudios/pitwall/internal/store"
+	"github.com/quanticstudios/pitwall/internal/vt"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
@@ -56,6 +62,15 @@ func shortSends(t *testing.T, d *Daemon) {
 		sendLook.set(look)
 		d.sendMu.Unlock()
 	})
+}
+
+// holdSends keeps messages queued until release, or a failed test's end, whose
+// cleanup needs the lock.
+func holdSends(t *testing.T, d *Daemon) (release func()) {
+	d.sendMu.Lock()
+	release = sync.OnceFunc(d.sendMu.Unlock)
+	t.Cleanup(release)
+	return release
 }
 
 func worker(t *testing.T, d *Daemon) (w model.Workspace, pane string, prov model.Provider) {
@@ -119,7 +134,7 @@ func TestStageVerdictWithText(t *testing.T) {
 // verdict goes on with the findings it gave before.
 func TestStageNoVerdict(t *testing.T) {
 	d, _, s, senv := chainDaemon(t)
-	d.sendMu.Lock() // hold delivery: the notes stay queued to read
+	release := holdSends(t, d) // hold delivery: the notes stay queued to read
 	stageDone(t, d, "Added cache.\nDONE", 1)
 	check := func(d *Daemon) {
 		t.Helper()
@@ -147,7 +162,7 @@ func TestStageNoVerdict(t *testing.T) {
 	if n := len(queueOf(d, "po")); n != 1 {
 		t.Fatalf("told %d times", n)
 	}
-	d.sendMu.Unlock()
+	release()
 
 	path := filepath.Join(t.TempDir(), "state.json")
 	st = snapshot(d)
@@ -162,6 +177,7 @@ func TestStageNoVerdict(t *testing.T) {
 	if w, _ := workspaceByName(snapshot(d2), "eng"); w.Lane.StageHold() != model.HoldNoVerdict {
 		t.Fatalf("after a restart: %+v", w.Lane)
 	}
+	knowStagePane(d2, "eng")
 	w := stageDone(t, d2, "Verdict: FIX\nDONE", 0)
 	d2.mu.Lock()
 	i := slices.IndexFunc(d2.st.Panes, func(p model.Pane) bool { return p.ID == d2.agentPane(w) || p.ID == w.Lane.Stages[0].Pane })
@@ -191,13 +207,57 @@ func TestStageNoVerdictInBackground(t *testing.T) {
 	}
 }
 
+// TestStageHeldBySubagentStop: the hold that a SubagentStop brings replaces
+// the DONE card the turn already posted.
+func TestStageHeldBySubagentStop(t *testing.T) {
+	d, _, _, _ := chainDaemon(t)
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	stageDone(t, d, "Added cache.\nDONE", 1)
+	_, rev, _ := worker(t, d)
+	claudeHook(t, d, rev, `{"hook_event_name":"UserPromptSubmit","session_id":"r","prompt":"x"}`)
+	claudeHook(t, d, rev, `{"hook_event_name":"Stop","session_id":"r","last_assistant_message":"Looks fine.\nDONE","background_tasks":[{"type":"subagent","status":"running","id":"s1"}]}`)
+	cards := len(snapshot(d).Reports["po"])
+	claudeHook(t, d, rev, `{"hook_event_name":"SubagentStop","session_id":"r","background_tasks":[]}`)
+	w, _, _ := worker(t, d)
+	got := snapshot(d).Reports["po"]
+	if w.Lane.StageHold() != model.HoldNoVerdict || len(got) != cards || got[len(got)-1].Pane != rev || got[len(got)-1].Status != model.ReportBlocked || !strings.Contains(got[len(got)-1].Line, "no readable verdict") {
+		t.Fatalf("hold %q, cards %+v", w.Lane.StageHold(), got)
+	}
+}
+
+// TestStageHoldChanges: a held reviewer that is blocked says why in place of
+// the missing verdict, and a different hold is told again.
+func TestStageHoldChanges(t *testing.T) {
+	d, _, _, _ := chainDaemon(t)
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	d.mu.Lock()
+	for i := range d.st.Workspaces {
+		if w := &d.st.Workspaces[i]; w.Name == "eng" {
+			w.Lane.Stages = []model.StageStep{{Agent: "reviewer", Pane: d.agentPane(*w)}, {Agent: "qa"}}
+		}
+	}
+	d.mu.Unlock()
+	stageDone(t, d, "Looks odd.\nDONE", 0)
+	if w := stageDone(t, d, "BLOCKED: no access to the logs", 0); w.Lane.HoldReason() != "no access to the logs" {
+		t.Fatalf("hold %q", w.Lane.StageHold())
+	}
+	if w := stageDone(t, d, "Verdict: FIX\nDONE", 0); w.Lane.StageHold() != model.HoldNoAuthor {
+		t.Fatalf("hold %q", w.Lane.StageHold())
+	}
+	if got := queueOf(d, "po"); len(got) != 2 || !strings.Contains(got[1], "no earlier stage can make it") {
+		t.Fatalf("told %q", got)
+	}
+}
+
 // TestStageFixWithoutAuthor: a FIX no stage can take does not go on to qa.
 func TestStageFixWithoutAuthor(t *testing.T) {
 	d, _, _, _ := chainDaemon(t)
 	d.mu.Lock()
 	for i := range d.st.Workspaces {
 		if w := &d.st.Workspaces[i]; w.Name == "eng" {
-			w.Lane.Stages = []model.StageStep{{Agent: "reviewer"}, {Agent: "qa"}}
+			w.Lane.Stages = []model.StageStep{{Agent: "reviewer", Pane: d.agentPane(*w)}, {Agent: "qa"}}
 		}
 	}
 	d.mu.Unlock()
@@ -248,6 +308,34 @@ func TestStageReportWindowsArgv(t *testing.T) {
 	}
 }
 
+// TestStageTooLongForWindows: a prompt that stays too long with its report cut
+// fails the hand-off and says so, and a long diff stat is cut.
+func TestStageTooLongForWindows(t *testing.T) {
+	old := argvLimit
+	t.Cleanup(func() { argvLimit = old })
+	d, f, _, _ := chainDaemon(t)
+	d.o.DiffStat = func(context.Context, string) (string, error) { return strings.Repeat("a.go +1 -1\n", 5000), nil }
+	argvLimit = 300
+	if w := stageDone(t, d, "Added cache.\nDONE", 0); w.Lane.PendingAdvance != nil || !strings.Contains(snapshot(d).Notice, "too long for a Windows command line") {
+		t.Fatalf("lane %+v, notice %q", w.Lane, snapshot(d).Notice)
+	}
+	argvLimit = old
+	stageDone(t, d, "Added cache.\nDONE", 1)
+	if p := sentPrompt(f); strings.Count(p, "a.go +1 -1") > maxFixStat/11+1 || !strings.Contains(p, "[pitwall cut the last ") {
+		t.Fatalf("a prompt of %d bytes", len(p))
+	}
+}
+
+// TestStageReportAfterCrash: a hand-off resumed before its report was saved
+// keeps the turn's own words, with an earlier turn's report before them.
+func TestStageReportAfterCrash(t *testing.T) {
+	d, f, _, _ := chainDaemon(t)
+	w, eng, _ := worker(t, d)
+	d.saveReport(eng, "An earlier turn.")
+	must(t, d.advanceStage(t.Context(), w.ID, eng, 0, 1, "", "The last turn.\nDONE", false, false))
+	inOrder(t, sentPrompt(f), "An earlier turn.", "The last turn.")
+}
+
 // TestStageSignOffLongReport: the sign-off form's short copy is not what the
 // frontend gets.
 func TestStageSignOffLongReport(t *testing.T) {
@@ -255,7 +343,7 @@ func TestStageSignOffLongReport(t *testing.T) {
 	d.mu.Lock()
 	for i := range d.st.Workspaces {
 		if w := &d.st.Workspaces[i]; w.Name == "eng" {
-			w.Lane.Stages = []model.StageStep{{Agent: "designer"}, {Agent: "frontend"}}
+			w.Lane.Stages = []model.StageStep{{Agent: "designer", Pane: d.agentPane(*w)}, {Agent: "frontend"}}
 		}
 	}
 	d.mu.Unlock()
@@ -277,15 +365,17 @@ func (d *Daemon) stagePane(w model.Workspace) string {
 	return d.stagePaneLocked(w)
 }
 
-// TestStageMovesQueuedMessages: what waits for a stage's turn to end goes to
-// the stage that replaces it, once that one's first turn is over.
-func TestStageMovesQueuedMessages(t *testing.T) {
-	d, f, _, _ := chainDaemon(t)
+// queueSome puts one message of each kind in the queue of the worker's pane,
+// mid-turn, and returns the channel of the script's send --wait.
+func queueSome(t *testing.T, d *Daemon) chan error {
+	t.Helper()
 	_, eng, prov := worker(t, d)
 	must(t, d.agentEvent(t.Context(), proto.AgentEvent{Pane: eng, Provider: prov, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"sess-` + eng + `","prompt":"work"}`)}))
 	must(t, d.send(proto.Send{Pane: eng, From: "po", Text: "Also cover the empty cache."}))
 	d.mu.Lock()
-	d.chatEnqueue(eng, session.QueuedInput{ID: "row", Text: "And the full one."}, letter{text: "And the full one.", plain: true, window: true, owner: prov})
+	d.chatEnqueue(eng, session.QueuedInput{ID: "row", Text: "And the full one."}, letter{text: "And the full one.", quoted: []string{"a quoted file"}, plain: true, window: true, owner: prov})
+	d.chatEnqueue(eng, session.QueuedInput{ID: "failed", Text: "It failed once.", Error: "not sent"}, letter{text: "It failed once.", plain: true, window: true, owner: prov})
+	d.mail.queue[eng] = append(d.mail.queue[eng], letter{text: "From my phone.", plain: true, phone: 7, owner: prov}, letter{text: restartLine, plain: true})
 	d.mu.Unlock()
 	waited := make(chan error, 1)
 	go func() {
@@ -295,55 +385,158 @@ func TestStageMovesQueuedMessages(t *testing.T) {
 		}
 		waited <- err
 	}()
-	for len(queueOf(d, eng)) < 3 {
+	for !slices.Contains(queueOf(d, eng), "A script waits.") {
 		time.Sleep(time.Millisecond)
 	}
+	return waited
+}
+
+// TestStageQueuedMessages: what waits for a stage goes at the end of the next
+// one's first prompt, each with who sent it, and into neither pane.
+func TestStageQueuedMessages(t *testing.T) {
+	d, f, _, _ := chainDaemon(t)
+	release := holdSends(t, d) // why: a phone message would steer the turn that still runs
+	waited := queueSome(t, d)
 	before := len(f.panes)
 	stageDone(t, d, "Added cache.\nDONE", 1)
-	w, rev, revProv := worker(t, d)
-	time.Sleep(30 * time.Millisecond)
-	p := f.panes[before]
-	if got := queueOf(d, rev); len(got) != 3 || p.got() != "" || f.panes[before-1].got() != "" {
-		t.Fatalf("queued %q, typed %q", got, p.got())
-	}
-	if n := snapshot(d).Notice; strings.Contains(n, "Dropped") {
-		t.Fatalf("notice %q", n)
-	}
-	// Its own first turn starts and ends: then they go in, one a turn.
-	turn := func() {
-		must(t, d.agentEvent(t.Context(), proto.AgentEvent{Pane: rev, Provider: revProv, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"r","prompt":"x"}`)}))
-		must(t, d.agentEvent(t.Context(), proto.AgentEvent{Pane: rev, Provider: revProv, Payload: []byte(`{"hook_event_name":"Stop","session_id":"r","last_assistant_message":"Reading."}`)}))
-	}
-	for i, want := range []string{"Also cover the empty cache.", "A script waits.", "And the full one."} {
-		turn()
-		for end := time.Now().Add(5 * time.Second); !strings.Contains(p.got(), want); time.Sleep(time.Millisecond) {
-			if time.Now().After(end) {
-				t.Fatalf("message %d never came: %q, queue %q: %s, %+v", i, p.got(), queueOf(d, rev), d.holdReason(rev), func() *model.Activity { st := snapshot(d); return st.TabActivity(w.ID) }())
-			}
-		}
-	}
-	if got := p.got(); strings.Count(got, "[pitwall: sent to the previous engineer, which you replaced") != 2 || !strings.Contains(got, "pitwall send @po") {
-		t.Fatalf("typed %q", got)
+	release()
+	_, rev, _ := worker(t, d)
+	prompt := sentPrompt(f)
+	inOrder(t, prompt, "Added cache.", "for the engineer you replace",
+		"pitwall send @po", "Also cover the empty cache.",
+		"message from the user]", "And the full one.", "a quoted file",
+		"message from the user]", "From my phone.",
+		"message from a script]", "A script waits.",
+		"message from the user]", "It failed once.")
+	if strings.Contains(prompt, restartLine) {
+		t.Fatalf("the old session's restart line went along:\n%s", prompt)
 	}
 	if err := <-waited; err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(30 * time.Millisecond)
+	if got := f.panes[before-1].got() + f.panes[before].got(); got != "" || len(queueOf(d, rev)) != 0 {
+		t.Fatalf("typed %q, queued %q", got, queueOf(d, rev))
+	}
+	if n := snapshot(d).Notice; strings.Contains(n, "ropped") || strings.Contains(n, "not delivered") {
+		t.Fatalf("notice %q", n)
+	}
 }
 
-// TestStageMovedMessageDropped: a moved message its new stage never gets is
-// reported to the agent that sent it.
-func TestStageMovedMessageDropped(t *testing.T) {
+// TestStageQueuedMessageUnfit: a message no prompt can carry is reported to
+// the agent that sent it, or on the tab when no agent did.
+func TestStageQueuedMessageUnfit(t *testing.T) {
+	d, f, _, _ := chainDaemon(t)
+	d.sendMu.Lock() // the note stays queued to read
+	defer d.sendMu.Unlock()
+	_, eng, prov := worker(t, d)
+	must(t, d.agentEvent(t.Context(), proto.AgentEvent{Pane: eng, Provider: prov, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"work"}`)}))
+	must(t, d.send(proto.Send{Pane: eng, From: "po", Text: "Too long. " + strings.Repeat("x", maxFirstPrompt)}))
+	must(t, d.send(proto.Send{Pane: eng, From: "po", Text: "This one fits."}))
+	d.mu.Lock()
+	d.chatEnqueue(eng, session.QueuedInput{ID: "row", Text: "See this."}, letter{text: "See this.", images: []string{"/tmp/a.png"}, plain: true, window: true, owner: prov})
+	d.mu.Unlock()
+	stageDone(t, d, "Added cache.\nDONE", 1)
+	if p := sentPrompt(f); !strings.Contains(p, "This one fits.") || strings.Contains(p, "Too long.") || strings.Contains(p, "See this.") {
+		t.Fatalf("prompt of %d bytes", len(p))
+	}
+	if got := queueOf(d, "po"); len(got) != 1 || !strings.Contains(got[0], "was not delivered") || !strings.Contains(got[0], "Too long.") {
+		t.Fatalf("the sender got %q", got)
+	}
+	if n := snapshot(d).Notice; !strings.Contains(n, "not delivered: 2") {
+		t.Fatalf("notice %q", n)
+	}
+}
+
+// TestStageStartFailsKeepsQueue: messages stay with the old agent when the
+// next one does not start.
+func TestStageStartFailsKeepsQueue(t *testing.T) {
 	d, _, _, _ := chainDaemon(t)
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
 	_, eng, prov := worker(t, d)
 	must(t, d.agentEvent(t.Context(), proto.AgentEvent{Pane: eng, Provider: prov, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"work"}`)}))
 	must(t, d.send(proto.Send{Pane: eng, From: "po", Text: "Also cover the empty cache."}))
+	d.o.StartPane = func(pane.Config) (Pane, error) { return nil, errors.New("no pty") }
+	sendStopHook(t, d, eng, prov, "Added cache.\nDONE")
+	w := waitWorkspaceStage(t, d, "eng", 0)
+	if got := queueOf(d, eng); w.Lane.PendingAdvance != nil || !slices.Equal(got, []string{"Also cover the empty cache."}) {
+		t.Fatalf("queued %q, lane %+v", got, w.Lane)
+	}
+}
+
+// stopsOnLook is a pane whose agent ends its turn while deliver reads it.
+type stopsOnLook struct {
+	*fakePane
+	look func()
+}
+
+func (p stopsOnLook) Snapshot() vt.Grid { p.look(); return p.fakePane.Snapshot() }
+
+// TestStageDeliverRechecks: a hand-off that begins while deliver judges the
+// pane keeps the message out of the agent about to be replaced.
+func TestStageDeliverRechecks(t *testing.T) {
+	d, f, _, _ := chainDaemon(t)
+	_, eng, prov := worker(t, d)
+	release := holdSends(t, d)
+	sendStopHook(t, d, eng, prov, "Still at it.")
+	d.mu.Lock()
+	old := d.panes[eng].(*fakePane)
+	var once sync.Once
+	d.panes[eng] = stopsOnLook{old, func() {
+		once.Do(func() {
+			d.mu.Lock()
+			d.stageAdvancing = map[string]bool{d.st.Panes[slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == eng })].WorkspaceID: true}
+			d.mu.Unlock()
+		})
+	}}
+	d.mail.queue[eng] = []letter{{from: "po", text: "Also cover the empty cache."}}
+	d.live.hookAt[eng] = time.Now().Add(-time.Minute)
+	delete(d.mail.typed, eng)
+	d.mu.Unlock()
+	release()
+	d.deliver(eng)
+	if got := queueOf(d, eng); old.got() != "" || len(got) != 1 {
+		t.Fatalf("typed %q, queued %q, %d panes", old.got(), got, len(f.panes))
+	}
+}
+
+// TestStageQueueSavedAfterState: the queue file keeps a handed-over message
+// until the state with the prompt that has it is saved, so a crash between
+// the two repeats it and never loses it.
+func TestStageQueueSavedAfterState(t *testing.T) {
+	d, _, _, _ := chainDaemon(t)
+	d.o.Queues = filepath.Join(t.TempDir(), "queues.json")
+	stopQueues(t, d)
+	inFile := func() bool {
+		b, _ := os.ReadFile(d.o.Queues)
+		return strings.Contains(string(b), "Also cover the empty cache.")
+	}
+	var seen, early atomic.Bool
+	_, eng, prov := worker(t, d)
+	d.saveMu.Lock()
+	d.o.Save = func(st model.State) error {
+		d.saveQueues() // as another pane's change would
+		if w, _ := workspaceByName(st, "eng"); w.Lane.StageIndex == 1 && !seen.Swap(true) {
+			early.Store(!inFile())
+		}
+		return nil
+	}
+	d.saveMu.Unlock()
+	must(t, d.agentEvent(t.Context(), proto.AgentEvent{Pane: eng, Provider: prov, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s","prompt":"work"}`)}))
+	must(t, d.send(proto.Send{Pane: eng, From: "po", Text: "Also cover the empty cache."}))
+	d.saveQueues()
+	if !inFile() {
+		t.Fatal("the message was not saved")
+	}
 	stageDone(t, d, "Added cache.\nDONE", 1)
-	_, rev, _ := worker(t, d)
-	must(t, d.closePane(rev))
-	if got := queueOf(d, "po"); len(got) != 1 || !strings.Contains(got[0], "was not delivered") || !strings.Contains(got[0], "Also cover the empty cache.") {
-		t.Fatalf("the sender got %q", got)
+	if early.Load() {
+		t.Fatal("the message left the queue file before the state was saved")
+	}
+	for end := time.Now().Add(5 * time.Second); inFile(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the message stays in the queue file")
+		}
 	}
 }
 
@@ -381,36 +574,8 @@ func TestStageQueueOverRestart(t *testing.T) {
 	stopQueues(t, d2)
 	w := waitWorkspaceStage(t, d2, "eng", 1)
 	rev := w.Lane.Stages[1].Pane
-	if got := queueOf(d2, rev); !slices.Equal(got, []string{"Also cover the empty cache."}) {
-		t.Fatalf("queued for the next stage: %q, notice %q", got, snapshot(d2).Notice)
-	}
-	if cmd := startedPane(t, d2, rev).Cmd; !strings.Contains(cmd[len(cmd)-1], "The last thing.") {
-		t.Fatal("the report was cut over the restart")
-	}
-	d2.mu.Lock()
-	data, _ = d2.queuesJSON()
-	d2.mu.Unlock()
-	if !strings.Contains(string(data), `"was": "the previous engineer"`) {
-		t.Fatalf("saved queue %s", data)
-	}
-}
-
-// TestRestartTellsSender: a saved message whose pane does not come back is
-// reported to its sender.
-func TestRestartTellsSender(t *testing.T) {
-	d, _ := talkDaemon(t)
-	d.o.Queues = filepath.Join(t.TempDir(), "queues.json")
-	stopQueues(t, d)
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.setProvider("a", model.ProviderClaude)
-	must(t, os.WriteFile(d.o.Queues, []byte(`{"gone":{"mail":[{"from":"a","text":"rebase first"},{"text":"from a script"}]}}`), 0o600))
-	d.loadQueues()
-	if q := d.mail.queue["a"]; len(q) != 1 || !strings.Contains(q[0].text, "rebase first") || !strings.Contains(q[0].text, "was not delivered") {
-		t.Fatalf("the sender got %+v", q)
-	}
-	d.mail.wake["a"].Stop()
-	clear(d.mail.queue)
+	cmd := startedPane(t, d2, rev).Cmd
+	inOrder(t, cmd[len(cmd)-1], "The last thing.", "Also cover the empty cache.")
 }
 
 // TestFleetFixLongAndQueued: a fix round names the files of what it cuts and
@@ -423,7 +588,7 @@ func TestFleetFixLongAndQueued(t *testing.T) {
 	workerTurn(t, d, "wa", strings.Repeat("Did a thing.\n", 2000)+"The last thing.\nDONE")
 	claudeHook(t, d, "wa", `{"hook_event_name":"UserPromptSubmit","session_id":"sess-wa","prompt":"more"}`)
 	must(t, d.send(proto.Send{Pane: "wa", From: "pa", Text: "Mind the login test."}))
-	_, id := fix(t, d, web.FleetFix{Target: "DEMO-1", Force: true, Review: strings.Repeat("A finding.\n", 4000) + "The last finding."})
+	fix(t, d, web.FleetFix{Target: "DEMO-1", Force: true, Review: strings.Repeat("A finding.\n", 4000) + "The last finding."})
 	for name, last := range map[string]string{"wa.fix-report.md": "The last thing.\nDONE", "wa.fix-review.md": "The last finding."} {
 		file := filepath.Join(d.o.StageReports, name)
 		b, err := os.ReadFile(file)
@@ -431,7 +596,105 @@ func TestFleetFixLongAndQueued(t *testing.T) {
 			t.Fatalf("%s: %d bytes, %v", name, len(b), err)
 		}
 	}
-	if got := queueOf(d, id); !slices.Equal(got, []string{"Mind the login test."}) {
-		t.Fatalf("queued for the new agent: %q", got)
+	inOrder(t, sentPrompt(f), "What to do:", "pitwall send @pa", "Mind the login test.")
+}
+
+// TestStageEndFromSplit: only the pane pitwall started for a stage ends it.
+// When that is gone, or unknown after a restart, another agent's DONE holds
+// the stage and the orchestrator is told, once; a respawn makes it known again.
+func TestStageEndFromSplit(t *testing.T) {
+	d, _, s, senv := chainDaemon(t)
+	release := holdSends(t, d)
+	stageDone(t, d, "Added cache.\nDONE", 1)
+	w, rev, prov := worker(t, d)
+	split := addSplit(t, d, w.ID)
+	d.mu.Lock()
+	if d.agentPane(w) != split {
+		t.Fatal("the split is not the first agent")
 	}
+	d.mu.Unlock()
+	sendStopHook(t, d, split, model.ProviderClaude, "Verdict: SHIP\nDONE")
+	if w, _, _ = worker(t, d); w.Lane.StageIndex != 1 || w.Lane.StageHold() != "" || len(queueOf(d, "po")) != 0 {
+		t.Fatalf("the split ended or held the stage: %+v", w.Lane)
+	}
+	saved := snapshot(d)
+	sendStopHook(t, d, rev, prov, "Verdict: SHIP\nDONE")
+	if w, _, _ = worker(t, d); w.Lane.CurrentStage() != "done" {
+		t.Fatalf("the reviewer's own SHIP did not count: %+v", w.Lane)
+	}
+	release()
+
+	path := filepath.Join(t.TempDir(), "state.json")
+	must(t, store.Save(path, saved))
+	d = newDaemonFromSavedState(t, path, s, allCLIs, senv)
+	shortSends(t, d)
+	d.mu.Lock()
+	d.setProvider("po", model.ProviderClaude)
+	d.mu.Unlock()
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	for range 2 {
+		sendStopHook(t, d, split, model.ProviderClaude, "Verdict: SHIP\nDONE")
+	}
+	w, _, _ = worker(t, d)
+	if told := queueOf(d, "po"); w.Lane.StageIndex != 1 || w.Lane.StageHold() != model.HoldNoPane || len(told) != 1 || !strings.Contains(told[0], "respawn") {
+		t.Fatalf("after a restart: %+v, told %q", w.Lane, told)
+	}
+	must(t, d.handle(t.Context(), proto.AgentEvent{Pane: rev, Provider: prov, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"r","prompt":"x"}`)}))
+	must(t, d.respawnAs(t.Context(), proto.RespawnAs{Workspace: w.ID, Pane: rev, Preset: w.Lane.Driver}))
+	w, _, _ = worker(t, d)
+	own := w.Lane.Stages[1].Pane
+	if own == "" || own == split || w.Lane.StageHold() != "" {
+		t.Fatalf("after a respawn: %+v", w.Lane)
+	}
+	sendStopHook(t, d, own, prov, "Verdict: SHIP\nDONE")
+	if w, _, _ = worker(t, d); w.Lane.CurrentStage() != "done" {
+		t.Fatalf("the respawned reviewer's SHIP did not count: %+v", w.Lane)
+	}
+}
+
+// TestStagePaneGone: with the stage's own pane exited, another agent's DONE
+// holds an engineer's stage too.
+func TestStagePaneGone(t *testing.T) {
+	d, _, _, _ := chainDaemon(t)
+	w, eng, _ := worker(t, d)
+	split := addSplit(t, d, w.ID)
+	d.mu.Lock()
+	for i := range d.st.Panes {
+		if d.st.Panes[i].ID == eng {
+			d.st.Panes[i].Exited = true
+		}
+	}
+	d.mu.Unlock()
+	sendStopHook(t, d, split, model.ProviderClaude, "All good.\nDONE")
+	if w, _, _ = worker(t, d); w.Lane.StageIndex != 0 || w.Lane.StageHold() != model.HoldNoPane {
+		t.Fatalf("lane %+v", w.Lane)
+	}
+}
+
+// knowStagePane records the running stage's pane after a restart, as a respawn
+// does, without starting the stage again.
+func knowStagePane(d *Daemon, name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.st.Workspaces {
+		if w := &d.st.Workspaces[i]; w.Name == name {
+			w.Lane.Stages = slices.Clone(w.Lane.Stages)
+			w.Lane.Stages[w.Lane.StageIndex].Pane = d.agentPane(*w)
+		}
+	}
+}
+
+// addSplit puts another Claude before the stage's pane in tab ws.
+func addSplit(t *testing.T, d *Daemon, ws string) string {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	id := newID()
+	must(t, d.start(id, []string{"claude"}, "", model.PortBlock{}, nil))
+	d.st.Panes = append(d.st.Panes, model.Pane{ID: id, WorkspaceID: ws, Cmd: []string{"claude"}})
+	w := d.workspace(ws)
+	w.Tabs = append([]model.Tab{{ID: newID(), Layout: &layout.Node{Pane: id}}}, w.Tabs...)
+	d.setProvider(id, model.ProviderClaude)
+	return id
 }

@@ -66,7 +66,9 @@ func (w *Wait) Step(state model.State, pane string, exit func() (int, bool)) Out
 		return Outcome{Reason: Exited, Exit: &Exit{Code: code, Signal: code < 0}, Awaited: w.until == "exit" || w.until == "done" && !w.hadAgent}
 	}
 	w.saw = w.saw || st == "working" || st == "blocked"
-	switch {
+	switch why := heldStage(state, state.Panes[i]); {
+	case w.until == "done" && why != "" && Finished(st):
+		return Outcome{Reason: Blocked, Question: why}
 	case st == w.until, w.until == "idle" && (st == "done" || st == "pr-open"),
 		(w.until == "done" || w.until == "idle") && st == "parked", // its turn ended before it parked
 		w.until == "done" && st == "idle" && w.saw:                 // an interrupted turn ends idle
@@ -75,4 +77,22 @@ func (w *Wait) Step(state model.State, pane string, exit func() (int, bool)) Out
 		return Outcome{Reason: Blocked, Question: question}
 	}
 	return Outcome{}
+}
+
+// Finished reports whether st, a PaneState, is an agent's with no turn running
+// and nothing asked.
+func Finished(st string) bool {
+	return st == "done" || st == "idle" || st == "parked" || st == "pr-open"
+}
+
+// heldStage is why the stage that pane p runs is held (Lane.HoldReason), or "".
+func heldStage(state model.State, p model.Pane) string {
+	w := state.Workspace(p.WorkspaceID)
+	if w == nil || w.Lane.StageHold() == "" || state.Queued[p.ID] > 0 { // a queued message starts a turn
+		return ""
+	}
+	if stage := w.Lane.Stages[w.Lane.StageIndex].Pane; stage != "" && stage != p.ID { // "" after a daemon restart
+		return ""
+	}
+	return w.Lane.HoldReason()
 }

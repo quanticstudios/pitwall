@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -346,6 +347,14 @@ func TestCLIWaitHeldStage(t *testing.T) {
 				t.Fatalf("code %d out %q stderr %q", code, out, stderr)
 			}
 		})
+	}
+	// After a restart its pane may have no turn, and nothing would start one.
+	st.State.Activities = slices.DeleteFunc(st.State.Activities, func(a model.Activity) bool { return a.WorkspaceID == st.State.Workspaces[2].ID })
+	st.State.Workspaces[2].Lane.Stages[1].Hold = model.HoldBlocked + "no access"
+	fakeFleet(t, []any{st}, []string{"DONE", "DONE"}, "")
+	t.Setenv("PITWALL_PANE", "po")
+	if code, out, stderr := cliOutput("wait", "--children", "--until", "done", "--timeout", "2s"); code != 2 || !strings.Contains(out, "w1 blocked: no access") {
+		t.Fatalf("code %d out %q stderr %q", code, out, stderr)
 	}
 }
 

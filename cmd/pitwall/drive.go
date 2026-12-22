@@ -415,9 +415,9 @@ func waitChildren(watch *watcher, state model.State, session, until string, done
 					failed = failed || *code != 0
 				}
 			case until == "done" && finished && queued > 0:
-			case until == "done" && finished && w.Lane.StageHold() != "":
-				// Its last line is DONE, but the chain waits.
-				blocked = append(blocked, fmt.Sprintf("%s blocked: %s (%s)", head, w.Lane.CurrentStage(), w.Lane.StageHold()))
+			case until == "done" && control.Finished(st) && queued == 0 && w.Lane.StageHold() != "":
+				// The chain waits, also with no turn seen: none starts by itself.
+				blocked = append(blocked, fmt.Sprintf("%s blocked: %s", head, w.Lane.HoldReason()))
 			case until == "done" && finished && doneLine:
 				at, ok := nudged[w.ID]
 				if ok && !at.IsZero() && !since.After(at) {
