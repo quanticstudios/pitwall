@@ -151,12 +151,18 @@ func errorsNote(s *errorSum, any, loading bool, win string) string {
 		return errorsLoading
 	case s == nil || !any:
 		return errorsEmpty
-	case s.Total == 0 && win != ever:
-		return "No " + s.noun() + "s in the last " + win + "."
-	case s.Total == 0 && s.Kind != "":
-		return "No " + s.noun() + "s."
+	case s.Total > 0:
+		return ""
 	}
-	return ""
+	note := "No " + s.noun() + "s"
+	if win != ever {
+		note += " in the last " + win
+	}
+	note += "."
+	if s.Quiet > 0 {
+		note += " " + plural(s.Quiet, "quiet command") + " not counted."
+	}
+	return note
 }
 
 // quietKind picks the quiet commands, which no other choice counts: a
@@ -176,14 +182,14 @@ func (s *errorSum) noun() string {
 	return "error"
 }
 
-// title is a noun as a label.
-func title(noun string) string { return strings.ToUpper(noun[:1]) + noun[1:] + "s" }
+// pluralTitle is a noun as a label for many.
+func pluralTitle(noun string) string { return strings.ToUpper(noun[:1]) + noun[1:] + "s" }
 
 // errorFilter is the dropdown that picks the kind of error the page counts.
 func (p *Page) errorFilter() gl.Widget {
 	opts, labels := []string{""}, []string{"All errors"}
 	for _, k := range errorKinds {
-		opts, labels = append(opts, k[0]), append(labels, title(k[1]))
+		opts, labels = append(opts, k[0]), append(labels, pluralTitle(k[1]))
 	}
 	return p.dropdownOf("errors-kind", append(opts, quietKind), append(labels, "Quiet commands"), p.er.kind, func(o string) {
 		p.er.kind = o
@@ -313,7 +319,7 @@ func (p *Page) agentErrors() []section {
 		desc: "Errors grouped by the line that says what went wrong, with numbers, paths and quoted text set aside. Each shows its latest example. " +
 			"Tokens are about what the commands and output took, at four characters a token. Commands and output are redacted before they are saved. " +
 			"A hook refusal is a call one of your hooks stopped, grouped by the hook and its reason. " +
-			"A quiet command exited 1 because its last part, such as grep, found nothing, or with no output; All errors leaves those out.",
+			"A quiet command exited 1 because its last part, such as grep, found nothing; All errors leaves those out.",
 		rows: rows})
 }
 
@@ -458,7 +464,7 @@ const topCauses = 4
 
 // errorCauses are the cause chart's parts: the most frequent groups, then
 // the rest, each colored in an order whose neighbors stay apart for
-// color-blind readers. They take the hues the kinds of error leave.
+// color-blind readers. Green is the hook refusals' too, in Errors per day.
 func (p *Page) errorCauses(s *errorSum) []share {
 	th := p.th
 	cols := []color.NRGBA{th.Green, theme.Mix(th.Red, th.Purple, 0.5), th.Yellow, theme.Mix(th.Green, th.Blue, 0.6)}
@@ -507,7 +513,7 @@ func (p *Page) errorTiles(gtx gl.Context, s *errorSum) gl.Dimensions {
 		top = tile{"Top cause", timelog.Pct(int64(g.Count), int64(s.Total)), g.Sig}
 	}
 	return p.tileGrid(gtx, []tile{
-		{title(s.noun()), count(s.Total), "from " + plural(len(s.Groups), "cause")},
+		{pluralTitle(s.noun()), count(s.Total), "from " + plural(len(s.Groups), "cause")},
 		{"Tokens wasted", compact(int64(s.Tokens)), per},
 		{"Per active day", perDay, fmt.Sprintf("%ss, on %d of %s", s.noun(), active, plural(len(s.Days), "day"))},
 		top,
@@ -530,7 +536,7 @@ func (p *Page) errorDays(gtx gl.Context, s *errorSum) gl.Dimensions {
 	cols := p.errorKindColors()
 	var legend []share
 	for j, k := range errorKinds {
-		sh := share{name: title(k[1]), col: cols[j]}
+		sh := share{name: pluralTitle(k[1]), col: cols[j]}
 		c.series = append(c.series, sh)
 		if totals[j] > 0 {
 			sh.legend = timelog.Pct(int64(totals[j]), int64(s.Total)) + " · " + count(totals[j])

@@ -1104,9 +1104,8 @@ func ToolRun(payload []byte) (command, output string, failed, ok bool) {
 
 // Failure is a failed tool call as ToolFailure reads it. Shell marks a
 // shell command; Exit is its exit code, 0 when unknown. Quiet marks a
-// command that exited 1 because its last part, Probe, found nothing, or
-// with no output to say why, and Interrupted one the user stopped. Ms is
-// how long it ran, 0 when unknown.
+// command that exited 1 because its last part, Probe, found nothing, and
+// Interrupted one the user stopped. Ms is how long it ran, 0 when unknown.
 type Failure struct {
 	Tool, Command, Output, Cwd string
 	Exit                       int
@@ -1242,8 +1241,7 @@ func ToolFailure(provider model.Provider, payload []byte) (f Failure, ok bool) {
 	}
 	if f.Shell && f.Exit == 1 && !f.Interrupted {
 		f.Probe = foundNothing(f.Command, f.Output)
-		// why: a failing run that sends its output to a file prints nothing either.
-		f.Quiet = f.Probe != "" || f.Output == "" && !strings.Contains(f.Command, ">")
+		f.Quiet = f.Probe != ""
 	}
 	return f, true
 }

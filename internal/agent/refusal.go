@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -235,25 +234,49 @@ func texts(content json.RawMessage) []string {
 	return out
 }
 
-// hookName is the file name of the program a hook's command runs: the
-// last path in it that is no redirect, or its first word.
+var (
+	// hookWord is one word of a hook's command, quotes and all.
+	hookWord = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|[^\s"';|&()])+`)
+	// scriptName ends in an extension, which a version number does not have.
+	scriptName = regexp.MustCompile(`\.[A-Za-z]\w*$`)
+	// launchers come before the program that a later word names.
+	launchers = regexp.MustCompile(`^(?:python[\d.]*|node|deno|bun|bunx|npx|tsx|uv|uvx|run|exec|env|ruby|perl|php|bash|sh|zsh|dash|fish|pwsh|cd|time|timeout|nice|sudo|command|if|then|test|\[|\[\[)(?:\.exe)?$`)
+)
+
+// hookName is the file name of the program a hook's command runs: its
+// first word, or the script that a launcher such as python3 is given.
 func hookName(command string) string {
 	if numberedHook.MatchString(command) {
 		return ""
 	}
-	name := ""
-	for i, w := range strings.FieldsFunc(command, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("\"';|&()", r) }) {
-		if i == 0 || strings.ContainsAny(w, `/\`) && !strings.Contains(w, ">") && !strings.HasPrefix(w, "/dev/") {
-			name = w
+	first, plain, prev := "", "", ""
+	for _, w := range hookWord.FindAllString(command, -1) {
+		before := prev
+		w = strings.NewReplacer(`"`, "", "'", "").Replace(w)
+		prev = w
+		if before == "cd" || strings.HasSuffix(before, ">") || strings.Contains(w, ">") || strings.HasPrefix(w, "-") || assignment.MatchString(w) {
+			continue
+		}
+		if before == "-c" && strings.Contains(w, " ") {
+			return hookName(w) // sh -c '...'
+		}
+		base := w[strings.LastIndexAny(w, `/\`)+1:]
+		switch {
+		case launchers.MatchString(base):
+			first = firstNonEmpty(first, base)
+		case first == "", base != w, scriptName.MatchString(base):
+			return base
+		default:
+			plain = firstNonEmpty(plain, base)
 		}
 	}
-	return name[strings.LastIndexAny(name, `/\`)+1:]
+	return firstNonEmpty(plain, first)
 }
 
 // errorRefusals are the refusals an agent reports as a call's plain error:
 // one by pitwall's own guard, and agy's for any hook.
 var (
-	guardRefusal = regexp.MustCompile(`^(?:Error: )?(pitwall guard\b.*)`)
+	guardRefusal = regexp.MustCompile(`(?s)^(?:Error: )?(pitwall guard\b.*)`)
 	agyRefusal   = regexp.MustCompile(`(?s)^.{0,200}? denied by pre-tool hook: (.*)$`)
 )
 

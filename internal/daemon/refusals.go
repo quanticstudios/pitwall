@@ -30,11 +30,12 @@ const (
 // hook event of an agent looks at what its session's files gained since
 // the last look. The zero value works.
 type refusalScan struct {
-	mu    sync.Mutex // held while files are read; take it before d.mu, never after
+	mu    sync.Mutex // held while files are read and what they gave is logged; take it before d.mu, never after
 	files map[string]*refusalFile
 	// seen are the ids of the calls already logged, errors.jsonl's from
 	// earlier daemons too; nil until that was read. A call from before
 	// after may have been logged in a file since rotated away.
+	// shortcut: seen keeps an id for each refusal until the daemon stops; drop those from before after if that grows.
 	seen  map[string]bool
 	after time.Time
 	read  int64 // bytes of session files read, for tests
@@ -51,9 +52,8 @@ type refusalFile struct {
 // scan returns the refusals not logged yet in the session whose file is
 // main, its subagents' included, oldest first. sub is the file of the
 // subagent whose hook this is, "" for none, and logPath is errors.jsonl.
+// Callers hold r.mu.
 func (r *refusalScan) scan(provider model.Provider, main, sub, logPath string) []agent.Refusal {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	now := time.Now()
 	if r.seen == nil {
 		r.load(logPath, now)
@@ -157,8 +157,12 @@ func (r *refusalScan) gained(path string, f *refusalFile, provider model.Provide
 }
 
 // logRefusals logs the calls hooks refused in the session a hook event of
-// pane, in tab, names. It reads files, so callers do not hold d.mu.
-func (d *Daemon) logRefusals(pane, tab string, provider model.Provider, main, sub string) {
+// pane, in tab, names. turn is when the turn the event was in started, as
+// a Stop has ended it by now. It reads files, so callers do not hold d.mu.
+func (d *Daemon) logRefusals(pane, tab string, provider model.Provider, main, sub string, turn time.Time) {
+	// Held through the logging, so a later scan's refusals are noted later.
+	d.refusals.mu.Lock()
+	defer d.refusals.mu.Unlock()
 	for _, c := range d.refusals.scan(provider, main, sub, d.o.Errors.Path()) {
 		d.mu.Lock()
 		cwd := c.Cwd
@@ -167,6 +171,9 @@ func (d *Daemon) logRefusals(pane, tab string, provider model.Provider, main, su
 		}
 		e := errlog.Trim(errlog.Event{T: c.At, Pane: pane, Provider: string(provider), Kind: errlog.Refusal, Tool: c.Tool,
 			Command: c.Command, Output: c.Reason, Cwd: cwd, Hook: c.Hook, Call: c.ID})
+		if inTurn(c.At, turn) {
+			e.Turn = turn
+		}
 		d.logError(tab, e)
 		d.noteRefusal(pane, errlog.Signature(e), c.At)
 		d.mu.Unlock()

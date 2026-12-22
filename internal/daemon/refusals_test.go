@@ -49,6 +49,7 @@ func refusalDaemon(t *testing.T, path string) (*Daemon, *errlog.Log) {
 	o.Errors = l
 	d, err := NewWith(o)
 	must(t, err)
+	t.Cleanup(d.refusalJobs.Wait)
 	return d, l
 }
 
@@ -199,6 +200,7 @@ func TestRepeatedRefusal(t *testing.T) {
 	refuse(1, time.Now())
 	repeats(repeatAfter)
 	late := time.Now()
+	time.Sleep(2 * time.Millisecond) // a call in the same millisecond may be from after it
 	event("PostToolUse")
 	repeats(0)
 	refuse(repeatAfter, late)
@@ -208,4 +210,98 @@ func TestRepeatedRefusal(t *testing.T) {
 	repeats(0)
 	refuse(repeatAfter, time.Now())
 	repeats(repeatAfter)
+}
+
+// TestRefusalFoundAtStop: a refusal that only the turn's end finds keeps
+// its turn, and one from before the turn has none.
+func TestRefusalFoundAtStop(t *testing.T) {
+	dir := t.TempDir()
+	path, main := filepath.Join(dir, "errors.jsonl"), filepath.Join(dir, "s1.jsonl")
+	d, l := refusalDaemon(t, path)
+	event := func(ev string) {
+		t.Helper()
+		must(t, d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderClaude,
+			Payload: fmt.Appendf(nil, `{"session_id":"s1","transcript_path":%q,"hook_event_name":%q,"prompt":"go"}`, main, ev)}))
+	}
+	event("UserPromptSubmit")
+	d.mu.Lock()
+	turn := d.turns.Started("a")
+	d.mu.Unlock()
+	if turn.IsZero() {
+		t.Fatal("no turn")
+	}
+	// Claude Code's times are cut to the millisecond, so this one reads as before the turn.
+	appendFile(t, main, refusedCall("toolu_0", "a", turn.Add(-time.Minute))+refusedCall("toolu_1", "b", turn.Truncate(time.Millisecond)))
+	event("Stop")
+	evs := loggedRefusals(t, path, 2)
+	if !evs[0].Turn.IsZero() || !evs[1].Turn.Equal(turn.Truncate(time.Millisecond)) {
+		t.Errorf("turns %v and %v, want none and %v", evs[0].Turn, evs[1].Turn, turn)
+	}
+	d.refusalJobs.Wait()
+	l.Close(time.Second)
+}
+
+// TestLateRefusalKeepsRun: a refusal from before the latest failure does
+// not take the place of that failure's run.
+func TestLateRefusalKeepsRun(t *testing.T) {
+	d, l := refusalDaemon(t, filepath.Join(t.TempDir(), "errors.jsonl"))
+	defer l.Close(time.Second)
+	must(t, d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderClaude,
+		Payload: []byte(`{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}`)}))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	turn := d.turns.Started("a")
+	at := func(ms int) time.Time { return turn.Add(time.Duration(ms) * time.Millisecond) }
+	for range repeatAfter {
+		d.noteFailure("a", "live", at(20))
+	}
+	d.noteRefusal("a", "refused", at(10))
+	if r := d.repeats["a"]; r.sig != "live" || r.n != repeatAfter {
+		t.Errorf("an earlier refusal replaced the run: %+v", r)
+	}
+	d.noteRefusal("a", "refused", at(30))
+	if r := d.repeats["a"]; r.sig != "refused" || r.n != 1 {
+		t.Errorf("a later refusal did not start a run: %+v", r)
+	}
+	// The session file cuts this one to the millisecond the run ended in.
+	d.dropRepeat("a")
+	d.noteRefusal("a", "refused", d.repeats["a"].since.Truncate(time.Millisecond))
+	if r := d.repeats["a"]; r.n != 1 {
+		t.Errorf("a refusal in the millisecond a run ended in is not counted: %+v", r)
+	}
+}
+
+// TestRefusalsFromBeforeTheLog: a refusal older than a rotated log's first
+// line, or than a log that cannot be read, may have been logged before.
+func TestRefusalsFromBeforeTheLog(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	line := func(at time.Time) string {
+		return fmt.Sprintf(`{"v":1,"t":%q,"kind":"command","command":"x"}`+"\n", at.Format(time.RFC3339Nano))
+	}
+	for name, tc := range map[string]struct {
+		setup func(t *testing.T, path string)
+		want  string
+	}{
+		"whole": {func(t *testing.T, path string) { appendFile(t, path, line(now.Add(-time.Hour))) }, "old new"},
+		"rotated": {func(t *testing.T, path string) {
+			appendFile(t, path+".1", line(now.Add(-time.Hour)))
+			appendFile(t, path, line(now))
+		}, "new"},
+		"unreadable": {func(t *testing.T, path string) { appendFile(t, path, strings.Repeat("x", 2<<20)) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, main := filepath.Join(dir, "errors.jsonl"), filepath.Join(dir, "s1.jsonl")
+			tc.setup(t, path)
+			appendFile(t, main, refusedCall("old", "a", now.Add(-2*time.Hour))+refusedCall("new", "b", now.Add(-time.Minute)))
+			var r refusalScan
+			var ids []string
+			for _, c := range r.scan(model.ProviderClaude, main, "", path) {
+				ids = append(ids, c.ID)
+			}
+			if got := strings.Join(ids, " "); got != tc.want {
+				t.Errorf("found %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

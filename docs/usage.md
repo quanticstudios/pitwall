@@ -1316,10 +1316,13 @@ are redacted before the line is written, and at 10 MB the file moves to
 A shell command that exited 1 because its last part looked for something
 and found nothing is marked quiet, whatever the parts before it printed.
 Those last parts are `grep`, `rg`, `pgrep`, `ls`, `which`, `command -v`,
-`diff`, `cmp`, `git grep`, `git merge-base` and file tests such as
-`[ -f x ]`. So is one that exited 1 with no output, unless it sends output
-to a file. A failing test run is not quiet, nor is a command under
-`set -e` or `pipefail`, where an earlier part may have failed.
+`diff`, `cmp`, `lsof`, `git grep`, `git diff --quiet`, `git merge-base` and
+file tests such as `[ -f x ]`. When it is unclear whether a command failed
+or only found nothing, it counts as a failure: one that exits 1 with no
+output and ends in no such part, one under `set -e` or `pipefail`, or one
+whose part before a `&&` or `||` may have failed. A command that runs tests
+is quiet only when its last part looks for failures, as in
+`go test ./... | grep FAIL`, and its output shows none.
 
 A hook refusal is a call that a hook of yours stopped before it ran. It
 keeps the tool, the command, the start of the hook's reason and, for Claude

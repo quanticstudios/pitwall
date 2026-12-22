@@ -99,6 +99,12 @@ func TestErrorsPage(t *testing.T) {
 	if s := sum(week); s.Total != 1 || s.Groups[0].Sig != "No matches from grep" {
 		t.Errorf("quiet %+v", s)
 	}
+	// Only quiet commands: a note says so, in place of a page of zeros.
+	for win, want := range map[string]string{week: "No errors in the last 7 days. 2 quiet commands not counted.", ever: "No errors. 2 quiet commands not counted."} {
+		if got := errorsNote(&errorSum{Quiet: 2}, true, false, win); got != want {
+			t.Errorf("only quiet, %s: %q, want %q", win, got, want)
+		}
+	}
 	if got := errorsNote(&errorSum{}, true, false, week); got != "No errors in the last 7 days." {
 		t.Errorf("empty week note %q", got)
 	}

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -8,56 +9,86 @@ import (
 )
 
 // foundNothing names the search or test that made a shell command exit 1
-// by finding nothing, such as "grep", and is "" when anything else may
-// have: that exit is a failure. output is what the command printed.
+// by finding nothing, such as "grep", and is "" when anything else did or
+// may have: that exit is a failure. output is what the command printed.
 //
 // Only the command's last part sets its exit code, so what ran before a
 // ";" or a pipe does not count, unless the command says it should (set -e,
-// pipefail, exit).
+// pipefail, exit) or a test run there failed or may have.
 func foundNothing(command, output string) string {
 	parts, ok := shellParts(command)
-	if !ok || slices.ContainsFunc(strings.Split(output, "\n"), partFailed) {
-		// why: ls whose glob matched nothing did look, and the shell says so for it.
-		if !ok || !strings.Contains(output, "no matches found: ") {
-			return ""
-		}
-		if last := parts[len(parts)-1]; len(last.words) == 0 || last.words[0] != "ls" {
-			return ""
-		}
+	if !ok {
+		return ""
 	}
 	end := len(parts)
 	for end > 0 && loopEnd(parts, end-1) {
 		end--
 	}
-	found := ""
+	found, looksForFailure := "", false
 	for i := end - 1; i >= 0; i-- {
 		p := parts[i]
-		if i == end-1 || parts[i].op != "|" { // a pipe's last command alone sets its exit
+		if i == end-1 || p.op != "|" { // a pipe's last command alone sets its exit
 			switch name := probeName(p.words); {
+			case name == "ls" && lsError.MatchString(output):
+				return ""
 			case name != "":
-				if found == "" {
-					found = name
-				}
-			case len(p.words) == 0 || !slices.Contains(quietTools, p.words[0]):
+				found = cmp.Or(found, name)
+				looksForFailure = looksForFailure || failWord.MatchString(strings.Join(p.words, " "))
+			case !quietPart(p):
 				return ""
 			}
 		}
-		if i > 0 && parts[i-1].op != "&&" && parts[i-1].op != "|" {
+		if i > 0 && parts[i-1].op == ";" {
 			break // what ran before did not decide the exit
+		}
+	}
+	if found == "" || testRun.MatchString(command) && !looksForFailure {
+		return ""
+	}
+	others := slices.ContainsFunc(parts, func(p shellPart) bool { return probeName(p.words) == "" && !quietPart(p) })
+	if others && failedRun.MatchString(output) {
+		return ""
+	}
+	for line := range strings.Lines(output) {
+		// why: ls whose glob matched nothing did look, and the shell says so for it.
+		_, glob, noMatch := strings.Cut(strings.TrimSpace(line), "no matches found: ")
+		if noMatch && found == "ls" && slices.Contains(parts[end-1].words, glob) {
+			continue
+		}
+		if partFailedLine.MatchString(line) {
+			return ""
 		}
 	}
 	return found
 }
 
+var (
+	// lsError is ls's own message: BSD's exits 1 for a path that is not there.
+	lsError = regexp.MustCompile(`(?m)^(?:\S*/)?ls: `)
+	// failWord is in a search that finds nothing when a test run passed.
+	failWord = regexp.MustCompile(`(?i)fail|\berror\b`)
+	// failedRun is a line of a test run or a build that failed.
+	failedRun = regexp.MustCompile(`(?m)^\s*(?:--- FAIL|FAIL(?:ED)?\b|test result: FAILED|g?make(?:\[\d+\])?: \*\*\*|[1-9]\d* failing\b|[#ℹ] fail [1-9])|\b[1-9]\d* failed\b`)
+	// testRun is a command, also one in a substitution, that runs tests.
+	// shortcut: known runners only, and failedRun sees a script's failed tests; add a runner when the log shows one.
+	testRun = regexp.MustCompile(`(?m)(?:^|[;&|({\x60])\s*` +
+		`(?:(?:\w+=\S*|do|then|if|!|time|rtk|proxy|(?:env|timeout|nice|nohup|sudo|mise (?:x|exec))(?:\s+[^\s;&|]+){0,4}|npx|bunx|uvx|(?:uv|poetry) run|(?:npm|pnpm|yarn) exec|python[\d.]* -m)\s+)*(?:\S*/)?` +
+		`(?:go(?: -C \S+)? test|gotestsum|(?:npm|pnpm|yarn|bun|deno)(?: -\S+(?: [^\s;&|]+)?)*(?: run)? t(?:est\S*)?|jest|vitest|mocha|ava|playwright test|node --test|pytest|py\.test|unittest|tox|nox|` +
+		`cargo (?:test|nextest)|(?:make|just|task|mise run) (?:test|check)\S*|(?:mvn|mvnw|gradle|gradlew|dotnet|swift|mix|rake|zig build) test|rspec|phpunit|ctest|bats)(?:[\s;&|)\x60]|$)`)
+)
+
 // quietTools do not exit 1 without a message, so beside a probe in an &&
-// chain they are not what failed; partFailed knows their messages.
+// or || chain they are not what failed; partFailedLine has their messages.
 var quietTools = []string{"cd", "echo", "printf", "true", ":", "export", "sleep", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr"}
 
 // partFailedLine is a line that says part of a command failed: the
 // shell's own errors, and those of quietTools.
 var partFailedLine = regexp.MustCompile(`^(?:(?:\S*/)?(?:zsh|bash|sh|dash|fish|\(eval\))(?::| \d+:| line )|(?:cd|cat|head|tail|wc|sort|uniq|cut|tr|printf): )`)
 
-func partFailed(line string) bool { return partFailedLine.MatchString(line) }
+// quietPart reports whether p is one of quietTools.
+func quietPart(p shellPart) bool {
+	return len(p.words) > 0 && slices.Contains(quietTools, p.words[0])
+}
 
 // loopEnd reports whether part i only closes a loop, block or if, whose
 // exit is that of the command before it.
@@ -83,7 +114,7 @@ func probeName(words []string) string {
 		arg = words[1]
 	}
 	switch name := filepath.Base(words[0]); name {
-	case "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "pgrep", "pkill", "ls", "which", "diff", "cmp":
+	case "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "pgrep", "pkill", "ls", "which", "diff", "cmp", "lsof", "pidof":
 		return name
 	case "test", "[", "[[":
 		if len(arg) == 2 && arg[0] == '-' && arg != "-z" && !strings.Contains(strings.Join(words, " "), "$?") {
@@ -94,8 +125,24 @@ func probeName(words []string) string {
 			return "command -v"
 		}
 	case "git":
-		if arg == "grep" || arg == "check-ignore" || arg == "merge-base" {
-			return "git " + arg
+		w := words[1:]
+		for len(w) > 2 && (w[0] == "-C" || w[0] == "-c") {
+			w = w[2:]
+		}
+		if len(w) == 0 {
+			return ""
+		}
+		switch w[0] {
+		case "grep", "check-ignore", "merge-base":
+			return "git " + w[0]
+		case "diff", "diff-index", "diff-files", "show-ref", "rev-parse":
+			if slices.Contains(w, "--quiet") || slices.Contains(w, "-q") {
+				return "git " + w[0]
+			}
+		case "config":
+			if slices.Contains(w, "--get") {
+				return "git config"
+			}
 		}
 	}
 	return ""

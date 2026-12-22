@@ -738,7 +738,14 @@ func TestToolFailure(t *testing.T) {
 		// No output may only mean that it went to a file.
 		{claude, `{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"go test ./... > out.txt 2>&1"},"error":"Exit code 1"}`,
 			Failure{Tool: "Bash", Command: "go test ./... > out.txt 2>&1", Exit: 1, Shell: true}, true},
+		// Nor does it say that a search found nothing: unclear is a failure.
+		{claude, `{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"out=$(go test ./...)"},"error":"Exit code 1"}`,
+			Failure{Tool: "Bash", Command: "out=$(go test ./...)", Exit: 1, Shell: true}, true},
+		{claude, `{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"test -z \"$(gofmt -l .)\""},"error":"Exit code 1"}`,
+			Failure{Tool: "Bash", Command: `test -z "$(gofmt -l .)"`, Exit: 1, Shell: true}, true},
 		// Refusals that arrive as a call's error.
+		{opencode, `{"hook_event_name":"PostToolUseFailure","session_id":"s","tool_name":"bash","tool_input":{"command":"x"},"error":"pitwall guard: no.\nStop and ask."}`,
+			Failure{Tool: "bash", Command: "x", Output: "pitwall guard: no.\nStop and ask.", Shell: true, Refused: true, Hook: "pitwall guard"}, true},
 		{opencode, `{"hook_event_name":"PostToolUseFailure","session_id":"s","tool_name":"bash","tool_input":{"command":"git push"},"error":"Error: pitwall guard: ` + "`git push`" + ` is for the human; stop and ask."}`,
 			Failure{Tool: "bash", Command: "git push", Output: "pitwall guard: `git push` is for the human; stop and ask.", Shell: true, Refused: true, Hook: "pitwall guard"}, true},
 		{model.ProviderAntigravity, `{"hook_event_name":"PostToolUseFailure","tool_name":"run_command","tool_input":{"command":"env"},"error":"tool call denied by pre-tool hook: no secrets"}`,

@@ -58,7 +58,8 @@ type Event struct {
 	Exit     int       `json:"exit,omitempty"`
 	Cwd      string    `json:"cwd,omitempty"`
 	// Quiet marks a command that exited 1 because its last part, Probe,
-	// found nothing, or with no output; Interrupted one the user stopped.
+	// found nothing, and in older lines, which have no Probe, one that
+	// exited 1 with no output; Interrupted marks one the user stopped.
 	// Both are kept, in groups of their own.
 	Quiet       bool   `json:"quiet,omitempty"`
 	Probe       string `json:"probe,omitempty"` // such as "grep"
@@ -350,10 +351,10 @@ func Signature(e Event) string {
 	}
 	switch e.Probe {
 	case "":
-	case "test", "[", "[[", "diff", "cmp", "ls", "which", "command -v", "git merge-base", "git check-ignore":
-		return "Exit 1 from a check with " + e.Probe
-	default:
+	case "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "git grep", "pgrep", "pkill", "pidof", "lsof":
 		return "No matches from " + e.Probe
+	default:
+		return "Exit 1 from a check with " + e.Probe
 	}
 	if e.Kind == Command && strings.TrimSpace(e.Output) == "" {
 		switch e.Exit {
@@ -367,7 +368,7 @@ func Signature(e Event) string {
 			}
 		}
 	}
-	if e.Quiet {
+	if e.Quiet || e.Kind == Command && e.Exit == 1 && strings.TrimSpace(e.Output) == "" {
 		return "Exit 1 with no output: " + head(e)
 	}
 	line := ""
