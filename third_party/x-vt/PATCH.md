@@ -192,3 +192,9 @@ with gob. An unsupported custom color implementation fails encoding.
 palette and default overrides, saved cursors, tab stops, partial sequences,
 sequence limits, undrained history and invalid snapshots. Root-module handoff
 tests exercise the integrated emulator with recorded PTY output.
+
+## Patch: REP after a multibyte character
+
+`handleGrapheme` recorded `lastChar` for one-byte content only, so REP after `─`
+repeated an older ASCII character. It now records the first rune of every
+cluster that takes a cell. `TestRepeatMultibyte` covers it.
