@@ -23,6 +23,13 @@ const GitScope = "git.write"
 // list entry's checks with their detail (docs/web-protocol.md, prChecks).
 const RichChecks = "richChecks"
 
+// DeleteBranch is the capability a git.write connection is welcomed with
+// when mergePR serves deleteBranch (docs/web-protocol.md, mergePR).
+const DeleteBranch = "deleteBranch"
+
+// BranchDeleter is a Git that says whether its mergePR serves deleteBranch.
+type BranchDeleter interface{ DeletesBranches() bool }
+
 // Git runs the git commands of a chat's tab. A Chats that is also a Git
 // serves gitReads, and gitWrites on a connection with GitScope.
 type Git interface {
@@ -80,7 +87,11 @@ func (s *Server) withGit(c *conn, caps []string) []string {
 	if !c.gitWrite {
 		return append(caps, gitReads...)
 	}
-	return slices.Concat(caps, gitReads, gitWrites, []string{GitScope})
+	caps = slices.Concat(caps, gitReads, gitWrites, []string{GitScope})
+	if d, ok := s.Chats.(BranchDeleter); ok && d.DeletesBranches() {
+		caps = append(caps, DeleteBranch)
+	}
+	return caps
 }
 
 // gitRequest decodes a git command and decides whether c may send it;
@@ -180,11 +191,27 @@ func (s *Server) runGit(c *conn, g Git, id string, r GitRequest) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), forgeTimeout)
 		defer cancel()
+		if r.DeleteBranch {
+			// why: a deletion the client is gone for stops before its push (deleteBranch.md, Cancellation); the daemon keeps the merge itself running.
+			go func() {
+				select {
+				case <-c.dead:
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+		}
 		data, err := g.Git(ctx, r)
 		if err != nil {
 			c.reply(result(id, code(err), err.Error()))
 			return
 		}
-		c.reply(ok(id, "", data))
+		r := ok(id, "", data)
+		// why: a warning after the commit point is the result's own key (B9), not its data's.
+		if w, _ := data["warning"].(string); w != "" {
+			delete(data, "warning")
+			r["warning"] = w
+		}
+		c.reply(r)
 	}()
 }

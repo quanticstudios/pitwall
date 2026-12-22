@@ -22,6 +22,9 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+- Web: `mergePR` with `deleteBranch: true` deletes the merged branch from the base repository on Linux, by a push that deletes it only while it is still at the merged commit, so a push made after the merge is never lost. It keeps the branch of a queued merge, a fork, the default branch and a branch other open pull requests are based on or come from, and answers `branchDeleted`, `branchKept` or `branchUnknown`. Servers that serve it list `deleteBranch` in `welcome.capabilities`. (ENG-3971)
+
 ## v0.6.6
 
 - Approval cards show every option the agent's prompt offers, with the URL or file it asks about: Antigravity's six URL choices, its Persist to settings.json rows, Claude's and Codex's extra rows and ACP's options. Number keys 1 to 9 and clicks pick them.

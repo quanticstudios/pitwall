@@ -155,3 +155,40 @@ func TestDeleteRefIfSymbolic(t *testing.T) {
 		t.Fatal("deleting topic deleted the branch it points to")
 	}
 }
+
+// TestRemoteTransport: GIT_ALLOW_PROTOCOL gets the transport git uses for
+// a URL, and only github.com's repo (an ssh alias host too) is the base
+// repository's push URL.
+func TestRemoteTransport(t *testing.T) {
+	for url, want := range map[string]string{
+		"git@github.com:o/a.git":       "ssh",
+		"ssh://git@github.com/o/a.git": "ssh",
+		"git+ssh://github.com/o/a":     "ssh",
+		"https://github.com/o/a.git":   "https",
+		"/srv/git/a.git":               "file",
+		`C:\repos\a.git`:               "file",
+		"file:///srv/git/a.git":        "file",
+		"github.com-work:o/a.git":      "ssh",
+		"ext::sh -c touch% /tmp/pwned": "",
+	} {
+		if got := transport(url); got != want {
+			t.Errorf("transport(%q) = %q, want %q", url, got, want)
+		}
+	}
+	for url, want := range map[string]bool{
+		"git@github.com:O/A.git":           true,
+		"https://github.com/o/a":           true,
+		"git@github.com-work:o/a.git":      true,
+		"git@github.com:o/a-fork.git":      false,
+		"https://gitlab.com/o/a.git":       false,
+		"https://github.com.evil.io/o/a":   false,
+		"/srv/git/o/a.git":                 false,
+		"https://github.com-work/o/a":      false,
+		"https://github.com-x.evil.io/o/a": false,
+		"git@github.com-x.evil.io:o/a.git": false,
+	} {
+		if got := isGitHubRepo(url, "o/a"); got != want {
+			t.Errorf("isGitHubRepo(%q) = %v, want %v", url, got, want)
+		}
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,16 +223,18 @@ type ghView struct {
 // request the client saw is in that repository, and GitHub's pull request
 // for the branch the checkout is on now is that one, open, on the tab's
 // branch; a merge also needs its head to be expectedHead, the commit the
-// client saw, and pins it; so does an approval. It never deletes the
-// branch: GitHub cannot delete a ref only while it is at a given
-// commit.
+// client saw, and pins it; so does an approval. A merge with deleteBranch
+// then deletes the branch from the base repository only while it is at
+// that commit (deleteMerged), and needs the tab trusted (B2); a pull
+// request already merged at expectedHead skips the merge, so a deletion
+// that failed can be asked again.
 // check, when set, meets each gh write's arguments.
 func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, check func([]string) error) (map[string]any, error) {
 	gh := h.d.o.GH
 	if gh == nil {
 		return nil, chatError{"unsupported", "this pitwall cannot run gh"}
 	}
-	run := func(args ...string) ([]byte, error) {
+	runIn := func(ctx context.Context, args ...string) ([]byte, error) {
 		if check != nil {
 			if err := check(append([]string{"gh"}, args...)); err != nil {
 				return nil, err
@@ -240,6 +243,7 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		out, err := gh(ctx, dir, args...)
 		return out, forgeError(err)
 	}
+	run := func(args ...string) ([]byte, error) { return runIn(ctx, args...) }
 	repo, headRepo, branch, err := forge.Repository(ctx, dir)
 	if err != nil {
 		return nil, chatError{"unsupported", "the chat's checkout has no GitHub remote to open pull requests in"}
@@ -249,8 +253,12 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		h.d.pokePR(ws)
 		h.d.mu.Unlock()
 	}()
-	if r.Type == "mergePR" && r.DeleteBranch {
-		return nil, chatError{"unsupported", "deleteBranch: GitHub's REST delete-ref endpoint takes no expected commit, so pitwall deletes no branch; turn on the repository's automatic branch deletion, or delete it after the merge"}
+	deleting := r.Type == "mergePR" && r.DeleteBranch
+	switch {
+	case deleting && !deletesBranches:
+		return nil, chatError{"unsupported", "deleteBranch: this pitwall does not delete branches on " + runtime.GOOS + " yet; turn on the repository's automatic branch deletion, or delete it after the merge"}
+	case deleting && r.Auto:
+		return nil, chatError{"unsupported", "deleteBranch with auto: pitwall has nothing to wait on, and a later deletion would act on a branch nobody looked at"}
 	}
 	if r.Type == "createPR" {
 		if branch == "" || branch == gitstat.OriginDefaultBranch(ctx, dir) || slices.Contains([]string{"main", "master"}, branch) {
@@ -289,7 +297,7 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 		return nil, err
 	case branch == "" || branch != tabBranch:
 		return nil, chatError{"conflict", "the checkout is on " + cmp.Or(branch, "no branch") + " now, not the tab's " + tabBranch + ": wait for its pull request to update"}
-	case seen.State != model.PROpen:
+	case seen.State != model.PROpen && !(deleting && seen.State == model.PRMerged):
 		return nil, chatError{"conflict", "pull request #" + strconv.Itoa(seen.Number) + " is " + string(seen.State)}
 	case !strings.EqualFold(urlRepo(seen.URL), repo):
 		return nil, chatError{"conflict", fmt.Sprintf("pull request #%d shown is in %s, not %s, where the checkout's branch is now: refresh it", seen.Number, cmp.Or(urlRepo(seen.URL), "no repository"), repo)}
@@ -305,7 +313,8 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 	if err := json.Unmarshal(out, &v); err != nil {
 		return nil, chatError{"forge", "gh pr view: " + err.Error()}
 	}
-	if v.Number != seen.Number || v.HeadRefName != branch || v.State != "OPEN" {
+	already := deleting && v.State == "MERGED"
+	if v.Number != seen.Number || v.HeadRefName != branch || v.State != "OPEN" && !already {
 		return nil, chatError{"conflict", fmt.Sprintf("%s's pull request for %s is #%d (%s), not the #%d shown: refresh it", repo, branch, v.Number, v.State, seen.Number)}
 	}
 	n := strconv.Itoa(v.Number)
@@ -326,15 +335,42 @@ func (h chatHub) prWrite(ctx context.Context, r web.GitRequest, dir, ws string, 
 	if r.Type == "approveWorkflows" {
 		return approveRuns(ctx, repo, v.HeadRefOid, run)
 	}
+	if !deleting {
+		return nil, h.merge(r, n, repo, v.HeadRefOid, run)
+	}
+	// why: without trust nothing can be deleted, so refuse before the merge, not after it.
+	root, trust, err := h.d.webTrust(ws)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if !already {
+		if ctx.Err() != nil {
+			return nil, chatError{"canceled", "the request ended before the merge: nothing merged"}
+		}
+		// why: a merge once started runs to its end, so a closed connection never leaves its outcome unknown.
+		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeTimeout)
+		defer cancel()
+		if err := h.merge(r, n, repo, v.HeadRefOid, func(args ...string) ([]byte, error) { return runIn(mctx, args...) }); err != nil {
+			return nil, err
+		}
+	}
+	data := h.deleteMerged(ctx, root, trust, ws, repo, branch, n, v.HeadRefOid, func(args ...string) ([]byte, error) { return gh(ctx, dir, args...) })
+	if already {
+		data["alreadyMerged"] = true
+	}
+	return data, nil
+}
+
+// merge runs gh pr merge for pull request n of repo at head.
+func (h chatHub) merge(r web.GitRequest, n, repo, head string, run func(...string) ([]byte, error)) error {
 	s, _ := config.Load()
-	args := []string{"pr", "merge", n, "--repo", repo, "--" + cmp.Or(r.Method, s.MergeMethod, config.DefaultMergeMethod), "--match-head-commit", v.HeadRefOid}
+	args := []string{"pr", "merge", n, "--repo", repo, "--" + cmp.Or(r.Method, s.MergeMethod, config.DefaultMergeMethod), "--match-head-commit", head}
 	if r.Auto {
 		args = append(args, "--auto")
 	}
-	if _, err := run(args...); err != nil {
-		return nil, err
-	}
-	return nil, nil
+	_, err := run(args...)
+	return err
 }
 
 // approveRuns approves each workflow run on head that waits for a

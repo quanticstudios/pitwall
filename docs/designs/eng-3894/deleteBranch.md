@@ -67,7 +67,12 @@ changes from main.
    stacked pull request after a deletion it did not make is GitHub's
    behaviour, not pitwall's. A `gh pr list` that fails, times out or
    gives JSON that does not parse keeps the branch: `branchKept: "could
-   not check for pull requests based on it"`.
+   not check for pull requests based on it"`. Then `gh pr list --repo
+   <repo> --head <branch> --state open --json number`, without the pull
+   request being merged: another open pull request from the same branch,
+   to another base, would close with the branch, so a non-empty list
+   answers `branchKept: "head of open pull requests"` with their numbers,
+   and a failed list `"could not check for pull requests from it"`.
 6. Delete with a lease (README B5), options before the URL (Opus db-3):
    `git push --porcelain --force-with-lease=refs/heads/<branch>:<expectedHead> <url> :refs/heads/<branch>`,
    with `pinned.Git` (README B3) and B7 (R11), through the write runner,
@@ -80,6 +85,12 @@ changes from main.
    `pushInsteadOf` and `credential.<url>.helper` are subsection keys B7
    cannot reset by name; `GIT_ALLOW_PROTOCOL` makes the first harmless,
    and the second is caught by B7's tripwire after the push.
+   Built differently (step 3's Codex review): `GIT_ALLOW_PROTOCOL` does
+   not stop an `insteadOf` or `pushInsteadOf` to another repository over
+   the same transport, added after the push URL is read. So only the push
+   URL is read from the tab's repo; the push and both `ls-remote` calls
+   run through `PinnedGit` in an empty repo the daemon makes for them,
+   where no repo config applies. A leased delete needs no objects.
 7. Read the outcome from `--porcelain`'s status flag, never git's text
    (R3, Sol db-s6): `-` (deleted) is success. Anything else, a `!` line
    or a push that exits non-zero with no line for the ref (a transport
@@ -106,7 +117,7 @@ happens to the branch, and exactly one of:
 | Field | Means |
 | --- | --- |
 | `branchDeleted: true` | the remote has no such branch now |
-| `branchKept: "<why>"` | the branch is on the remote and pitwall did not delete it: `queued`, `fork`, `default branch`, `base of open pull requests` (with numbers), `could not check for pull requests based on it`, `moved`, `no single push URL`, `cancelled`, or git's own words |
+| `branchKept: "<why>"` | the branch is on the remote and pitwall did not delete it: `queued`, `fork`, `default branch`, `base of open pull requests` (with numbers), `head of open pull requests` (with numbers), `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL`, `cancelled`, or git's own words |
 | `branchUnknown: "<why>"` | the push or the follow-up `ls-remote` failed, so pitwall cannot say; the person checks on GitHub or repeats the request |
 
 A failure before the merge (`gh pr merge` refused, the head moved) is an

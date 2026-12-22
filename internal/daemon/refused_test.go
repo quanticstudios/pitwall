@@ -22,7 +22,8 @@ import (
 // welcome.capabilities and answers unsupported, even to the git.write
 // token; a selective gitCommit of a new file answers "stage new files
 // first". exportHandoff is served on Linux since step 7
-// (TestWebExportHandoff), and stays refused on the other OSes. It runs in
+// (TestWebExportHandoff), and stays refused on the other OSes. mergePR's
+// deleteBranch (step 3) is offered only where it is served. It runs in
 // every OS's gating job.
 func TestRefusedCommandsAbsent(t *testing.T) {
 	dir, _ := originRepo(t)
@@ -75,7 +76,11 @@ func TestRefusedCommandsAbsent(t *testing.T) {
 		t.Fatalf("set-url: %v %s", err, out)
 	}
 	head, _ := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
-	if r := g.call(map[string]any{"type": "mergePR", "sessionId": chat, "number": 1, "expectedHead": strings.TrimSpace(string(head)), "deleteBranch": true}); r["code"] != "unsupported" || !strings.Contains(fmt.Sprint(r["message"]), "deleteBranch") {
+	// why: step 3 serves deleteBranch where its tests gate the merge; it stays refused elsewhere.
+	if slices.Contains(caps, any("deleteBranch")) != deletesBranches {
+		t.Errorf("welcome.capabilities offers deleteBranch: %v, want %v", !deletesBranches, deletesBranches)
+	}
+	if r := g.call(map[string]any{"type": "mergePR", "sessionId": chat, "number": 1, "expectedHead": strings.TrimSpace(string(head)), "deleteBranch": true}); !deletesBranches && (r["code"] != "unsupported" || !strings.Contains(fmt.Sprint(r["message"]), "deleteBranch")) {
 		t.Errorf("mergePR with deleteBranch: %v, want unsupported", r)
 	}
 	os.WriteFile(filepath.Join(dir, "new.txt"), []byte("n\n"), 0o600)

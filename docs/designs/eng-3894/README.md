@@ -34,7 +34,7 @@ v0.6.0 answers these commands `unsupported` and leaves them out of
 | `worktreeSetup`, `cancelWorktreeSetup` | KEEP REFUSED | keep refused | Kept refused. |
 | `exportHandoff` | BUILD AFTER FIXES | BUILD AFTER FIXES (export only) | Built (step 7, PR TBD), on Linux only; see [handoff.md](handoff.md#built-step-7). Needs A1. |
 | `applyHandoff` | KEEP REFUSED | keep refused | Kept refused. |
-| `mergePR` with `deleteBranch` | BUILD AFTER FIXES | BUILD AFTER FIXES | Answered in [deleteBranch.md](deleteBranch.md#response-to-the-reviews). Build step 3. Needs A1, A8. |
+| `mergePR` with `deleteBranch` | BUILD AFTER FIXES | BUILD AFTER FIXES | Built (step 3, PR TBD), on Linux only: the macOS and Windows daemon tests do not gate the merge yet, so `deleteBranch` stays `unsupported` there. Not yet run: `TestDeleteBranchCredentialFails`, `TestDeleteBranchNoDotGit`, `TestDeleteBranchTransportDrop`, `TestDeleteBranchNoPrompt`, `TestHandlesReleased`. Needs A1, A8 (accepted). |
 | `gitCommit` of new files | KEEP REFUSED (cut the design) | keep cut | Cut. The two-step flow stays. |
 
 "Build step" is the [build plan](#build-plan). "Needs" names the

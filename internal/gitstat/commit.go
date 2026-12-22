@@ -429,6 +429,11 @@ func liveDefault(ctx context.Context, r runner, dir, url string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	return symrefHead(out)
+}
+
+// symrefHead is the branch ls-remote --symref's HEAD line names.
+func symrefHead(out string) (string, error) {
 	for _, line := range strings.Split(out, "\n") {
 		if ref, ok := strings.CutPrefix(line, "ref: refs/heads/"); ok {
 			if name, ok := strings.CutSuffix(ref, "\tHEAD"); ok && name != "" {
