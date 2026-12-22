@@ -63,8 +63,13 @@ func leak(cmds []command, depth int) string {
 }
 
 var (
-	assignment  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
-	procSecrets = regexp.MustCompile(`/proc/[^/\s]+/(task/[^/\s]+/)?(cmdline|environ)\b`)
+	assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
+	// The second form is a loop's $p/cmdline or ${p}/environ, a pid between
+	// them or not; $my_cmdline is only a variable.
+	procSecrets = regexp.MustCompile(`/proc/[^/\s]+/(task/[^/\s]+/)?(cmdline|environ)\b` +
+		`|(^|=)\$(\w+/|\{[^{}]+\}/?)((self|[^/\s]*[\d$*?][^/\s]*)/)?(cmdline|environ)$`)
+	// casePattern is what ends a case branch's pattern, such as env|ps).
+	casePattern = regexp.MustCompile(`^&?(?:\s|#[^\n]*\n)*(\(?(?:[^()<>;&\x60"'\\]|"[^"\x60(]*"|'[^']*')+\))`)
 	keywords    = []string{"if", "then", "elif", "else", "do", "while", "until", "!", "{"}
 	argsColumns = []string{"args", "cmd", "command", "environ", "%a"}
 	// wrappers run the command after their options; the value is the short
@@ -73,8 +78,9 @@ var (
 		"builtin": "", "command": "", "doas": "uC", "exec": "a", "nice": "n", "nohup": "", "setsid": "",
 		"stdbuf": "ioe", "sudo": "CDghpRrTtUu", "time": "fo", "timeout": "ks", "xargs": "adEILnPs",
 	}
-	longWithArg = []string{"--unset", "--chdir", "--argv0", "--user", "--group", "--signal", "--kill-after", "--adjustment", "--max-args", "--max-procs"}
-	psLongArg   = []string{"--pid", "--ppid", "--quick-pid", "--user", "--User", "--group", "--Group", "--tty", "--sid", "--cols", "--columns", "--width", "--rows", "--lines", "--sort"}
+	longWithArg = []string{"--unset", "--chdir", "--argv0", "--user", "--group", "--signal", "--kill-after", "--adjustment", "--max-args", "--max-procs",
+		"--after-context", "--before-context", "--context", "--exclude", "--file", "--glob", "--iglob", "--include", "--max-count", "--regexp", "--type", "--type-not"}
+	psLongArg = []string{"--pid", "--ppid", "--quick-pid", "--user", "--User", "--group", "--Group", "--tty", "--sid", "--cols", "--columns", "--width", "--rows", "--lines", "--sort"}
 )
 
 // leak returns the part of c that prints secrets, "" for none.
@@ -85,16 +91,10 @@ func (c command) leak(depth int) string {
 	if slices.ContainsFunc(c.reads, procSecrets.MatchString) {
 		return c.String()
 	}
-	w := c.words
-	for len(w) > 0 && (slices.Contains(keywords, w[0]) || assignment.MatchString(w[0])) {
-		w = w[1:]
-	}
-	if len(w) == 0 {
-		return ""
-	}
-	name, args := strings.TrimSuffix(w[0][strings.LastIndexByte(w[0], '/')+1:], ".exe"), w[1:]
+	name, args := c.program()
 	denied := false
 	switch name {
+	case "":
 	case "printenv":
 		denied = !asksHelp(args)
 	case "ps":
@@ -102,11 +102,7 @@ func (c command) leak(depth int) string {
 	case "pgrep":
 		denied = pgrepShowsArgs(args)
 	case "env":
-		rest := operands(args, "uCSPa")
-		for len(rest) > 0 && assignment.MatchString(rest[0]) {
-			rest = rest[1:]
-		}
-		if len(rest) > 0 {
+		if rest := envRuns(args); len(rest) > 0 {
 			denied = command{words: rest, stdin: c.stdin}.leak(depth+1) != ""
 		} else { // -S holds a command of its own
 			denied = !asksHelp(args) && !slices.ContainsFunc(args, func(a string) bool {
@@ -149,6 +145,28 @@ func (c command) leak(depth int) string {
 	return c.String()
 }
 
+// program is c's program without its folder, "" for none, and the program's
+// arguments; keywords and assignments before it are dropped.
+func (c command) program() (name string, args []string) {
+	w := c.words
+	for len(w) > 0 && (slices.Contains(keywords, w[0]) || assignment.MatchString(w[0])) {
+		w = w[1:]
+	}
+	if len(w) == 0 {
+		return "", nil
+	}
+	return strings.TrimSuffix(w[0][strings.LastIndexByte(w[0], '/')+1:], ".exe"), w[1:]
+}
+
+// envRuns is the command that env with args runs, empty for none.
+func envRuns(args []string) []string {
+	args = operands(args, "uCSPa")
+	for len(args) > 0 && assignment.MatchString(args[0]) {
+		args = args[1:]
+	}
+	return args
+}
+
 func asksHelp(args []string) bool {
 	return slices.Contains(args, "--help") || slices.Contains(args, "--version")
 }
@@ -175,8 +193,8 @@ func operands(args []string, withArg string) []string {
 }
 
 // psShowsArgs reports whether ps with args prints arguments or environments.
-// An option without a dash, or a bare pid, is BSD syntax, whose own format
-// has the arguments; an explicit format shows them only by column.
+// An option without a dash, x with one, or a bare pid is BSD syntax, whose
+// own format has the arguments; an explicit format shows them only by column.
 func psShowsArgs(args []string) bool {
 	bsd, formatted, shows := false, false, false
 	format := func(f string) {
@@ -213,7 +231,7 @@ func psShowsArgs(args []string) bool {
 		flags, dash := strings.CutPrefix(a, "-")
 		withArg, always := "pqtU", "eEO"
 		if dash {
-			withArg, always = "pqtUuCgGsn", "fFExO"
+			withArg, always = "pqtUuCgGsn", "fFEO"
 			if strings.HasPrefix(flags, "aux") { // ps reads it as aux
 				return true
 			}
@@ -222,6 +240,8 @@ func psShowsArgs(args []string) bool {
 	letters:
 		for j, r := range flags {
 			switch {
+			case r == 'x':
+				bsd = true
 			case strings.ContainsRune(always, r):
 				return true
 			case r == 'o':
@@ -268,13 +288,25 @@ func pgrepShowsArgs(args []string) bool {
 
 // readsProc reports whether program name gets a /proc path that holds
 // arguments or an environment. Text with spaces is a message, except in an
-// interpreter's inline script, and grep's first operand is its pattern.
+// interpreter's inline script, and grep's first operand is its pattern
+// unless an option gave one.
 func readsProc(name string, args []string) bool {
+	withArg := "ABCDdefm"
 	switch name {
-	case "grep", "egrep", "fgrep", "rg":
-		if i := slices.IndexFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") }); i >= 0 {
-			args = args[i+1:]
+	case "rg":
+		withArg = "ABCEMTdefgjmrt"
+		fallthrough
+	case "grep", "egrep", "fgrep":
+		files := operands(args, withArg)
+		if !slices.ContainsFunc(args[:len(args)-len(files)], func(a string) bool {
+			long, _, _ := strings.Cut(a, "=")
+			i := strings.IndexAny(a, withArg)
+			return long == "--regexp" || long == "--file" ||
+				strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && i >= 0 && strings.IndexByte("ef", a[i]) >= 0
+		}) && len(files) > 0 {
+			files = files[1:]
 		}
+		args = files
 	}
 	script := strings.HasPrefix(name, "python") || slices.Contains([]string{"node", "perl", "ruby"}, name)
 	return slices.ContainsFunc(args, func(a string) bool {
@@ -359,6 +391,14 @@ func (p *parser) commands(end byte, array bool) {
 		word.WriteString("$()")
 		inWord = true
 	}
+	// branch ends a command where a case branch starts, and skips its
+	// pattern. A pending heredoc comes first, so its pattern is not skipped.
+	branch := func() {
+		endCommand()
+		if m := casePattern.FindStringSubmatch(p.s[p.i:min(p.i+300, len(p.s))]); m != nil && len(heredocs) == 0 && !strings.HasPrefix(m[1], "esac") {
+			p.i += len(m[0])
+		}
+	}
 	defer endCommand()
 	for p.i < len(p.s) {
 		b, rest := p.s[p.i], p.s[p.i:]
@@ -429,6 +469,11 @@ func (p *parser) commands(end byte, array bool) {
 			endCommand()
 			p.i++
 			p.commands(')', false)
+		case strings.HasPrefix(rest, ";;"), strings.HasPrefix(rest, ";&"):
+			p.i += 2
+			branch()
+		case strings.IndexByte(" \t\r\n", b) >= 0 && word.String() == "in" && len(c.words) > 1 && c.words[len(c.words)-2] == "case":
+			branch()
 		case strings.IndexByte(";|&)", b) >= 0:
 			endCommand()
 			p.i++

@@ -199,6 +199,15 @@ func TestControlWorktreeNew(t *testing.T) {
 			t.Errorf("%s: asked %#v, want %#v", tc.req, got, want)
 		}
 	}
+	// [agents] guard_secrets: the agent of an agent's tab gets the secrets rule, a user's does not.
+	f.edit(func(f *fakeControl) { f.settings.GuardWorkers, f.settings.GuardSecrets = false, true })
+	for _, tc := range []struct{ from, env string }{{`"parentPane":"p1"`, "[PITWALL_GUARD_SECRETS=1]"}, {`"session":"main"`, "[]"}} {
+		ask(t, c, fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","cmd":["claude"],%s}`, repo, tc.from))
+		m, ok := f.asked().(proto.NewWorkspace)
+		if env := fmt.Sprint(m.Env); !ok || env != tc.env {
+			t.Errorf("guard_secrets from %s: %#v, want env %s", tc.from, m, tc.env)
+		}
+	}
 	// The first request grouped the repo; a second one in main reuses it.
 	askLocal(t, f, c, fmt.Sprintf(`{"type":"worktreeNew","id":"1","session":"main","repo":%q,"name":"x","lane":"small","cmd":["go"]}`, repo), "remote")
 	for _, req := range []string{

@@ -219,6 +219,9 @@ host = "box"
 			t.Fatalf("the brief's skill is not first: %q", p.Cmd)
 		}
 	}
+	if i := slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == w2.ID }); i < 0 || !slices.Contains(bs.Panes[i].Env, "PITWALL_GUARD_SECRETS=1") {
+		t.Fatalf("the lane worker on box lacks the secrets rule: %+v", bs.Panes)
+	}
 	// --host local keeps one here.
 	if code, out, errOut := worktreeOutput("new", "w3", "--lane", "small", "--host", "local", "--", "Fix it here."); code != 0 || !strings.HasPrefix(out, "#") || strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
 		t.Fatalf("a lane worker kept here: %d %q %q", code, out, errOut)

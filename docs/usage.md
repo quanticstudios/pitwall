@@ -2775,9 +2775,10 @@ other agents have no guard.
 
 The guard is a seatbelt, not a sandbox. It reads the command the agent
 asks to run, split on `&&`, `||`, `;`, `|`, `&` and newlines, with leading
-`VAR=value` dropped. A command that hides the push gets through:
-`echo $(git push)`, `eval "git push"`, `sh -c 'git push'` typed as one
-string, a script that pushes, or an alias. A deny is not an answer to a
+`VAR=value` dropped, and `env` with its options and assignments too, so
+`env -u NAME git push` is denied like `git push`. A command that hides the
+push gets through: `echo $(git push)`, `eval "git push"`, `sh -c 'git push'`
+typed as one string, a script that pushes, or an alias. A deny is not an answer to a
 permission prompt: the guard never allows anything, and pitwall still
 never answers a prompt for you. Use it to catch an agent that forgot its
 instructions, and keep credentials an agent must not use out of its
@@ -2794,10 +2795,10 @@ arguments:
   or without a name
 - `ps` forms that show arguments or the environment: `aux`, `-ef`, `-f`,
   `e`, `-O`, `-o` with `args`, `cmd` or `command`, and any option without a
-  dash or a bare pid, unless `-o` picks other columns
+  dash, `-x`, `-ax` or a bare pid, unless `-o` picks other columns
 - `pgrep -a`, and `pgrep` with both `-l` and `-f`
 - a command that reads `/proc/<pid>/environ` or `/proc/<pid>/cmdline`,
-  `/proc/self` included
+  `/proc/self` and a loop's `$p/environ` or `$p/cmdline` included
 
 A redirect or a pipe does not lift it. The deny names what to run instead:
 `pgrep -c -f PATTERN` to count processes, `ps -p PID -o pid,stat,etime` to
@@ -2824,8 +2825,9 @@ pitwall sets `PITWALL_GUARD_SECRETS=1` for it, and `PITWALL_GUARD=1` for the
 guard. It reads quotes, heredocs, `$(...)`, `sh -c '...'` and wrappers such
 as `sudo` and `timeout`, so `git commit -m "ban env"` runs and
 `bash -lc 'env | sort'` does not. It is a seatbelt too: a script file, an
-alias, a command over ssh, `export -p`, `echo "$TOKEN"` or a program that
-reads its own environment all get through.
+alias, a command over ssh or in a container (`docker exec c env`),
+`export -p`, `echo "$TOKEN"` or a program that reads its own environment all
+get through.
 
 ### Fleet mode
 

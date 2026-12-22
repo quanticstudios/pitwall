@@ -3,6 +3,7 @@ package guard
 import (
 	"encoding/json"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -87,6 +88,56 @@ func TestCheck(t *testing.T) {
 	}
 	if got := Check(nil, json.RawMessage(`{"cmd":"git push"}`)); got != "git push" {
 		t.Errorf("cmd key: Check = %q", got)
+	}
+}
+
+// TestCheckEnv: env in front of a command changes nothing for Deny and for
+// the additions, and denies no command that runs without it.
+func TestCheckEnv(t *testing.T) {
+	extra := []string{"npm publish *"}
+	deny := []string{
+		"git push", "git push origin HEAD", "git -C ../repo push", "git -c a=b push", "git --no-pager push",
+		"gh pr merge 3", "gh pr create --fill", "gh -R o/r pr merge 3", "gh -R o/r pr create",
+		"tofu apply", "tofu destroy", "tofu -chdir=d apply", "terraform apply", "terraform -chdir=d destroy",
+		"just apply", "just db-destroy", "kubectl apply -f x", "kubectl --context c delete pod x",
+		"helm install a b", "helm -n x upgrade a b", "npm publish",
+	}
+	allow := []string{"git stash push", "git fetch", "gh pr view 3", "tofu plan", "echo git push", "go test ./..."}
+	for _, env := range []string{
+		"", "env ", "/usr/bin/env ", "env -u X ", "env -uX -u Y ", "env --unset X --unset=Y ", "env -i ", "env - ", "env -iu X ",
+		"env -- ", "env A=b ", "env A='b c' D=e ", "env -u X -- A=b ", "env -i env -u X ", "Z=1 env -u X ", "cd wt && env -u X ",
+	} {
+		for _, cmd := range deny {
+			if got := Check(extra, input(t, env+cmd)); got != cmd {
+				t.Errorf("%q: Check = %q, want %q", env+cmd, got, cmd)
+			}
+		}
+		for _, cmd := range allow {
+			if got := Check(extra, input(t, env+cmd)); got != "" {
+				t.Errorf("%q: Check = %q", env+cmd, got)
+			}
+		}
+	}
+	for _, c := range []struct {
+		cmd  any
+		want string
+	}{
+		{[]string{"env", "-u", "X", "git", "push"}, "git push"},
+		{[]string{"bash", "-lc", "cd wt; env -u X git push"}, "git push"},
+		{"env -u X", ""},
+		{`git commit -m "run env -u X git push"`, ""},
+		{"git commit -m 'why\n\nenv -u X git push'", ""},
+	} {
+		if got := Check(nil, input(t, c.cmd)); got != c.want {
+			t.Errorf("%q: Check = %q, want %q", c.cmd, got, c.want)
+		}
+	}
+}
+
+// TestCheckEnvLong: a long run of env is checked once, not once per env.
+func TestCheckEnvLong(t *testing.T) {
+	if got := Check(nil, input(t, strings.Repeat("env ", 1<<16)+"git push")); got != "git push" {
+		t.Errorf("Check = %.40q", got)
 	}
 }
 
