@@ -1139,7 +1139,7 @@ func TestAgyChoices(t *testing.T) {
 	if got := NextModeOf(agy, "accept-edits", true); got != "auto" {
 		t.Errorf("after accept-edits: %q", got)
 	}
-	for id, want := range map[string]string{"gemini-4-neon": "Gemini 4 Neon", "gemini-3.8-flash": "Gemini 3.8 Flash", "claude-opus-5-6": "Opus 5.6"} {
+	for id, want := range map[string]string{"gemini-4-neon": "Gemini 4 Neon", "gemini-3.8-flash": "Gemini 3.8 Flash", "gemini-helium": "Gemini Helium", "claude-opus-5-6": "Opus 5.6"} {
 		if got := ModelName(id); got != want {
 			t.Errorf("ModelName(%q) = %q, want %q", id, got, want)
 		}

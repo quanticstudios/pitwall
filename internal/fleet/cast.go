@@ -372,6 +372,9 @@ func syntheticModelForQuota(m roster.Model) string {
 		}
 		return "gpt-6.2-" + m.ID
 	case "gemini":
+		if m.ID == "helium" {
+			return "gemini-helium"
+		}
 		return "gemini-4-" + m.ID
 	default:
 		return m.ID

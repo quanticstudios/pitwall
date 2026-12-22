@@ -100,10 +100,13 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		}
 	}
 
-	// Mechanic ties haiku (30) and luna (30); listed-first wins.
+	// Mechanic ranks by cost alone; luna is cheaper than haiku but below its min_intel.
 	mech := mv.Cast["mechanic"]
-	if len(mech.Ranked) < 2 || mech.Ranked[0].Model != "haiku" || mech.Ranked[1].Model != "luna" || mech.Ranked[0].Total != 30 || mech.Ranked[1].Total != 30 {
-		t.Fatalf("mechanic tie check failed: %+v", mech.Ranked[:min(2, len(mech.Ranked))])
+	if len(mech.Ranked) == 0 || mech.Ranked[0].Model != "haiku" || mech.Ranked[0].Total != 28.5 {
+		t.Fatalf("mechanic cast: %+v", mech.Ranked)
+	}
+	if i := slices.IndexFunc(mech.Ranked, func(r CastRanked) bool { return r.Model == "luna" }); i < 0 || mech.Ranked[i].Out == "" {
+		t.Fatalf("luna is not out of mechanic: %+v", mech.Ranked)
 	}
 
 	// Reviewer excludes thinkers and engineer's family (gpt).
@@ -118,13 +121,13 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		t.Errorf("reviewer excluded reasons = %v", outByModel)
 	}
 
-	// Pull Sol's cost down to 5: qa moves to sonnet, recording Boards alone = sol with
+	// Pull Sol's cost down to 5: qa moves to helium, recording Boards alone = sol with
 	// updated totals; frontend and engineer keep their prefer list (astra), so the reviewer still checks astra.
 	edits := mv.SetScore("sol", AxisCost, 5)
 	if len(edits) != 1 || edits[0].Table != "models.sol" || edits[0].Key != "cost" || edits[0].Value == nil || *edits[0].Value != "5" {
 		t.Fatalf("SetScore(sol, cost, 5) edits = %+v", edits)
 	}
-	for agentName, want := range map[string]string{"qa": "sonnet"} {
+	for agentName, want := range map[string]string{"qa": "helium"} {
 		c := mv.Cast[agentName]
 		if c.Model != want || c.DefaultModel != "sol" || c.PickTotal <= c.DefaultTotal {
 			t.Errorf("after sol cost=5, cast[%s] = %+v, want model=%s default=sol with PickTotal>DefaultTotal", agentName, c, want)

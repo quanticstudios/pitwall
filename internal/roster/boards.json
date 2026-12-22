@@ -9,7 +9,7 @@
     "unit": "",
     "url": "https://artificialanalysis.ai/leaderboards/models",
     "date": "read 2026-12-22",
-    "note": "v5.1, which scores lower than v5, so every model is re-read; max effort, Neon and Hydrogen at xhigh, Carbon at high. Opus 5.6 at medium: 59, at high: 61",
+    "note": "v5.1, which scores lower than v5, so every model is re-read; max effort, Neon and Helium at xhigh, Carbon at high. Opus 5.6 at medium: 59, at high: 61",
     "values": {
       "opus": 65,
       "fable": 62,
@@ -19,7 +19,7 @@
       "carbon": 55,
       "astra": 61,
       "luna": 24,
-      "hydrogen": 50,
+      "helium": 55,
       "haiku": 34
     }
   },
@@ -43,7 +43,7 @@
       "carbon": 55.5,
       "astra": 55.3,
       "luna": 25.9,
-      "hydrogen": 52.3,
+      "helium": 50.1,
       "haiku": 29.6
     }
   },
@@ -65,7 +65,7 @@
       "sol": 61.5,
       "neon": 61.2,
       "carbon": 64.6,
-      "hydrogen": 56.4,
+      "helium": 60.6,
       "luna": 15.2,
       "astra": 68.2,
       "haiku": 40.0
@@ -81,7 +81,7 @@
     "unit": "%",
     "url": "https://www.vals.ai/benchmarks/vals_index",
     "date": "2026-12-21",
-    "note": "no effort labels",
+    "note": "no effort labels; Helium at high, its default",
     "values": {
       "opus": 70.03,
       "fable": 70.35,
@@ -91,7 +91,7 @@
       "carbon": 69.27,
       "astra": 71.74,
       "haiku": 57.18,
-      "hydrogen": 67.3
+      "helium": 63.55
     }
   },
   {
@@ -122,7 +122,7 @@
     "unit": " Elo",
     "url": "https://arena.ai/leaderboard/code/webdev",
     "date": "2026-12-15",
-    "note": "Astra 6.3 at max leads by 132. Opus 5.6 and Sonnet 5.6 not read yet. Haiku and Hydrogen unranked there, still from aggregator snapshots",
+    "note": "Astra 6.3 at max leads by 132. Opus 5.6 and Sonnet 5.6 not read yet. Haiku from an aggregator snapshot, Helium as Google reports it",
     "values": {
       "fable": 1817,
       "sol": 1755,
@@ -130,7 +130,7 @@
       "carbon": 1758,
       "astra": 1949,
       "haiku": 1594,
-      "hydrogen": 1704
+      "helium": 1755
     }
   },
   {
@@ -149,7 +149,8 @@
       "sol": 1323,
       "neon": 1329,
       "carbon": 1324,
-      "astra": 1372
+      "astra": 1372,
+      "helium": 1298
     }
   },
   {
@@ -169,7 +170,7 @@
       "neon": 47,
       "carbon": 46,
       "astra": 61,
-      "hydrogen": 42
+      "helium": 43
     }
   },
   {
@@ -182,14 +183,13 @@
     "unit": " Elo",
     "url": "https://arena.ai/leaderboard/text",
     "date": "2026-12-15",
-    "note": "Astra 6.3 at max is first. Opus 5.6 not read yet. Sol from the 22 Nov board (out of the top 15 now). Sonnet, Haiku and Luna not found",
+    "note": "Astra 6.3 at max is first. Opus 5.6 not read yet. Sol from the 22 Nov board (out of the top 15 now). Sonnet, Haiku, Luna and Helium not found",
     "values": {
       "fable": 1507,
       "neon": 1511,
       "carbon": 1528,
       "astra": 1549,
-      "sol": 1464,
-      "hydrogen": 1495
+      "sol": 1464
     }
   },
   {
@@ -202,7 +202,7 @@
     "unit": " Elo",
     "url": "https://artificialanalysis.ai/evaluations/aa-briefcase",
     "date": "read 2026-12-22",
-    "note": "v1.1, documents and slides; max effort, Neon and Hydrogen at xhigh, Carbon at high",
+    "note": "v1.1, documents and slides; max effort, Neon and Helium at xhigh, Carbon at high",
     "values": {
       "opus": 1766,
       "fable": 1711,
@@ -212,7 +212,7 @@
       "carbon": 1601,
       "astra": 1801,
       "luna": 1396,
-      "hydrogen": 1615,
+      "helium": 1751,
       "haiku": 1437
     }
   },
@@ -260,7 +260,7 @@
     "unit": "",
     "url": "https://artificialanalysis.ai/leaderboards/models",
     "date": "read 2026-12-22",
-    "note": "v5.1, max effort; Neon and Hydrogen at xhigh, Carbon at high. Opus 5.6 at high: $2.20",
+    "note": "v5.1, max effort; Neon and Helium at xhigh, Carbon at high. Opus 5.6 at high: $2.20",
     "values": {
       "opus": 11.56,
       "fable": 32.63,
@@ -271,7 +271,7 @@
       "astra": 8.06,
       "haiku": 2.28,
       "luna": 0.27,
-      "hydrogen": 3.61
+      "helium": 3.80
     }
   },
   {
@@ -294,7 +294,7 @@
       "carbon": 10.51,
       "astra": 19.7,
       "haiku": 3.17,
-      "hydrogen": 7.69
+      "helium": 1.66
     }
   },
   {
@@ -318,7 +318,7 @@
       "astra": 40,
       "haiku": 0.5,
       "luna": 0.5,
-      "hydrogen": 7.5
+      "helium": 7.5
     }
   }
 ]

@@ -183,8 +183,8 @@ func TestCastOtherFamilyReviewer(t *testing.T) {
 	if r := rankedByModel(t, p, "neon"); r.Out != "same family as author" {
 		t.Errorf("neon Out = %q, want \"same family as author\"", r.Out)
 	}
-	if r := rankedByModel(t, p, "hydrogen"); r.Out != "same family as author" {
-		t.Errorf("hydrogen Out = %q, want \"same family as author\"", r.Out)
+	if r := rankedByModel(t, p, "helium"); r.Out != "same family as author" {
+		t.Errorf("helium Out = %q, want \"same family as author\"", r.Out)
 	}
 	if r := rankedByModel(t, p, "carbon"); r.Out != "thinker" {
 		t.Errorf("carbon Out = %q, want \"thinker\" (thinker check precedes family check)", r.Out)
@@ -314,13 +314,13 @@ func TestCastCycleCastAndPrefer(t *testing.T) {
 }
 
 // TestCastScoreOverrideMovesCast checks the tuning design's scenario: lowering
-// Sol's cost score from 9 to 5 moves frontend to Neon, engineer and QA to Sonnet.
+// Sol's cost score from 9 to 5 moves frontend to Neon, engineer to Sonnet and QA to Helium.
 func TestCastScoreOverrideMovesCast(t *testing.T) {
 	base := ComputeScores(Boards(), nil, nil)
 	tuned := ComputeScores(Boards(), nil, map[string]map[Axis]float64{
 		"sol": {AxisCost: 5},
 	})
-	for name, want := range map[string]string{"frontend": "neon", "engineer": "sonnet", "qa": "sonnet"} {
+	for name, want := range map[string]string{"frontend": "neon", "engineer": "sonnet", "qa": "helium"} {
 		a := builtinByName(t, name)
 		a.Prefer = nil // scores only; TestCastBuiltinPrefer covers the shipped list
 		if got := Cast(a, Env{Scores: base, FamiliesOn: FamiliesOn(nil)}).Model; got != "sol" {
