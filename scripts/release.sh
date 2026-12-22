@@ -34,7 +34,7 @@ cd "$root"
 step 'Checking for a clean, up-to-date main'
 branch=$(git symbolic-ref --short -q HEAD || true)
 [ "$branch" = main ] || die "on ${branch:-a detached HEAD}, not main; run: git switch main"
-# why: untracked files never reach the release commit, which stages CHANGELOG.md alone.
+# why: untracked files never reach the release commit, which stages CHANGELOG.md and tracked files under changes/ alone.
 if ! git diff --quiet || ! git diff --cached --quiet; then
     die 'main has uncommitted changes; commit or stash them first'
 fi
@@ -82,23 +82,40 @@ if [ -n "$tag" ]; then
     exit 0
 fi
 
-step "Renaming '## Unreleased' to '## $version' in CHANGELOG.md"
-top=$(grep -m 1 '^## ' CHANGELOG.md || true)
-[ "$top" = '## Unreleased' ] ||
-    die "the top CHANGELOG.md section is '${top:-none}', not '## Unreleased'; add the release notes under '## Unreleased' first"
-awk '/^## /{n++; next} n==1' CHANGELOG.md | grep -q '[^[:space:]]' ||
-    die "'## Unreleased' in CHANGELOG.md is empty; add the release notes first"
+step "Building '## $version' from '## Unreleased' and changes/"
 grep -qxF "## $version" CHANGELOG.md && die "CHANGELOG.md already has '## $version'"
+files=':(glob)changes/*.md'
+# why: release.yml ends the release notes at the next '## '.
+bad=$(git grep -n '^## ' -- "$files" || true)
+[ -z "$bad" ] || die "a '## ' heading under changes/ would cut the release notes short; remove it: $bad"
+skip=0
+notes=
+if [ "$(grep -m 1 '^## ' CHANGELOG.md || true)" = '## Unreleased' ]; then
+    skip=1
+    notes=$(awk '/^## /{n++; next} n==1' CHANGELOG.md)
+fi
+# why: git lists the files in byte order in every locale; awk ends a last line that has no newline.
+added=$(git ls-files -z -- "$files" | xargs -0 awk NF)
+[ -z "$added" ] || notes=${notes:+$notes
+}$added
+printf '%s' "$notes" | grep -q '[^[:space:]]' ||
+    die "nothing to release: '## Unreleased' in CHANGELOG.md has no lines and changes/ has no notes"
 
 pr=release-$version
 run git switch --quiet -c "$pr"
 if [ -z "$dry" ]; then
-    awk -v v="## $version" '!done && $0 == "## Unreleased" {print v; done=1; next} {print}' \
-        CHANGELOG.md >CHANGELOG.md.tmp
+    {
+        awk '/^## /{exit} {print}' CHANGELOG.md
+        printf '## %s\n\n' "$version"
+        printf '%s\n\n' "$notes" | awk 'NF {on=1} on'
+        awk -v skip="$skip" '/^## /{n++} n>skip' CHANGELOG.md
+    } >CHANGELOG.md.tmp
     mv CHANGELOG.md.tmp CHANGELOG.md
 fi
-run git commit --quiet -m "Release $version" -- CHANGELOG.md
+run git add CHANGELOG.md
+run git rm --quiet --ignore-unmatch -- "$files"
+run git commit --quiet -m "Release $version"
 run git push --quiet origin "$pr"
-run gh pr create --base main --head "$pr" --title "Release $version" --body "Renames \`## Unreleased\` to \`## $version\` in CHANGELOG.md. After this merges, \`sh scripts/release.sh --tag $version\` on an up-to-date main tags the merge commit and pushes the tag."
+run gh pr create --base main --head "$pr" --title "Release $version" --body "Moves the lines under \`## Unreleased\` and the files in \`changes/\` to \`## $version\` in CHANGELOG.md. After this merges, \`sh scripts/release.sh --tag $version\` on an up-to-date main tags the merge commit and pushes the tag."
 run git switch --quiet main
 step "Next: merge the PR once CI passes, run git pull --ff-only, then: sh scripts/release.sh --tag $version"

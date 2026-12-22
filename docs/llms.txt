@@ -6,7 +6,7 @@ If you are an agent running INSIDE a pitwall pane (`$PITWALL_PANE` is set): read
 
 If you are an agent SETTING UP pitwall for a human: install with `brew install quanticstudios/tap/pitwall` or `curl -fsSL https://raw.githubusercontent.com/quanticstudios/pitwall/main/scripts/get.sh | sh`. Run `pitwall hooks install --dry-run` first and show the human what it changes, then `pitwall hooks install`. Tell the human to run `/hooks` once in Codex to trust its hooks. Run `pitwall doctor` until every line is ok. Restarting the daemon stops every program in its panes, so restarting it is the human's step, as is opening the window and pairing a phone.
 
-If you are an agent CHANGING pitwall: read AGENTS.md, then CONTRIBUTING.md. Every change goes to `main` through a pull request. Run `gofmt -l cmd internal`, `go vet ./...` and `go test ./...`, and add a CHANGELOG.md `## Unreleased` line for a change users notice.
+If you are an agent CHANGING pitwall: read AGENTS.md, then CONTRIBUTING.md. Every change goes to `main` through a pull request. For a change users notice, add `changes/<ticket or slug>.md` with `- ` lines; don't edit CHANGELOG.md. Run `go test ./...`, commit, and run `sh scripts/preflight.sh` before every push. Open the pull request as soon as preflight passes.
 
 ## Docs
 

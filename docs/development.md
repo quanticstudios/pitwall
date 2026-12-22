@@ -9,6 +9,9 @@ mise exec -- go vet ./...
 mise exec -- go test -race ./...
 ```
 
+Before every push, run `sh scripts/preflight.sh`, CI's cheap checks in one
+command; see [CONTRIBUTING.md](../CONTRIBUTING.md#preflight).
+
 ## pitwall-core
 
 pitwall-core is `cmd/pitwall` built with the `nogui` tag: the daemon and

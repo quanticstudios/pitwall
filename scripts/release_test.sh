@@ -28,7 +28,7 @@ bad() {
     fail=1
 }
 
-# setup makes a fresh origin and clone whose CHANGELOG.md top is $1, tagged with $2 (default: an old v0.0.10, two betas and three releases).
+# setup makes a fresh origin and clone whose CHANGELOG.md top is $1, tagged with $2 (default: an old v0.0.10, two betas and three releases), with $3 run in it before the first commit.
 setup() {
     rm -rf "$tmp/origin.git" "$tmp/repo" "$tmp/gh.log"
     git init --quiet --bare -b main "$tmp/origin.git"
@@ -38,7 +38,8 @@ setup() {
     cp "$apk_release" scripts/apk-release.sh
     git remote add origin "$tmp/origin.git"
     printf '# Changelog\n\n%s\n## v0.1.10\n\n- Old.\n' "$1" >CHANGELOG.md
-    git add CHANGELOG.md scripts
+    eval "${3:-}"
+    git add .
     git commit --quiet -m init
     for t in ${2:-v0.0.10 v0.1.0-beta.17 v0.1.0-beta.18 v0.1.2 v0.1.9 v0.1.10}; do
         git tag -a "$t" -m "$t"
@@ -123,10 +124,64 @@ out=$(sh "$script" --dry-run)
 printf '%s' "$out" | grep -qE 'release-v0\.1\.1( |$)' || bad "first release after betas is not v0.1.1: $out"
 
 setup ''
-refuses "not '## Unreleased'"
+refuses 'nothing to release'
 
 setup '## Unreleased
 '
-refuses 'is empty'
+refuses 'nothing to release'
+
+# Lines under Unreleased come first, then changes/*.md by name, whatever the locale.
+three='mkdir changes; printf -- "- Ten.\n" >changes/ENG-10.md; printf -- "\n- Nine.\n- Nine more." >changes/ENG-9.md; printf -- "- Slug.\n" >changes/a-slug.md'
+# release cuts v0.1.11 and leaves the sections of its CHANGELOG.md in $got.
+release() {
+    sh "$script" >/dev/null || bad 'release.sh failed'
+    pr=$(git rev-parse -q --verify origin/release-v0.1.11) || pr=main
+    got=$(git show "$pr:CHANGELOG.md" | awk '/^## /{on=1} on')
+}
+setup "$unreleased" '' "$three"
+sh "$script" --dry-run >/dev/null
+[ -z "$(git status --porcelain)" ] || bad "dry run changed files: $(git status --porcelain)"
+# why: a note still being written is not on main, so it is neither released nor deleted.
+printf -- '- Draft.\n' >changes/draft.md
+release
+[ "$got" = '## v0.1.11
+
+- New thing.
+- Ten.
+- Nine.
+- Nine more.
+- Slug.
+
+## v0.1.10
+
+- Old.' ] || bad "joined section: $got"
+[ -z "$(git ls-tree -r --name-only "$pr" changes)" ] || bad 'the release commit kept files under changes/'
+[ -e changes/draft.md ] || bad 'release deleted an untracked file'
+
+setup '' '' "$three"
+release
+[ "$got" = '## v0.1.11
+
+- Ten.
+- Nine.
+- Nine more.
+- Slug.
+
+## v0.1.10
+
+- Old.' ] || bad "section without Unreleased: $got"
+
+setup '## Unreleased
+' '' "$three"
+release
+[ "$(printf '%s\n' "$got" | head -n 3)" = '## v0.1.11
+
+- Ten.' ] || bad "section with an empty Unreleased: $got"
+
+setup '' '' 'mkdir changes; echo >changes/ENG-1.md'
+refuses 'nothing to release'
+
+setup '' '' 'mkdir changes; printf -- "- New.\n## Fixes\n" >changes/ENG-1.md'
+refuses 'changes/ENG-1.md'
 
 exit "$fail"
