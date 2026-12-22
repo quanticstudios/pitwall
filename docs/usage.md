@@ -3068,6 +3068,49 @@ stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
 worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
 
+#### Fleet retro
+
+When a run is over, `pitwall fleet retro` shows what it repeated. Run it in
+the orchestrator's pane, or name the tab with `--tab`:
+
+```sh
+pitwall fleet retro                      # facts, then proposals
+pitwall fleet retro --no-agent           # facts alone, no model call
+pitwall fleet retro --since 6h --preset Opus --out retro.txt
+```
+
+For each worker of the plan it prints the ticket, title, role, model,
+preset, the distinct commits whose checks failed, respawns, review rounds,
+time to the first pull request, how the pull request ended and the final
+report. A worker whose tab closed is listed too. pitwall keeps reports in
+memory, so after a daemon restart, or when a tab closed before its worker
+was done, the line reads **report gone** with the reason. Tickets that no
+tab on this machine took, such as those of workers on another host, are
+named without facts. Below the workers it lists the fleet notes that a
+report brought up again although the worker had them. That check compares
+words, so read it as a hint.
+
+Then one headless agent reads those facts and proposes at most five
+changes, each with the tickets that showed it:
+
+- **code**: a change to the repository that removes the cause.
+- **rule**: a line for the brief every worker gets.
+- **note**: a fact worth knowing beforehand, with the
+  `pitwall fleet notes add` command that records it.
+- **drop**: a note, rule or step that cost time and helped nobody.
+
+pitwall drops a proposal that names a ticket outside the run and says so.
+It applies nothing: no notes, skills, briefs or memory change until you or
+the orchestrator change them.
+
+The agent is the orchestrator's own, on its cheapest model, billed to its
+plan. `--preset` picks another one. It gets the facts and final reports,
+never a transcript, with secrets redacted and each report cut to 4,000
+characters. It runs in an empty folder. Claude Code runs with no tools.
+Codex runs in its read-only sandbox with its shell tools off and without
+your `config.toml`. pitwall cannot take the shell from other agents, so with an
+Antigravity orchestrator name a Claude Code or Codex preset.
+
 #### Named agents
 
 Named agents let a fleet cast workers by role instead of naming a preset on every

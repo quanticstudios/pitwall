@@ -41,7 +41,9 @@ const fleetUsage = `usage:
   pitwall fleet claim ls [--json]
   pitwall fleet claim release <name> <number>
                           list the claimed numbers, or free one
-  Set, cast and clear use the calling tab when --tab is omitted.`
+  pitwall fleet retro [--session <name>] [--tab <tab>] [--since <dur>] [--no-agent] [--preset <name>] [--out <file>] [--json]
+                          what the plan's workers did, and what to change before the next run
+  Set, cast, clear and retro use the calling tab when --tab is omitted.`
 
 func runFleet(args []string, in io.Reader, out, errOut io.Writer) int {
 	if err := fleetCommand(args, in, out); err != nil {
@@ -62,6 +64,9 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	command := args[0]
 	if command == "notes" || command == "claim" {
 		return fleetShared(command, args[1:], out)
+	}
+	if command == "retro" {
+		return fleetRetro(args[1:], out)
 	}
 	flags := flag.NewFlagSet("fleet "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
