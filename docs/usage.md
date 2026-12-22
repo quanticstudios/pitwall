@@ -3371,7 +3371,8 @@ pitwall fleet retro --since 6h --preset Opus --out retro.txt
 For each worker of the plan it prints the ticket, title, role, model,
 preset, the distinct commits whose checks failed, respawns, review rounds,
 time to the first pull request, how the pull request ended and the final
-report. A worker whose tab closed is listed too. pitwall keeps reports in
+report. A [local-only](#local-only-work) worker reads as that, not as one
+without a pull request. A worker whose tab closed is listed too. pitwall keeps reports in
 memory, so after a daemon restart, or when a tab closed before its worker
 was done, the line reads **report gone** with the reason. Only for an agent
 without a hook that reports its final message (Cursor CLI, Amp, Aider) does

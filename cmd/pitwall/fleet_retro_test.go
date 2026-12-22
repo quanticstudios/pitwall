@@ -110,6 +110,24 @@ func TestRetroCollect(t *testing.T) {
 	}
 }
 
+// TestRetroLocal: a local-only worker is not one that is missing a pull
+// request, whether its plan or only its lane says so.
+func TestRetroLocal(t *testing.T) {
+	st := retroState(time.Now())
+	st.PRs = nil
+	st.Workspaces[1].Lane.Local = true   // DEMO-2
+	st.Fleet["w0"].Tasks[3].Local = true // DEMO-4
+	ws, _, err := collectRetro(st, "w0", time.Time{}, nil, func(string) (string, error) { return "DONE", nil })
+	if err != nil || len(ws) != 4 || ws[0].Local || !ws[1].Local || !ws[3].Local {
+		t.Fatalf("collected %+v, %v", ws, err)
+	}
+	var out strings.Builder
+	printRetroFacts(&out, retroReport{Workers: []retroWorker{ws[1], ws[3]}})
+	if s := out.String(); strings.Count(s, "local only, so no pull request\n") != 2 || strings.Contains(s, "first pull request") {
+		t.Errorf("facts:\n%s", s)
+	}
+}
+
 func TestRetroReply(t *testing.T) {
 	workers := []retroWorker{{Ticket: "DEMO-1"}, {Ticket: "DEMO-2"}}
 	one := func(kind, text, tickets string) string {

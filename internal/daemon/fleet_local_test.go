@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -165,10 +166,42 @@ func TestLocalOnlyTask(t *testing.T) {
 func TestLocalOnlyLaneBrief(t *testing.T) {
 	s := fleetSettings()
 	for local, want := range map[bool]string{false: "Fix it.", true: "Fix it.\n\nThis task is local-only: commit on the branch, and don't push or open a pull request, even where another instruction says to."} {
-		if got, err := workspaceBrief(s, proto.NewWorkspace{Lane: "small", LaneBrief: "Fix it.", Local: local}); err != nil || got != want {
+		if got, err := (&Daemon{}).workspaceBrief(s, proto.NewWorkspace{Lane: "small", LaneBrief: "Fix it.", Local: local}, ""); err != nil || got != want {
 			t.Errorf("local=%v: %q, %v, want %q", local, got, err, want)
 		}
 	}
+}
+
+// TestLocalOnlyWithNotes: a repository's fleet notes do not cost a local-only
+// worker its line, nor bring a push order back, however it starts.
+func TestLocalOnlyWithNotes(t *testing.T) {
+	d, start, _, notes := notesDaemon(t)
+	block := addNote(t, notes, "TestSlow is flaky")
+	check := func(tab, when string) {
+		t.Helper()
+		wantLocalPrompt(t, d, tab, when)
+		got := tabPrompt(t, d, tab)
+		if strings.Count(got, block) != 1 || strings.Count(got, control.LocalLine) != 1 || strings.Index(got, block) > strings.Index(got, control.LocalLine) {
+			t.Errorf("%s: want the notes once, then the local-only line once:\n%s", when, got)
+		}
+	}
+	w, got := start(proto.NewWorkspace{Name: "lane", Lane: "small", LaneBrief: "LANE TASK", Local: true})
+	if want := "CONTRACT LINE\n\n" + block + "LANE TASK\n\n" + control.LocalLine; got != want {
+		t.Errorf("lane prompt = %q, want %q", got, want)
+	}
+	respawnWorker(t, d, w)
+	check("lane", "respawned lane worker")
+	// Another machine put its notes in this brief.
+	start(proto.NewWorkspace{Name: "sent", Lane: "small", LaneBrief: block + "LANE TASK", Local: true})
+	check("sent", "brief with notes")
+
+	w, _ = start(proto.NewWorkspace{Name: "chain", Agent: "engineer", LaneBrief: "NAMED TASK", Local: true})
+	check("chain", "first stage")
+	sendStopHook(t, d, d.agentPane(w), model.ProviderCodex, "Built it.\nDONE")
+	w = waitWorkspaceStage(t, d, "chain", 1)
+	check("chain", "last stage")
+	respawnWorker(t, d, w)
+	check("chain", "respawned last stage")
 }
 
 // TestLocalOnlyLaneRespawn: a lane worker with no agent role keeps the choice

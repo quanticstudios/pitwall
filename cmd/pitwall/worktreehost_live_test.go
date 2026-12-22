@@ -207,7 +207,7 @@ host = "box"
 		}
 		t.Fatalf("no pane in tab %s", tab)
 	}
-	if code, out, errOut := worktreeOutput("new", "w2", "--lane", "small", "--repo", "box/app", "--", "/tdd Fix it."); code != 0 || !strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
+	if code, out, errOut := worktreeOutput("new", "w2", "--lane", "small", "--repo", "box/app", "--local", "--", "/tdd Fix it."); code != 0 || !strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
 		t.Fatalf("a lane worker: %d %q %q", code, out, errOut)
 	}
 	bs = box()
@@ -219,6 +219,9 @@ host = "box"
 	for _, p := range bs.Panes {
 		if p.WorkspaceID == w2.ID && !strings.HasPrefix(p.Cmd[len(p.Cmd)-1], "/tdd Known quirks") {
 			t.Fatalf("the brief's skill is not first: %q", p.Cmd)
+		}
+		if p.WorkspaceID == w2.ID && strings.Count(p.Cmd[len(p.Cmd)-1], control.LocalLine) != 1 {
+			t.Fatalf("want the local-only line once: %q", p.Cmd)
 		}
 	}
 	if i := slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == w2.ID }); i < 0 || !slices.Contains(bs.Panes[i].Env, "PITWALL_GUARD_SECRETS=1") {
