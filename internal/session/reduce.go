@@ -430,10 +430,10 @@ func addContent(s Snapshot, e Event, turnID *string) []Item {
 
 // toolTimes is aide's withToolTimes: t stamped with when the chat first
 // saw the call and first saw it finished, kept from prev, since no provider
-// reports either. A background call that ended keeps the state it ended in.
+// reports either. A background call that ended does not run again.
 func toolTimes(t ToolCall, prev *ToolCall, at string) *ToolCall {
 	t.StartedAt, t.EndedAt = at, ""
-	if prev != nil && prev.Background != "" && prev.Background != "running" {
+	if t.Background == "running" && prev != nil && prev.Background != "" {
 		t.Background = prev.Background // why: what a driver queued before a stop can arrive after it.
 	}
 	if prev != nil && prev.StartedAt != "" {

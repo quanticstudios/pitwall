@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -447,6 +448,47 @@ func TestDriverStopEndsFollowing(t *testing.T) {
 	for _, e := range d.queue[n:] {
 		if e.Tool != nil && e.Tool.Background != "killed" {
 			t.Fatalf("a stopped task went back to %q", e.Tool.Background)
+		}
+	}
+}
+
+// TestDriverCallIDUsedAgain: a new background call with the id of one that
+// ended is the call a stop reaches, and the old task touches it no more.
+func TestDriverCallIDUsedAgain(t *testing.T) {
+	d, outW, path := followed(t)
+	until(t, d, "reading starts", func() bool { return following(d) })
+	appendTo(t, path, "old words\n")
+	fmt.Fprintln(outW, taskEnd)
+	fmt.Fprintln(outW, use("bg", "Bash", `{"command":"y","run_in_background":true}`))
+	fmt.Fprintln(outW, taskResult("b97"))
+	fmt.Fprintln(outW, `{"type":"system","subtype":"task_updated","task_id":"b96","patch":{"status":"killed"}}`)
+	fmt.Fprintln(outW, `{"type":"system","subtype":"status"}`) // read once the line before it was handled
+	d.mu.Lock()
+	got := lastCall(d)
+	d.mu.Unlock()
+	if got.Background != "running" || strings.Contains(got.Output, "old words") {
+		t.Fatalf("the new call %+v", got)
+	}
+	inR, inW := io.Pipe()
+	defer inR.Close()
+	d.stdin = inW
+	dec := json.NewDecoder(inR)
+	for range 20 { // a map's order picked the task
+		ctx, cancel := context.WithCancel(t.Context())
+		stopped := make(chan error, 1)
+		go func() { stopped <- d.StopBackgroundTask(ctx, "bg") }()
+		var req struct {
+			Request struct {
+				TaskID string `json:"task_id"`
+			} `json:"request"`
+		}
+		if err := dec.Decode(&req); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		<-stopped
+		if req.Request.TaskID != "b97" {
+			t.Fatalf("the stop went to task %q", req.Request.TaskID)
 		}
 	}
 }

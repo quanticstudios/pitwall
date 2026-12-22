@@ -1578,6 +1578,7 @@ func bgOf(s session.Snapshot) session.ToolCall {
 
 // TestChatStoppedTaskStaysStopped: output the driver queued before a stop's
 // answer reaches the call after it, and does not show it as running again.
+// The command's own end does count, and so does a new call with its id.
 func TestChatStoppedTaskStaysStopped(t *testing.T) {
 	prov := &fullCapProvider{}
 	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
@@ -1602,6 +1603,28 @@ func TestChatStoppedTaskStaysStopped(t *testing.T) {
 	waitUntil(t, "the late output", func() bool { return bgOf(liveSnap(d, id)).Output == "one\ntwo\n" })
 	if got := bgOf(liveSnap(d, id)).Background; got != "killed" {
 		t.Fatalf("a stopped task went back to %q", got)
+	}
+	// The driver had read the command's own end before the stop's answer.
+	drv.event(bgCall("completed", "one\ntwo\ndone\n"))
+	waitUntil(t, "the command's end", func() bool { return bgOf(liveSnap(d, id)).Output == "one\ntwo\ndone\n" })
+	if got := bgOf(liveSnap(d, id)).Background; got != "completed" {
+		t.Fatalf("a command that finished shows as %q", got)
+	}
+
+	// A new call with the same id runs, and stops.
+	again := bgCall("", "")
+	again.Tool.Status = "running"
+	drv.event(again)
+	drv.event(bgCall("running", "new\n"))
+	waitUntil(t, "the new call", func() bool { return bgOf(liveSnap(d, id)).Output == "new\n" })
+	if got := bgOf(liveSnap(d, id)).Background; got != "running" {
+		t.Fatalf("a new call starts as %q", got)
+	}
+	if r := c.call(map[string]any{"type": "stopBackgroundTask", "sessionId": id, "taskId": "bg1"}); r["ok"] != true {
+		t.Fatalf("stop the new call: %v", r)
+	}
+	if got := bgOf(liveSnap(d, id)).Background; got != "killed" {
+		t.Fatalf("the new call, stopped, shows as %q", got)
 	}
 }
 

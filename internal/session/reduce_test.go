@@ -134,6 +134,29 @@ func TestReduceTool(t *testing.T) {
 	}
 }
 
+// TestReduceBackground: a background call that ended stays ended through
+// output that says it runs, takes the end its provider reports, and gives
+// nothing to a new call that has its id.
+func TestReduceBackground(t *testing.T) {
+	type ev struct{ status, background, want string }
+	for name, evs := range map[string][]ev{
+		"late output":         {{"completed", "running", "running"}, {"completed", "killed", "killed"}, {"completed", "running", "killed"}},
+		"finished at a stop":  {{"completed", "running", "running"}, {"completed", "killed", "killed"}, {"completed", "running", "killed"}, {"completed", "completed", "completed"}, {"completed", "running", "completed"}},
+		"id used again":       {{"completed", "killed", "killed"}, {"running", "", ""}, {"completed", "running", "running"}, {"completed", "killed", "killed"}},
+		"ordinary call":       {{"completed", "completed", "completed"}, {"running", "", ""}, {"completed", "", ""}},
+		"ordinary call, done": {{"completed", "killed", "killed"}, {"completed", "", ""}},
+	} {
+		s := running(base(model.ProviderClaude), "t1")
+		for i, e := range evs {
+			s, _ = step(t, s, Event{Type: EventContent, CreatedAt: fmt.Sprint(i), Kind: KindToolCall, ItemID: "c",
+				Tool: &ToolCall{CallID: "c", ToolName: "Bash", Input: json.RawMessage(`{}`), Status: e.status, Background: e.background}})
+			if got := s.Content[0].Tool; got.Background != e.want || got.Status != e.status {
+				t.Errorf("%s, event %d: %s %q, want %s %q", name, i, got.Status, got.Background, e.status, e.want)
+			}
+		}
+	}
+}
+
 func TestReduceRequestReopened(t *testing.T) {
 	s := running(base(model.ProviderCodex), "t1")
 	s, _ = step(t, s, Event{Type: EventRequestOpened, CreatedAt: "1", RequestID: "r", Detail: "one"})

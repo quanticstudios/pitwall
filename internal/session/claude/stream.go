@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"log"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -562,6 +563,10 @@ func (s *stream) assistant(l line) []session.Event {
 				t.Tasks = tasks
 			}
 			s.tools[b.ID] = t
+			// why: a call that had this id must not end the new one, or take its stop.
+			maps.DeleteFunc(s.tasks, func(_, call string) bool { return call == b.ID })
+			delete(s.bg, b.ID)
+			delete(s.outs, b.ID)
 			if subagentTool(b.Name) {
 				s.agents[b.ID] = t
 			}
