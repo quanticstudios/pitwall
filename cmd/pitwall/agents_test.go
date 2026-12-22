@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/roster"
 )
 
 func setupAgentsTestEnv(t *testing.T) (repo, cfgDir string) {
@@ -170,5 +172,22 @@ func TestModelsAndSources(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("models --sources missing %q:\n%s", want, got)
 		}
+	}
+}
+
+// TestAgentsEffortIsThePicks: Astra works at medium in a role that asks for
+// high, and ls and why print what the daemon launches.
+func TestAgentsEffortIsThePicks(t *testing.T) {
+	a := roster.Agent{Name: "engineer", Effort: "high", Model: "astra", RanksBy: map[roster.Axis]int{roster.AxisIntel: 1}}
+	env := roster.Env{Scores: roster.ComputeScores(roster.Boards(), nil, nil), FamiliesOn: roster.FamiliesOn(nil)}
+	var ls, why bytes.Buffer
+	if err := printAgentsLS(&ls, config.Settings{}, []roster.Agent{a}, env, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := printAgentWhy(&why, a, env); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ls.String(), `"effort": "medium"`) || !strings.Contains(why.String(), "effort medium") {
+		t.Fatalf("ls %s\nwhy %s", ls.String(), why.String())
 	}
 }

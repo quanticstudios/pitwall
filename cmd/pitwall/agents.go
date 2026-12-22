@@ -195,9 +195,9 @@ func printAgentsLS(out io.Writer, s config.Settings, agents []roster.Agent, env 
 	rows := make([]agentLSRow, 0, len(agents))
 	for _, a := range agents {
 		pick := roster.Cast(a, env)
-		label := ""
+		label, effort := "", a.Effort
 		if m, ok := roster.ModelByID(pick.Model); ok {
-			label = m.Label
+			label, effort = m.Label, m.EffortFor(a)
 		}
 		sk := fleet.EffectiveSkills(s, a)
 		if sk == nil {
@@ -209,7 +209,7 @@ func printAgentsLS(out io.Writer, s config.Settings, agents []roster.Agent, env 
 			Source:      a.Source,
 			Model:       pick.Model,
 			ModelLabel:  label,
-			Effort:      a.Effort,
+			Effort:      effort,
 			Reason:      pick.Reason,
 			Skills:      sk,
 			Lane:        a.Lane,
@@ -246,13 +246,12 @@ func printAgentWhy(out io.Writer, a roster.Agent, env roster.Env) error {
 	fmt.Fprintf(out, "Agent: %s\n", title)
 	fmt.Fprintf(out, "Source: %s\n", shortSource(a.Source))
 	if pick.Model != "" {
-		label := pick.Model
+		label, effort := pick.Model, a.Effort
 		if m, ok := roster.ModelByID(pick.Model); ok {
-			label = fmt.Sprintf("%s (%s)", m.ID, m.Label)
+			label, effort = fmt.Sprintf("%s (%s)", m.ID, m.Label), m.EffortFor(a)
 		}
-		effort := ""
-		if a.Effort != "" {
-			effort = ", effort " + a.Effort
+		if effort != "" {
+			effort = ", effort " + effort
 		}
 		fmt.Fprintf(out, "Pick: %s%s [%s]\n", label, effort, pick.Reason)
 	} else {
