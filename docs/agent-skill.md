@@ -167,7 +167,11 @@ address. The `@` address keeps working if tabs are renumbered. A pane
 cannot send to itself, and the agent must report through hooks, as for
 `prompt`. Queued messages are saved to disk and survive a daemon restart or
 handoff when the pane's agent resumes; if the pane or agent did not resume,
-pitwall logs it and shows a notice. Closing a pane, exiting a held pane, or an
+pitwall logs it, shows a notice and tells the pane that sent it. When a
+worker's next stage, a fix round or a respawn replaces the agent, its queued
+messages move to the new one and go in after its first turn, under a line that
+says who they were for. If that agent ends before then, pitwall sends the
+sender a line that the message was not delivered. Closing a pane, exiting a held pane, or an
 agent exiting back to a shell drops its queued messages loudly: `--wait`
 senders get an error, pitwall logs it, shows a notice, and emits
 `queued.dropped`. `queued` in `ls --json` counts a pane's messages not yet
@@ -187,8 +191,8 @@ approving or navigating a prompt from a script. Refused on guarded tabs, just as
 
 `pitwall read <pane> [--screen | --scrollback [--lines N]] [--format text|ansi|html]` prints the last message of the latest turn
 the pane's agent finished, the same reply `prompt --wait` prints. The
-daemon keeps it in memory, with secrets redacted and cut at 16000
-characters, until the pane closes or the next prompt. After a daemon
+daemon keeps it in memory, with secrets redacted and cut at 200,000
+characters with a line that says so, until the pane closes or the next prompt. After a daemon
 restart, or before the agent finished a turn, there is none: read says so
 on stderr and exits 1. `--screen` prints the pane's visible screen instead, and
 `--scrollback` (with optional `--lines N`) prints scrollback plus visible screen.
@@ -315,6 +319,9 @@ a last line `DONE` or `BLOCKED: <why>`:
 | `BLOCKED: <why>` | ends at once with 2, like a blocked tab: `#N <name> BLOCKED: <why>`                   |
 | neither          | sends the worker one nudge and goes on waiting                                        |
 | neither, again   | counts it finished but unverified: `#N <name> no-done-line`                           |
+
+A reviewer stage that ends with `DONE` and no readable verdict ends the wait
+with 2, with or without `--done-line`: `#N <name> blocked: reviewer (no verdict)`.
 
 The nudge goes through `send`, from your pane:
 
@@ -722,6 +729,13 @@ otherwise. With `--local` no stage or fix round is told to push. When a stage ha
 its last reply stays readable with `pitwall read @<pane-id>` until daemon restart or closed-tab history
 eviction, and `pitwall wait --children` lists each finished stage's pane id
 on the worker's line (for example `#2 feat-12 done (engineer @<id>, reviewer @<id>)`).
+
+A reviewer stage puts `Verdict: SHIP` or `Verdict: FIX` on a line of its own.
+Without one the chain stops there: `stage_chain` reads `reviewer ● (no verdict)`,
+the tab needs you, and pitwall sends you one line. Read the review, then ask
+the reviewer for the verdict line with `pitwall send`. Never treat the missing
+verdict as SHIP. When a prompt cuts a stage's report, it names the file that
+has all of it.
 
 ### Workers on another machine
 

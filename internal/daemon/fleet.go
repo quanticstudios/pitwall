@@ -449,6 +449,11 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		if e.fix != nil {
 			d.keepStageReply(w.ID, e.pane, "")
 		}
+		role := w.Lane.Agent
+		if i := w.Lane.StageIndex; i >= 0 && i < len(w.Lane.Stages) {
+			role = w.Lane.Stages[i].Agent
+		}
+		d.moveMail(e.pane, id, role)
 		closing = d.removePane(e.pane)
 	}
 	if w = d.workspace(e.ws); w != nil {
@@ -489,6 +494,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			laneAgent = agentName
 			signOff = nil
 			stages[stageIdx].FinishedAt = time.Time{}
+			stages[stageIdx].Hold = ""
 			stages[stageIdx].Pane = id
 			stages[stageIdx].Driver = preset.Name
 			stages[stageIdx].Model = p.Model
@@ -497,7 +503,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 				stages[i] = model.StageStep{Agent: stages[i].Agent}
 			}
 		} else if stageIdx >= 0 && stageIdx < len(stages) {
-			stages[stageIdx].Pane = id
+			stages[stageIdx].Pane, stages[stageIdx].Hold = id, ""
 			stages[stageIdx].Driver = preset.Name
 			stages[stageIdx].Model = cmp.Or(p.Model, stages[stageIdx].Model)
 		}

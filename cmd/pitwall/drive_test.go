@@ -333,6 +333,22 @@ func TestCLIWaitChildren(t *testing.T) {
 	}
 }
 
+// A reviewer that ended with DONE and no verdict is blocked, not done.
+func TestCLIWaitHeldStage(t *testing.T) {
+	st := fleetState(model.StateCompleted, model.StateCompleted)
+	st.State.Workspaces[2].Lane = model.Lane{StageIndex: 1, Stages: []model.StageStep{{Agent: "engineer"}, {Agent: "reviewer", Hold: model.HoldNoVerdict}}}
+	for _, args := range [][]string{nil, {"--done-line"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			fakeFleet(t, []any{st}, []string{"DONE", "DONE"}, "")
+			t.Setenv("PITWALL_PANE", "po")
+			code, out, stderr := cliOutput(append([]string{"wait", "--children", "--until", "done", "--timeout", "2s"}, args...)...)
+			if code != 2 || !strings.Contains(out, "w1 blocked: reviewer (no verdict)") {
+				t.Fatalf("code %d out %q stderr %q", code, out, stderr)
+			}
+		})
+	}
+}
+
 // ls --tree puts each tab under the tab that opened it, and ls --json
 // names that tab in parent.
 func TestCLIListTree(t *testing.T) {

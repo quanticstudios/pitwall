@@ -286,6 +286,9 @@ type Options struct {
 	// Queues is the file that keeps pane chats' queues (panequeue.go);
 	// "" keeps them in memory only.
 	Queues string
+	// StageReports is the folder that keeps finished stages' whole reports
+	// and fix rounds' reviews (stage_reports.go); "" keeps none.
+	StageReports string
 	// Trees is the file of the daemon's records of the worktrees it made,
 	// which web removal goes by (web_remove.go); "" keeps none, and a web
 	// client can then remove no worktree.
@@ -583,13 +586,14 @@ func Defaults() Options {
 		Worktrees: func(root string) (config.WorktreeSettings, []config.Problem) {
 			return config.LoadWorktrees(config.Path(), root)
 		},
-		Chats:       eventlog.Root(),
-		Queues:      filepath.Join(config.StateDir(), "chat-queues.json"),
-		Trees:       filepath.Join(config.StateDir(), "worktree-records.json"),
-		Clones:      filepath.Join(config.StateDir(), "clones"),
-		Monitor:     sectorReader(),
-		LoadSample:  loadSample,
-		loadSampler: ls,
+		Chats:        eventlog.Root(),
+		Queues:       filepath.Join(config.StateDir(), "chat-queues.json"),
+		StageReports: filepath.Join(config.StateDir(), "stage-reports"),
+		Trees:        filepath.Join(config.StateDir(), "worktree-records.json"),
+		Clones:       filepath.Join(config.StateDir(), "clones"),
+		Monitor:      sectorReader(),
+		LoadSample:   loadSample,
+		loadSampler:  ls,
 	}
 }
 
@@ -2748,21 +2752,31 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		changed = true
 		// why: a later SubagentStop can end the hold without another main-turn reply.
 		msg := agent.LastMessage(m.Payload)
-		if !bgEnded && msg != "" && (next.State == model.StateCompleted || bgRunning) {
+		reply := msg
+		if bgEnded {
+			reply = d.replies[p.ID]
+		}
+		kept := !bgEnded && msg != "" && (next.State == model.StateCompleted || bgRunning)
+		if kept {
 			next.ReportStatus, _, _ = parseReport(msg)
 			d.keepReply(p.ID, msg)
-			d.noteReport(*p, msg, now)
 		} else if !bgEnded && next.State != model.StateCompleted && !bgRunning {
 			next.ReportStatus = ""
 		}
+		held := ""
+		if next.State == model.StateCompleted && (kept || bgEnded) {
+			d.noteMergeVerdict(*p, reply, next.ReportStatus)
+			if held, stageDone = d.holdStage(*p, reply, next.ReportStatus); held != "" {
+				next.ReportStatus, next.Detail = model.ReportBlocked, held
+			}
+		}
+		if kept {
+			d.noteReport(*p, msg, held, now)
+		}
 		if next.State == model.StateCompleted && (bgEnded || msg != "") {
 			d.relayReview(p.ID)
-			reply := msg
-			if bgEnded {
-				reply = d.replies[p.ID]
-			}
 			d.councilTurn(p.ID, reply, now)
-			if reply != "" || next.ReportStatus == model.ReportDone {
+			if held == "" && (reply != "" || next.ReportStatus == model.ReportDone) {
 				stageDone = d.onStageReplyLocked(*p, reply, next.ReportStatus, now)
 			}
 		}

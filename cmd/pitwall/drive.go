@@ -278,7 +278,8 @@ func waitTab(args []string, out, errOut io.Writer) (int, error) {
 // pitwall send still to type is not done. With doneLine, a tab is done
 // once its agent's last reply ends with a line DONE; BLOCKED: <why> there
 // ends the wait like a blocked tab. A tab that finished without either gets
-// doneNudge once, and finishing again without one prints no-done-line.
+// doneNudge once, and finishing again without one prints no-done-line. A
+// finished tab whose stage is held (model.Lane.StageHold) is blocked too.
 //
 // Workers the tab started on other machines (model.Session.Workers) count
 // only on a current state of their host, from a live watch connection. A
@@ -414,6 +415,9 @@ func waitChildren(watch *watcher, state model.State, session, until string, done
 					failed = failed || *code != 0
 				}
 			case until == "done" && finished && queued > 0:
+			case until == "done" && finished && w.Lane.StageHold() != "":
+				// Its last line is DONE, but the chain waits.
+				blocked = append(blocked, fmt.Sprintf("%s blocked: %s (%s)", head, w.Lane.CurrentStage(), w.Lane.StageHold()))
 			case until == "done" && finished && doneLine:
 				at, ok := nudged[w.ID]
 				if ok && !at.IsZero() && !since.After(at) {

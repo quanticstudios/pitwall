@@ -42,16 +42,18 @@ const (
 
 // fixRound is what a fix round adds to an escalation.
 type fixRound struct {
-	round    int
-	review   string
-	report   string   // the previous agent's last, "" for none kept
-	rejected []string // every round's, this one's last
-	title    string   // the task's ticket and title, for a prompt without its text
-	force    bool
-	same     bool             // the preset is the one the worker had
-	closed   *model.ClosedTab // the worker's record when its tab closed
-	lane     model.Lane       // the worker's lane before this round
-	actor    model.FleetActor // who asked
+	round  int
+	review string
+	report string // the previous agent's last, "" for none kept
+	// reviewFile and reportFile hold both whole, for a prompt that cuts them.
+	reviewFile, reportFile string
+	rejected               []string // every round's, this one's last
+	title                  string   // the task's ticket and title, for a prompt without its text
+	force                  bool
+	same                   bool             // the preset is the one the worker had
+	closed                 *model.ClosedTab // the worker's record when its tab closed
+	lane                   model.Lane       // the worker's lane before this round
+	actor                  model.FleetActor // who asked
 	// tab and pane are where respawn started the agent.
 	tab, pane string
 }
@@ -136,6 +138,10 @@ func (d *Daemon) fixFleet(ctx context.Context, m web.FleetFix) (tab, pane string
 	}
 	if e.fix.report == "" {
 		e.fix.report = storedReply(was)
+	}
+	e.fix.reviewFile = d.saveReport(was.ID+".fix-review", review)
+	if e.fix.report != "" {
+		e.fix.reportFile = d.saveReport(was.ID+".fix-report", e.fix.report)
 	}
 	if err := d.respawn(ctx, s, e, preset); err != nil {
 		return "", "", err
@@ -463,8 +469,8 @@ func (f *fixRound) brief(task, stat string, push bool, share int) string {
 		fmt.Fprintf(&b, "\n%s:\n<%s>\n%s\n</%s>\n", title, tag, text, tag)
 	}
 	part("Original task", "task", task, "pitwall did not keep its text. It is "+f.title+". Read the ticket and the branch's commits for the rest.")
-	part("The previous agent's last report", "report", bound(f.report, maxFixReport*share/100), "No report is kept. Judge its work from the branch.")
-	part("Review", "review", bound(f.review, maxFixReview*share/100), "")
+	part("The previous agent's last report", "report", boundIn(f.report, maxFixReport*share/100, f.reportFile), "No report is kept. Judge its work from the branch.")
+	part("Review", "review", boundIn(f.review, maxFixReview*share/100, f.reviewFile), "")
 	part("The branch's changes against the default branch", "diffstat", bound(fixText(stat), maxFixStat*share/100), "pitwall found none. Check with git.")
 	b.WriteString("\nRejected approaches, which earlier rounds or the reviewer ruled out. Don't try them again:\n" + rejectedLines(f.rejected, max(maxFixRejected*share/100, 2*maxRejection)))
 	b.WriteString("\nWhat to do:\nFix the findings in the review. If you reject a finding, say which one you reject and why instead of changing the code for it. Run the checks the task asks for. ")

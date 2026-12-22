@@ -1047,15 +1047,15 @@ func TestMergeWhenGreenStages(t *testing.T) {
 }
 
 // TestMergeWhenGreenNoVerdict: a reviewer that ends without a readable
-// verdict finishes its chain and clears no hold. Asked again, its SHIP does.
+// verdict is held in its stage and clears no hold. Asked again, its SHIP does.
 func TestMergeWhenGreenNoVerdict(t *testing.T) {
 	h, turn, _ := stageHub(t, "engineer")
 	turn("Added cache.\nDONE", 1)
 	turn("FIX: 1 finding\nDONE", 0)
 	turn("Added mutex.\nDONE", 1)
-	turn("Looks fine to me, I would SHIP this.\nDONE", 2)
+	turn("Looks fine to me, I would SHIP this.\nDONE", 1)
 	h.wantWhy("no verdict", sentBack)
-	turn("SHIP", 2)
+	turn("SHIP", 1)
 	h.wantWhy("SHIP in a turn that did not end with DONE", sentBack)
 	turn("SHIP\nDONE", 2)
 	if am := h.tick(next); am != (model.AutoMerge{}) {

@@ -16,6 +16,21 @@ type StageStep struct {
 	FinishedAt time.Time  `json:",omitzero"`
 	SignedOff  time.Time  `json:",omitzero"`
 	Spec       string     `json:",omitempty"` // design spec path handed off by this stage
+	Hold       string     `json:",omitempty"` // why this stage's DONE did not hand off, such as HoldNoVerdict
+}
+
+// Holds of a reviewer stage that ended with DONE.
+const (
+	HoldNoVerdict = "no verdict"           // its report has no readable SHIP or FIX
+	HoldNoAuthor  = "FIX, no stage to fix" // no stage before it wrote the code
+)
+
+// StageHold is why the active stage's DONE did not hand off, or "".
+func (l Lane) StageHold() string {
+	if l.StageIndex < 0 || l.StageIndex >= len(l.Stages) {
+		return ""
+	}
+	return l.Stages[l.StageIndex].Hold
 }
 
 // StageSignOff holds the pending user sign-off for the active stage until a
@@ -71,7 +86,8 @@ func (l Lane) StageNames() []string {
 }
 
 // StageChain renders the lane's stage chain and progress, such as
-// "designer ✓ → frontend ● → reviewer → qa".
+// "designer ✓ → frontend ● → reviewer → qa", with the active stage's hold
+// after it, as "reviewer ● (no verdict)".
 func (l Lane) StageChain() string {
 	if len(l.Stages) == 0 {
 		return ""
@@ -83,6 +99,9 @@ func (l Lane) StageChain() string {
 			parts[i] = s.Agent + " ✓"
 		case i == l.StageIndex:
 			parts[i] = s.Agent + " ●"
+			if s.Hold != "" {
+				parts[i] += " (" + s.Hold + ")"
+			}
 		default:
 			parts[i] = s.Agent
 		}

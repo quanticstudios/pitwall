@@ -145,79 +145,63 @@ func StageAuthorModel(l model.Lane, s config.Settings, stageIdx int) string {
 	return ""
 }
 
-// ParseReviewVerdict reads a strict verdict line ("SHIP" or "FIX", matching
-// reviewer.md) from report, ignoring fenced code blocks, list items, and
-// mentions in prose. It returns "SHIP", "FIX", or "".
+// ParseReviewVerdict reads a verdict line from report: "SHIP" or "FIX", after
+// an optional "Verdict:" label and with or without more text after it. It
+// ignores code blocks, list items and mentions in prose. The last verdict
+// line counts. It returns "SHIP", "FIX", or "".
 func ParseReviewVerdict(report string) string {
-	verdict := ""
-	inFence := false
+	verdict, fence := "", ""
 	for line := range strings.SplitSeq(report, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if v := matchVerdictLine(trimmed); v != "" {
-			verdict = v
+		mark := fenceMark(trimmed)
+		switch {
+		case fence != "":
+			if strings.HasPrefix(mark, fence) && mark == trimmed {
+				fence = ""
+			}
+		case mark != "" && !(mark[0] == '`' && strings.Contains(trimmed[len(mark):], "`")): // else ```code``` on one line
+			fence = mark
+		case strings.HasPrefix(line, "    "), strings.HasPrefix(line, "\t"): // an indented code block
+		default:
+			verdict = cmp.Or(matchVerdictLine(trimmed), verdict)
 		}
 	}
 	return verdict
 }
 
+// fenceMark is the run of three or more ` or ~ that line starts with, or "".
+func fenceMark(line string) string {
+	for _, c := range []string{"`", "~"} {
+		if n := len(line) - len(strings.TrimLeft(line, c)); n >= 3 {
+			return line[:n]
+		}
+	}
+	return ""
+}
+
+var (
+	verdictLabelRe = regexp.MustCompile("^[*_`]*(?i:verdict)[*_`]*\\s*:")
+	verdictWordRe  = regexp.MustCompile("^[*_`\\s]*(FIX|SHIP)[*_`]*(.*)$")
+	// verdictTailRe is what may follow the word: nothing, or punctuation that
+	// ends it. "FIX the typo", "FIX.md" and "FIX-level" are prose.
+	verdictTailRe = regexp.MustCompile("^(?:[.!]*[*_`\\s]*$|:|[.,;!]+[*_`]*\\s|\\s*[—–(]|\\s+-)")
+	// verdictBothRe is a line that names both words, as instructions do.
+	verdictBothRe = regexp.MustCompile("^\\s*(?:or\\b|[/|])")
+)
+
 func matchVerdictLine(line string) string {
-	if line == "" || isListLine(line) {
+	if isListLine(line) {
 		return ""
 	}
-	s := strings.TrimSpace(strings.TrimLeft(line, "#> \t"))
-	s = stripOuterEmphasis(s)
-	hasLabel := false
-	if label, rest, ok := strings.Cut(s, ":"); ok {
-		rawLabel := strings.TrimSpace(label)
-		if strings.EqualFold(strings.Trim(rawLabel, "*_`"), "verdict") {
-			// If emphasis opened before "Verdict" and closed right after ":",
-			// strip that closing marker without touching emphasis around the value.
-			if lead := rawLabel[:len(rawLabel)-len(strings.TrimLeft(rawLabel, "*_`"))]; lead != "" && !strings.HasSuffix(rawLabel, lead) {
-				rest = strings.TrimPrefix(rest, lead)
-			}
-			s = stripOuterEmphasis(strings.TrimSpace(rest))
-			hasLabel = true
-		}
-	}
-	if s == "" {
+	s := strings.TrimLeft(line, "#> \t")
+	label := verdictLabelRe.FindString(s)
+	m := verdictWordRe.FindStringSubmatch(s[len(label):])
+	if m == nil {
 		return ""
 	}
-	var token, tail string
-	if before, after, ok := strings.Cut(s, ":"); ok {
-		w := stripOuterEmphasis(strings.TrimSpace(before))
-		if w == "FIX" || w == "SHIP" {
-			return w
-		}
-		_ = after
-	}
-	if i := strings.IndexAny(s, " \t"); i >= 0 {
-		token, tail = s[:i], strings.TrimSpace(s[i:])
-	} else {
-		token = s
-	}
-	token = stripOuterEmphasis(token)
-	if strings.HasSuffix(token, ":") {
-		w := strings.TrimSuffix(token, ":")
-		if w == "FIX" || w == "SHIP" {
-			return w
-		}
-	}
-	bare := strings.TrimRight(token, ".!")
-	if bare != "FIX" && bare != "SHIP" {
-		return ""
-	}
-	if tail == "" {
-		return bare
-	}
-	if hasLabel && (strings.HasPrefix(tail, "-") || strings.HasPrefix(tail, "(") || strings.HasPrefix(tail, ":")) {
-		return bare
+	if tail := m[2]; verdictTailRe.MatchString(tail) ||
+		label != "" && strings.HasPrefix(tail, " ") && !verdictBothRe.MatchString(tail) {
+		return m[1]
 	}
 	return ""
 }
@@ -231,20 +215,6 @@ func isListLine(line string) bool {
 		i++
 	}
 	return i > 0 && i+1 < len(line) && (line[i] == '.' || line[i] == ')') && line[i+1] == ' '
-}
-
-func stripOuterEmphasis(s string) string {
-	for {
-		prev := s
-		for _, tok := range []string{"**", "__", "`", "*", "_"} {
-			if len(s) > 2*len(tok) && strings.HasPrefix(s, tok) && strings.HasSuffix(s, tok) {
-				s = strings.TrimSpace(s[len(tok) : len(s)-len(tok)])
-			}
-		}
-		if s == prev {
-			return s
-		}
-	}
 }
 
 // ExtractDesignSpec finds the designer's spec path (such as design/ENG-3600.md)

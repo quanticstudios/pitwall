@@ -83,8 +83,9 @@ func cut(s string, n int) string {
 // noteReport posts the card of the turn pane p's agent just ended, its
 // last message msg, into the chat of p's orchestrator: the tab that
 // started p's tab. One card per turn: a turn already posted stays as it
-// is. Callers hold d.mu, after keepReply counted the turn.
-func (d *Daemon) noteReport(p model.Pane, msg string, at time.Time) {
+// is. held is why the turn's DONE does not count (holdStage), or "". Callers
+// hold d.mu, after keepReply counted the turn.
+func (d *Daemon) noteReport(p model.Pane, msg, held string, at time.Time) {
 	i := slices.IndexFunc(d.st.Workspaces, func(w model.Workspace) bool { return w.ID == p.WorkspaceID })
 	if i < 0 || d.st.Workspaces[i].Parent == "" || d.st.Workspaces[i].RemoteParent {
 		return
@@ -104,6 +105,9 @@ func (d *Daemon) noteReport(p model.Pane, msg string, at time.Time) {
 	}
 	r := model.Report{Tab: w.ID, Pane: p.ID, Name: name, PR: d.st.PRs[w.ID].Number, Turn: d.turnCount[p.ID], At: at}
 	r.Status, r.Line, r.Body = parseReport(msg)
+	if held != "" {
+		r.Status, r.Line = model.ReportBlocked, held
+	}
 	if m := prRef.FindStringSubmatch(msg); r.PR == 0 && m != nil {
 		r.PR, _ = strconv.Atoi(cmp.Or(m[1], m[2]))
 	}

@@ -476,6 +476,9 @@ func (d *Daemon) chatReason(pane string) (wait bool, again time.Duration) {
 // failed turn, which waits for the user's Send (paused). Callers hold
 // d.mu.
 func (d *Daemon) queueWait(pane string, q *chatQueue, g vt.Grid) (why string, paused bool, until time.Time) {
+	if d.handingOff(pane) != "" {
+		return waitStart, false, time.Time{}
+	}
 	if d.queueOrphaned(pane, q) {
 		return waitGone, true, time.Time{}
 	}
@@ -572,6 +575,7 @@ type savedMail struct {
 	Plain  bool                `json:"plain,omitempty"`
 	Notice string              `json:"notice,omitempty"`
 	Owner  model.Provider      `json:"owner,omitempty"`
+	Was    string              `json:"was,omitempty"` // letter.was
 	Fleet  *model.FleetMessage `json:"fleet,omitempty"`
 }
 
@@ -626,7 +630,7 @@ func (d *Daemon) queuesJSON() ([]byte, uint64) {
 		var mail []savedMail
 		for _, l := range q {
 			if persistableMail(l) {
-				m := savedMail{From: l.from, Text: l.text, Plain: l.plain, Notice: l.notice, Owner: l.owner}
+				m := savedMail{From: l.from, Text: l.text, Plain: l.plain, Notice: l.notice, Owner: l.owner, Was: l.was}
 				if fm := l.fleet; fm.ID != "" {
 					fm.Excerpt = "" // Text already holds what the daemon will type.
 					fm.State = model.FleetQueued
@@ -718,7 +722,7 @@ func (d *Daemon) loadQueuesMode(handoff bool) {
 		pi := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == pane })
 		if pi < 0 {
 			if len(s.Mail) > 0 {
-				d.dropSavedFleetMail(s.Mail)
+				d.dropSavedFleetMail(pane, "its pane was gone after pitwall restarted", s.Mail)
 				dropped += len(s.Mail)
 				log.Printf("pane %s: dropped %d queued message(s) after restart (pane closed)", pane, len(s.Mail))
 			}
@@ -740,14 +744,17 @@ func (d *Daemon) loadQueuesMode(handoff bool) {
 			if handoff {
 				keep = !sp.Exited && sp.Provider != "" && sp.Provider != model.ProviderTerminal
 			}
+			if w := d.workspace(sp.WorkspaceID); w != nil && w.Lane.PendingAdvance != nil && d.stagePaneLocked(*w) == pane {
+				keep = true // the hand-off resumes, and the next stage gets them
+			}
 			if !keep {
-				d.dropSavedFleetMail(s.Mail)
+				d.dropSavedFleetMail(pane, "its agent did not resume after pitwall restarted", s.Mail)
 				dropped += len(s.Mail)
 				log.Printf("pane %s: dropped %d queued message(s) after restart (agent did not resume)", pane, len(s.Mail))
 				continue
 			}
 			for _, m := range s.Mail {
-				l := letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner, restored: !handoff}
+				l := letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner, was: m.Was, restored: !handoff}
 				if d.fleetJournal.path != "" {
 					l.fleet = m.fleetMessage()
 					if l.fleet.ID != "" {
@@ -767,11 +774,14 @@ func (d *Daemon) loadQueuesMode(handoff bool) {
 	}
 }
 
-func (d *Daemon) dropSavedFleetMail(mail []savedMail) {
-	if d.fleetJournal.path != "" {
-		for _, m := range mail {
+// dropSavedFleetMail records that mail for pane was dropped and tells its
+// senders why. Callers hold d.mu.
+func (d *Daemon) dropSavedFleetMail(pane, why string, mail []savedMail) {
+	for _, m := range mail {
+		if d.fleetJournal.path != "" {
 			d.fleetJournal.add(m.fleetMessage(), model.FleetDropped)
 		}
+		d.tellSender(letter{from: m.From, text: m.Text}, pane, why)
 	}
 }
 
