@@ -30,7 +30,8 @@ type delRepo struct {
 	h                chatHub
 	calls            []string
 	merged           bool
-	confirm, list    func() ([]byte, error) // gh pr view <n> and gh pr list; nil for GitHub's usual answer
+	confirm, list    func() ([]byte, error) // gh pr view <n> and gh pr list --base; nil for GitHub's usual answer
+	headList         func() ([]byte, error) // gh pr list --head; nil for GitHub's usual answer
 	afterMergeHook   func()
 	hang, sshTouched string
 	mergeCtxErr      error // the merge's context's error after afterMergeHook ran
@@ -79,6 +80,10 @@ func newDelRepo(t *testing.T) *delRepo {
 			return x.confirm()
 		case args[0] == "pr" && args[1] == "view":
 			return json.Marshal(map[string]any{"state": state, "headRefName": "fix", "headRefOid": x.head, "isCrossRepository": false})
+		case args[0] == "pr" && args[1] == "list" && slices.Contains(args, "--head") && x.headList != nil:
+			return x.headList()
+		case args[0] == "pr" && args[1] == "list" && slices.Contains(args, "--head"):
+			return []byte("[]"), nil
 		case args[0] == "pr" && args[1] == "list" && x.list != nil:
 			return x.list()
 		case args[0] == "pr" && args[1] == "list":
@@ -143,7 +148,8 @@ func TestDeleteBranchDeletes(t *testing.T) {
 		t.Fatal("the local branch went with it")
 	}
 	want := []string{"pr view fix --repo o/a --json number,state,headRefName,headRefOid", "pr merge 9 --repo o/a --squash --match-head-commit " + x.head,
-		"pr view 9 --repo o/a --json state,headRefName,headRefOid,isCrossRepository", "pr list --repo o/a --base fix --state open --json number"}
+		"pr view 9 --repo o/a --json state,headRefName,headRefOid,isCrossRepository", "pr list --repo o/a --base fix --state open --json number",
+		"pr list --repo o/a --head fix --state open --json number"}
 	if !slices.Equal(x.calls, want) {
 		t.Fatalf("gh calls\n%q\nwant\n%q", x.calls, want)
 	}
@@ -207,6 +213,22 @@ func TestDeleteBranchStackedBase(t *testing.T) {
 	x.list = func() ([]byte, error) { return []byte(`[{"number": 12}, {"number": 14}]`), nil }
 	data, err := x.merge(context.Background(), nil)
 	x.wantKept(data, err, "base of open pull requests: #12, #14")
+}
+
+// TestDeleteBranchSharedHead: another open pull request from the same
+// branch, to another base, keeps it, since deleting the branch would close
+// that pull request; the one being merged is not counted.
+func TestDeleteBranchSharedHead(t *testing.T) {
+	x := newDelRepo(t)
+	x.headList = func() ([]byte, error) { return []byte(`[{"number": 9}, {"number": 15}]`), nil }
+	data, err := x.merge(context.Background(), nil)
+	x.wantKept(data, err, "head of open pull requests: #15")
+
+	x = newDelRepo(t)
+	x.headList = func() ([]byte, error) { return []byte(`[{"number": 9}]`), nil }
+	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
+		t.Fatalf("only the merged pull request on the branch: %v, %v; want deleted", data, err)
+	}
 }
 
 // TestDeleteBranchAlreadyGone: GitHub deleted the branch before the push;
@@ -342,13 +364,14 @@ func TestDeleteBranchRetryAfterFailure(t *testing.T) {
 // field, keep the branch (Sol db-s4).
 func TestDeleteBranchBadGhJSON(t *testing.T) {
 	for _, c := range []struct {
-		name          string
-		confirm, list string
-		why           string
+		name                    string
+		confirm, list, headList string
+		why                     string
 	}{
-		{"truncated view", `{"state": "MER`, "", "unexpected answer from gh"},
-		{"view without headRefOid", `{"state": "MERGED", "headRefName": "fix", "isCrossRepository": false}`, "", "unexpected answer from gh"},
-		{"truncated list", "", `[{"num`, "could not check for pull requests based on it"},
+		{"truncated view", `{"state": "MER`, "", "", "unexpected answer from gh"},
+		{"view without headRefOid", `{"state": "MERGED", "headRefName": "fix", "isCrossRepository": false}`, "", "", "unexpected answer from gh"},
+		{"truncated list", "", `[{"num`, "", "could not check for pull requests based on it"},
+		{"truncated head list", "", "", `[{"num`, "could not check for pull requests from it"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			x := newDelRepo(t)
@@ -357,6 +380,9 @@ func TestDeleteBranchBadGhJSON(t *testing.T) {
 			}
 			if c.list != "" {
 				x.list = func() ([]byte, error) { return []byte(c.list), nil }
+			}
+			if c.headList != "" {
+				x.headList = func() ([]byte, error) { return []byte(c.headList), nil }
 			}
 			data, err := x.merge(context.Background(), nil)
 			x.wantKept(data, err, c.why)

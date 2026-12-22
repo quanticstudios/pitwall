@@ -1555,6 +1555,9 @@ After the merge, pitwall:
 3. Asks `gh pr list --repo <owner/name> --base <branch> --state open`,
    and keeps a branch other open pull requests are based on. GitHub
    decides what a deletion does to them, so this check is best effort.
+   It also asks `gh pr list --repo <owner/name> --head <branch> --state
+   open`, and keeps a branch that another open pull request, to another
+   base, comes from: deleting it would close that pull request.
 4. Deletes it with `git push --porcelain
    --force-with-lease=refs/heads/<branch>:<expectedHead> <url>
    :refs/heads/<branch>`, the guard's deny list checking that exact
@@ -1575,7 +1578,7 @@ pitwall cannot say. The answer has exactly one of:
 | Key | Means |
 | --- | --- |
 | `branchDeleted: true` | the remote has no such branch now: this push deleted it, or GitHub did first |
-| `branchKept: "<why>"` | the branch is on the remote, and pitwall did not delete it: `queued` (with `merged: false`), `fork`, `default branch`, `base of open pull requests: #12, #14`, `could not check for pull requests based on it`, `moved`, `no single push URL: ...`, `cancelled`, `unexpected answer from gh`, or git's words |
+| `branchKept: "<why>"` | the branch is on the remote, and pitwall did not delete it: `queued` (with `merged: false`), `fork`, `default branch`, `base of open pull requests: #12, #14`, `head of open pull requests: #15`, `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL: ...`, `cancelled`, `unexpected answer from gh`, or git's words |
 | `branchUnknown: "<why>"` | the push, or the `git ls-remote` after it, failed, so pitwall cannot say; check on GitHub or send the request again |
 
 The request can be sent again. A pull request already merged at

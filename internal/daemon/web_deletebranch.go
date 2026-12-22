@@ -92,19 +92,28 @@ func (h chatHub) deleteMerged(ctx context.Context, root *os.Root, trust pinned.R
 	if slices.Contains([]string{"main", "master", def}, branch) {
 		return kept("default branch")
 	}
-	out, err = ghRead("pr", "list", "--repo", repo, "--base", branch, "--state", "open", "--json", "number")
-	var based []struct{ Number int }
-	switch {
-	case ctx.Err() != nil:
-		return kept("cancelled")
-	case err != nil || json.Unmarshal(out, &based) != nil || slices.ContainsFunc(based, func(p struct{ Number int }) bool { return p.Number <= 0 }):
-		return kept("could not check for pull requests based on it")
-	case len(based) > 0:
-		nums := make([]string, len(based))
-		for i, p := range based {
-			nums[i] = "#" + strconv.Itoa(p.Number)
+	// why: deleting the branch closes the open pull requests from it, and GitHub may close the ones based on it.
+	for _, c := range []struct{ flag, kept, failed string }{
+		{"--base", "base of open pull requests: ", "could not check for pull requests based on it"},
+		{"--head", "head of open pull requests: ", "could not check for pull requests from it"},
+	} {
+		out, err := ghRead("pr", "list", "--repo", repo, c.flag, branch, "--state", "open", "--json", "number")
+		var open []struct{ Number int }
+		switch {
+		case ctx.Err() != nil:
+			return kept("cancelled")
+		case err != nil || json.Unmarshal(out, &open) != nil || slices.ContainsFunc(open, func(p struct{ Number int }) bool { return p.Number <= 0 }):
+			return kept(c.failed)
 		}
-		return kept("base of open pull requests: " + strings.Join(nums, ", "))
+		var nums []string
+		for _, p := range open {
+			if strconv.Itoa(p.Number) != n {
+				nums = append(nums, "#"+strconv.Itoa(p.Number))
+			}
+		}
+		if len(nums) > 0 {
+			return kept(c.kept + strings.Join(nums, ", "))
+		}
 	}
 	if ctx.Err() != nil {
 		return kept("cancelled")
