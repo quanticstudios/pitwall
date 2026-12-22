@@ -31,6 +31,11 @@ type stream struct {
 	tools    map[string]session.ToolCall // tool_use id: the call so far
 	bg       map[string]session.ToolCall // tool_use id: a call whose shell runs in the background
 	tasks    map[string]string           // a background shell's task id: its call's tool_use id
+	// outs are the output files of the background shells that run, by
+	// tool_use id; taskTmp and taskDir are where Claude keeps them, ""
+	// for a stream that reads none.
+	outs             map[string]*taskFile
+	taskTmp, taskDir string
 	// agentsBg are the subagents that run in the background, by tool_use
 	// id: they outlive the turn that started them.
 	agentsBg map[string]session.ToolCall

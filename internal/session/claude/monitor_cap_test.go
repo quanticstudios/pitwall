@@ -21,8 +21,8 @@ func TestMonitorOutputCapped(t *testing.T) {
 		last = s.monitorEvent("t1", fmt.Sprintf("event %05d %s", i, pad))
 	}
 	out := last[0].Tool.Output
-	if len(out) > monitorKeep {
-		t.Errorf("output is %d bytes after 20,000 events, want at most %d", len(out), monitorKeep)
+	if len(out) > outputKeep {
+		t.Errorf("output is %d bytes after 20,000 events, want at most %d", len(out), outputKeep)
 	}
 	if !strings.HasSuffix(out, "event 19999 "+pad) || !strings.HasPrefix(out, "event ") {
 		t.Errorf("output does not keep whole newest lines: starts %q, ends %q", out[:20], out[len(out)-20:])
