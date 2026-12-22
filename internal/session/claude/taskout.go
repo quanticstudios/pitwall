@@ -1,6 +1,8 @@
 package claude
 
 import (
+	"bytes"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -63,10 +65,18 @@ func taskRoot(env []string, cwd string) (tmp, dir string) {
 
 // taskFile is a background command's output file and how far it was read.
 type taskFile struct {
-	tmp, path string // path is relative to tmp
-	off       int64  // only follow uses it
-	ended     bool   // the command ended: one more read is the last
+	tmp, path string        // path is relative to tmp
+	off       int64         // only follow uses it and tail
+	tail      []byte        // the last bytes read, up to tailKeep, which end at off
+	ended     bool          // the command ended: one more read is the last
+	done      chan struct{} // closed once follow ends; nil before it starts
 }
+
+// tailKeep is how much of what was read is compared with the file at the
+// next read, to tell a file that grew from one written anew.
+// shortcut: a new file that repeats those bytes in that place reads as one
+// that grew; compare more if a user's output does.
+const tailKeep = 1 << 10
 
 // readTask is taskFile.read; a var for tests.
 var readTask = (*taskFile).read
@@ -95,11 +105,18 @@ func (f *taskFile) read() (text string, first bool) {
 	}
 	defer file.Close()
 	st, err := file.Stat()
-	if err != nil || links != 1 || !ownFile(st) {
+	if err != nil || links != 1 || !ownFile(file) {
 		return "", false
 	}
-	if st.Size() < f.off {
-		f.off = 0 // it was emptied or replaced
+	if f.off > 0 {
+		was := make([]byte, len(f.tail))
+		n, err := file.ReadAt(was, f.off-int64(len(was)))
+		if err != nil && err != io.EOF {
+			return "", false
+		}
+		if st.Size() < f.off || !bytes.Equal(was[:n], f.tail) {
+			f.off = 0 // it was emptied or replaced
+		}
 	}
 	if st.Size() == f.off {
 		return "", false
@@ -119,6 +136,11 @@ func (f *taskFile) read() (text string, first bool) {
 	}
 	first, skipped := f.off == 0, from > f.off
 	f.off = from + int64(len(b))
+	if first || skipped {
+		f.tail = nil
+	}
+	f.tail = append(f.tail, b[max(0, len(b)-tailKeep):]...)
+	f.tail = bytes.Clone(f.tail[max(0, len(f.tail)-tailKeep):])
 	if skipped {
 		return wholeStart(string(b)), first
 	}
@@ -154,11 +176,11 @@ func (s *stream) taskOutput(id string, f *taskFile, text string, first, last boo
 	return out
 }
 
-// follow reports what background commands print until none runs or the chat
-// ends, then closes done. It reads without d.mu, so a file system that hangs
-// holds up nothing but follow.
-func (d *driver) follow(done chan struct{}) {
-	defer close(done)
+// follow reports what the background command of call id prints until it or
+// the chat ends, then closes f.done. Each command has its own, and it reads
+// without d.mu, so a file system that hangs holds up nothing else.
+func (d *driver) follow(id string, f *taskFile) {
+	defer close(f.done)
 	t := time.NewTicker(taskPoll)
 	defer t.Stop()
 	for eof := false; ; {
@@ -168,45 +190,39 @@ func (d *driver) follow(done chan struct{}) {
 		case <-t.C:
 		}
 		d.mu.Lock()
-		outs := maps.Clone(d.s.outs)
+		last := eof || f.ended
 		d.mu.Unlock()
-		for id, f := range outs {
-			d.mu.Lock()
-			last := eof || f.ended
-			d.mu.Unlock()
-			text, first := readTask(f)
-			d.mu.Lock()
-			if !d.dead {
-				for _, e := range d.s.taskOutput(id, f, text, first, last) {
-					d.post(e)
-				}
-			}
-			d.mu.Unlock()
-		}
+		text, first := readTask(f)
 		d.mu.Lock()
-		if eof || len(d.s.outs) == 0 {
-			d.following = nil
-			d.mu.Unlock()
+		evs := d.s.taskOutput(id, f, text, first, last)
+		if !d.dead {
+			for _, e := range evs {
+				d.post(e)
+			}
+		}
+		gone := d.s.outs[id] != f
+		d.mu.Unlock()
+		if gone {
 			return
 		}
-		d.mu.Unlock()
 	}
 }
 
-// lastReadWait is how long the chat's end waits for follow's last read.
+// lastReadWait is how long the chat's end waits for the last reads.
 const lastReadWait = 250 * time.Millisecond
 
-// awaitFollow waits for follow to end, but not for a file system that hangs.
-// Call it once d.eof is closed.
+// awaitFollow waits for every follow to end, but not for a file system that
+// hangs. Call it once d.eof is closed.
 func (d *driver) awaitFollow() {
 	d.mu.Lock()
-	done := d.following
+	outs := maps.Clone(d.s.outs)
 	d.mu.Unlock()
-	if done == nil {
-		return
-	}
-	select {
-	case <-done:
-	case <-time.After(lastReadWait):
+	timeout := time.After(lastReadWait)
+	for _, f := range outs {
+		select {
+		case <-f.done:
+		case <-timeout:
+			return
+		}
 	}
 }

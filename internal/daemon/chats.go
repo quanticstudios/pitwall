@@ -786,7 +786,23 @@ func (c *chat) stop(why string) {
 	}
 	cancel()
 	c.drv = nil
-	c.starts++ // what the closed process still emits is dropped
+	c.lastOutput()
+	c.starts++ // what else the closed process emitted is dropped
+}
+
+// lastOutput applies what the closed process still reported of background
+// calls the chat shows, and none of its other events, which could start or
+// end a turn. Call it before another process starts.
+func (c *chat) lastOutput() {
+	c.evMu.Lock()
+	evs := slices.Clone(c.evs)
+	c.evMu.Unlock()
+	for _, e := range evs {
+		if e.start == c.starts && e.Type == session.EventContent && e.Tool != nil && e.Tool.Background != "" &&
+			slices.ContainsFunc(c.snap.Content, func(it session.Item) bool { return it.ID == e.ItemID && it.Kind == e.Kind }) {
+			c.commit(session.Reduce(c.snap, e.Event), e.CreatedAt)
+		}
+	}
 }
 
 // chatSwitch moves c to the provider m names, between turns, as aide's
@@ -1213,6 +1229,8 @@ func (c *chat) close() {
 					log.Printf("chat %s: close: %q", c.id, err)
 				}
 				c.drv = nil
+				c.lastOutput()
+				c.starts++ // as stop does
 			}
 			c.hold = time.Time{}
 			c.publish() // a held append, to the log and the subs
@@ -1273,10 +1291,15 @@ func (c *chat) loop(d *Daemon) {
 			}
 		case <-c.wake:
 			c.evMu.Lock()
-			evs := c.evs
-			c.evs = nil
+			n := len(c.evs)
 			c.evMu.Unlock()
-			for _, e := range evs {
+			for range n {
+				// One at a time, so a stop that an event causes finds the rest.
+				c.evMu.Lock()
+				e := c.evs[0]
+				c.evs[0] = chatEvent{}
+				c.evs = c.evs[1:]
+				c.evMu.Unlock()
 				if e.start == c.starts {
 					d.chatEvent(c, e.Event)
 				}

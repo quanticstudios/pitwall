@@ -321,8 +321,6 @@ type driver struct {
 	closing bool                // Close was called
 	reqs    int                 // control requests the driver sent
 	pending map[string]stopWait // stop_task requests waiting for a control_response
-
-	following chan struct{} // closed once follow ends; nil while it does not run
 }
 
 // stopWait is a stop_task request: the call it stops and who waits for it.
@@ -406,9 +404,11 @@ func (d *driver) read(stdout io.Reader) {
 			for _, e := range d.s.line(b) {
 				d.post(e)
 			}
-			if len(d.s.outs) > 0 && d.following == nil {
-				d.following = make(chan struct{})
-				go d.follow(d.following)
+			for id, f := range d.s.outs {
+				if f.done == nil {
+					f.done = make(chan struct{})
+					go d.follow(id, f)
+				}
 			}
 			if d.s.reply != nil {
 				reply, d.s.reply = d.s.reply, nil
