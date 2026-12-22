@@ -55,6 +55,7 @@ type stubDriver struct {
 	turns  int
 	calls  []string
 	msgs   []session.Message // what Send got
+	last   []session.Event   // what Close emits before it returns
 	closed bool
 }
 
@@ -129,7 +130,11 @@ func (s *stubDriver) Set(_ context.Context, x session.Settings) error {
 func (s *stubDriver) Close(context.Context) error {
 	s.mu.Lock()
 	s.closed = true
+	last := s.last
 	s.mu.Unlock()
+	for _, e := range last {
+		s.event(e)
+	}
 	return nil
 }
 

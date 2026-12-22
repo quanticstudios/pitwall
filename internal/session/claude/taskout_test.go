@@ -245,6 +245,48 @@ func TestTaskOutputShorterFile(t *testing.T) {
 	}
 }
 
+// TestTaskOutputRewrittenFile: a file whose text before the last read's end
+// is not what was read is read from its start, whatever its length.
+func TestTaskOutputRewrittenFile(t *testing.T) {
+	inPlace := func(t *testing.T, path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		set  func(t *testing.T, path, text string)
+		text string
+	}{
+		"replaced by one of the same length": {func(t *testing.T, path, text string) {
+			inPlace(t, path+".new", text)
+			if err := os.Rename(path+".new", path); err != nil {
+				t.Fatal(err)
+			}
+		}, "two\n"},
+		"emptied and filled to the same length": {inPlace, "two\n"},
+		"emptied and grown past the last read":  {inPlace, "two\nthree\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, path := taskFixture(t)
+			startTask(t, s)
+			appendTo(t, path, "one\n")
+			pollTask(s)
+			tc.set(t, path, tc.text)
+			evs := pollTask(s)
+			if len(evs) == 0 {
+				t.Fatal("no update")
+			}
+			if got, want := lastTool(t, evs).Output, bgStarted+"\none\n"+tc.text; got != want {
+				t.Fatalf("output %q, want %q", got, want)
+			}
+			appendTo(t, path, "more\n")
+			if got, want := lastTool(t, pollTask(s)).Output, bgStarted+"\none\n"+tc.text+"more\n"; got != want {
+				t.Fatalf("after it grew %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestTaskOutputSwappedFolder: a folder that becomes a link while it is
 // read never gives another folder's file.
 func TestTaskOutputSwappedFolder(t *testing.T) {
@@ -312,7 +354,7 @@ func runTask(w io.Writer) {
 	fmt.Fprintln(w, taskResult("b96"))
 }
 
-func following(d *driver) bool { return d.following != nil }
+func following(d *driver) bool { return len(d.s.outs) > 0 }
 
 // until waits for ok, which it calls with d.mu held.
 func until(t *testing.T, d *driver, what string, ok func() bool) {
@@ -452,21 +494,69 @@ func TestDriverSlowFile(t *testing.T) {
 	d.mu.Unlock()
 }
 
+// TestDriverSlowFileAlone: a file that hangs costs no other task its output,
+// the last of it at the chat's end included.
+func TestDriverSlowFileAlone(t *testing.T) {
+	hung, free := make(chan struct{}, 1), make(chan struct{})
+	old := readTask
+	readTask = func(f *taskFile) (string, bool) {
+		if filepath.Base(f.path) != "b96.output" {
+			return old(f)
+		}
+		select {
+		case hung <- struct{}{}:
+		default:
+		}
+		<-free
+		return "", false
+	}
+	d, outW, path := followed(t)
+	t.Cleanup(func() { // before followed's, which waits for follow
+		close(free)
+		outW.Close()
+		until(t, d, "reading ends", func() bool { return !following(d) })
+		readTask = old
+	})
+	<-hung
+	other := strings.NewReplacer(`"bg"`, `"bg2"`, "b96", "b97")
+	fmt.Fprintln(outW, other.Replace(use("bg", "Bash", `{"command":"y","run_in_background":true}`)))
+	fmt.Fprintln(outW, other.Replace(taskResult("b96")))
+	path = filepath.Join(filepath.Dir(path), "b97.output")
+	appendTo(t, path, "one\n")
+	until(t, d, "the other task's output", func() bool { return strings.HasSuffix(lastCall(d).Output, "\none\n") })
+	d.mu.Lock() // no poll can finish between the write and the end
+	appendTo(t, path, "last words\n")
+	outW.Close()
+	<-d.eof
+	d.mu.Unlock()
+	d.awaitFollow()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dead = true // as wait does next
+	if got := lastCall(d); got.CallID != "bg2" || !strings.HasSuffix(got.Output, "\none\nlast words\n") {
+		t.Fatalf("at the chat's end %+v", got)
+	}
+}
+
 // TestOwnFile: another user's file is not this user's.
 func TestOwnFile(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+	other := "/"
+	if runtime.GOOS == "windows" {
+		other = filepath.Join(os.Getenv("SystemRoot"), "System32", "ntdll.dll") // TrustedInstaller's
+	} else if os.Getuid() == 0 {
 		t.Skip("needs a file of another user")
 	}
-	root, err := os.Stat("/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mine, err := os.Stat(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ownFile(root) || !ownFile(mine) {
-		t.Fatalf("/ is own: %v, a temp folder is own: %v", ownFile(root), ownFile(mine))
+	mine := filepath.Join(t.TempDir(), "mine")
+	appendTo(t, mine, "x")
+	for path, want := range map[string]bool{other: false, mine: true} {
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ownFile(f); got != want {
+			t.Errorf("%s is own: %v, want %v", path, got, want)
+		}
+		f.Close()
 	}
 }
 

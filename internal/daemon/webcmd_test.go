@@ -1550,6 +1550,155 @@ func TestWebStopBackgroundTaskProviderIDAndConfirm(t *testing.T) {
 	})
 }
 
+// bgCall is background call bg1 in state with output.
+func bgCall(state, output string) session.Event {
+	return session.Event{Type: session.EventContent, ItemID: "bg1", Kind: session.KindToolCall, Tool: &session.ToolCall{
+		CallID: "bg1", ToolName: "Bash", Command: "npm run dev", Status: "completed", Background: state, Output: output, Input: json.RawMessage(`{}`),
+	}}
+}
+
+// liveSnap is chat id's snapshot, taken on its loop.
+func liveSnap(d *Daemon, id string) (s session.Snapshot) {
+	d.mu.Lock()
+	c := d.chats[id]
+	d.mu.Unlock()
+	c.run(func() { s = c.snap })
+	return s
+}
+
+// bgOf is background call bg1 of s, zero when s has none.
+func bgOf(s session.Snapshot) session.ToolCall {
+	for _, it := range s.Content {
+		if it.ID == "bg1" && it.Tool != nil {
+			return *it.Tool
+		}
+	}
+	return session.ToolCall{}
+}
+
+// TestChatStoppedTaskStaysStopped: output the driver queued before a stop's
+// answer reaches the call after it, and does not show it as running again.
+func TestChatStoppedTaskStaysStopped(t *testing.T) {
+	prov := &fullCapProvider{}
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	t.Cleanup(stop)
+	c := dialWeb(t, webOn(t, d), "aide")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "work"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	prov.mu.Lock()
+	drv := prov.drivers[0]
+	prov.mu.Unlock()
+	drv.event(bgCall("running", "one\n"))
+	waitUntil(t, "bg running", func() bool { return bgOf(liveSnap(d, id)).Background == "running" })
+	if r := c.call(map[string]any{"type": "stopBackgroundTask", "sessionId": id, "taskId": "bg1"}); r["ok"] != true {
+		t.Fatalf("stopBackgroundTask: %v", r)
+	}
+	drv.event(bgCall("running", "one\ntwo\n"))
+	waitUntil(t, "the late output", func() bool { return bgOf(liveSnap(d, id)).Output == "one\ntwo\n" })
+	if got := bgOf(liveSnap(d, id)).Background; got != "killed" {
+		t.Fatalf("a stopped task went back to %q", got)
+	}
+}
+
+// TestChatSwitchKeepsLastOutput: what a background command printed last is
+// kept when a provider switch closes its process, and nothing else that
+// process emits reaches the chat after the switch.
+func TestChatSwitchKeepsLastOutput(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("held %v", held), func(t *testing.T) {
+			old, next := &stubProvider{}, &stubProvider{}
+			d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+				o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: old, model.ProviderCodex: next}
+			})
+			t.Cleanup(stop)
+			c := dialWeb(t, webOn(t, d), "aide")
+			r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "work"})
+			if r["ok"] != true {
+				t.Fatalf("start: %v", r)
+			}
+			id := at(r, "data.sessionId").(string)
+			drv := old.driver(t)
+			drv.event(bgCall("running", "one\n"))
+			waitUntil(t, "bg running", func() bool { return bgOf(liveSnap(d, id)).Background == "running" })
+			want := "one\ntwo\n"
+			drv.mu.Lock()
+			drv.last = []session.Event{
+				{Type: session.EventContent, ItemID: "late", Kind: session.KindAssistantText, Text: "late"},
+				{Type: session.EventTurnStarted, TurnID: "late"},
+				{Type: session.EventExited},
+			}
+			if !held {
+				drv.last = append([]session.Event{bgCall("running", want)}, drv.last...)
+			}
+			drv.mu.Unlock()
+			set := func() {
+				if r := c.call(map[string]any{"type": "set", "sessionId": id, "provider": "codex"}); r["ok"] != true {
+					t.Fatalf("switch: %v", r)
+				}
+			}
+			if held {
+				set() // it waits for the turn's end
+				d.mu.Lock()
+				ch := d.chats[id]
+				d.mu.Unlock()
+				ch.run(func() { // the loop takes both at once
+					drv.end(session.TurnCompleted)
+					drv.event(bgCall("running", want))
+				})
+			} else {
+				drv.end(session.TurnCompleted)
+				waitUntil(t, "the turn's end", func() bool { s := liveSnap(d, id); return !s.Busy() })
+				set()
+			}
+			waitUntil(t, "the switch", func() bool { return liveSnap(d, id).Provider == model.ProviderCodex })
+			next.driver(t).event(session.Event{Type: session.EventContent, ItemID: "new", Kind: session.KindAssistantText, Text: "new"})
+			has := func(item string) bool {
+				return slices.ContainsFunc(liveSnap(d, id).Content, func(it session.Item) bool { return it.ID == item })
+			}
+			waitUntil(t, "the new process's text", func() bool { return has("new") })
+			if got := bgOf(liveSnap(d, id)).Output; got != want {
+				t.Errorf("output %q, want %q", got, want)
+			}
+			if s := liveSnap(d, id); has("late") || len(s.Turns) != 1 || s.Busy() {
+				t.Errorf("the closed process reached the chat: %d turns, busy %v", len(s.Turns), s.Busy())
+			}
+		})
+	}
+}
+
+// TestChatCloseKeepsLastOutput: closing the chat keeps it too.
+func TestChatCloseKeepsLastOutput(t *testing.T) {
+	prov := &stubProvider{}
+	d, _, stop := runDaemon(t, &fakes{statsCalls: map[string]int{}}, func(o *Options) {
+		o.Providers = map[model.Provider]session.Provider{model.ProviderClaude: prov}
+	})
+	t.Cleanup(stop)
+	c := dialWeb(t, webOn(t, d), "aide")
+	r := c.call(map[string]any{"type": "start", "dir": t.TempDir(), "provider": "claude", "prompt": "work"})
+	if r["ok"] != true {
+		t.Fatalf("start: %v", r)
+	}
+	id := at(r, "data.sessionId").(string)
+	drv := prov.driver(t)
+	drv.event(bgCall("running", "one\n"))
+	waitUntil(t, "bg running", func() bool { return bgOf(liveSnap(d, id)).Background == "running" })
+	drv.mu.Lock()
+	drv.last = []session.Event{bgCall("running", "one\ntwo\n")}
+	drv.mu.Unlock()
+	d.mu.Lock()
+	ch := d.chats[id]
+	d.mu.Unlock()
+	ch.close()
+	if got := bgOf(ch.snap).Output; got != "one\ntwo\n" {
+		t.Fatalf("output %q", got)
+	}
+}
+
 func TestWebListModels(t *testing.T) {
 	codexHome := t.TempDir()
 	os.WriteFile(filepath.Join(codexHome, "models_cache.json"), []byte(`{"models":[{"slug":"gpt-6.2-sol","display_name":"GPT-6.2 Sol","visibility":"list","priority":1,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}],"context_window":272000}]}`), 0o600)
