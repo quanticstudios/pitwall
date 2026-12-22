@@ -353,6 +353,8 @@ type Hello struct {
 	Start   bool `json:"start"`
 	Close   bool `json:"close"`
 	Restart bool `json:"restart"`
+	// MergeWhenGreen is POST /api/merge-when-green; an older daemon serves none.
+	MergeWhenGreen bool `json:"mergeWhenGreen"`
 	// Screen, Key and Stop are the Screen view's read, its keys and the
 	// Stop button; an older daemon serves none.
 	Screen bool `json:"screen"`
@@ -542,6 +544,11 @@ func (c *Client) NewTab(ctx context.Context, t remote.NewTab) (tab, pane string,
 // CloseTab closes tab, with whatever runs in it.
 func (c *Client) CloseTab(ctx context.Context, tab string) error {
 	return c.call(ctx, "POST", "api/close", map[string]string{"tab": tab}, nil)
+}
+
+// MergeWhenGreen turns tab's Merge when green on or off.
+func (c *Client) MergeWhenGreen(ctx context.Context, tab string, on bool) error {
+	return c.call(ctx, "POST", "api/merge-when-green", map[string]any{"tab": tab, "on": on}, nil)
 }
 
 // Restart starts exited pane's command again.

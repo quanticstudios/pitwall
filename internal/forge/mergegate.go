@@ -1,0 +1,384 @@
+package forge
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// mergeQuery reads everything a merge depends on in one request. The poll's
+// REST answers lack the review threads, the base branch's rules, and the
+// workflow runs whose next job has no check yet.
+const mergeQuery = `query($owner:String!,$name:String!,$number:Int!,$head:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){
+state isDraft headRefOid baseRefName mergeable mergeStateStatus reviewDecision viewerCanMergeAsAdmin isMergeQueueEnabled
+latestOpinionatedReviews(first:100){pageInfo{hasNextPage} nodes{state}}
+reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}
+commits(last:1){nodes{commit{oid
+statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{__typename
+... on CheckRun{name status conclusion checkSuite{app{databaseId}}}
+... on StatusContext{context state}}}}
+checkSuites(first:100){pageInfo{hasNextPage} nodes{status conclusion workflowRun{databaseId} checkRuns(first:1){totalCount}}}}}}
+baseRef{compare(headRef:$head){behindBy}
+refUpdateRule{requiredStatusCheckContexts requiresConversationResolution}
+branchProtectionRule{isAdminEnforced lockBranch requiresCommitSignatures requiresDeployments requiresLinearHistory requiresStrictStatusChecks restrictsPushes requiredStatusChecks{context app{databaseId}}}
+rules(first:100){pageInfo{hasNextPage} nodes{type parameters{__typename
+... on RequiredStatusChecksParameters{strictRequiredStatusChecksPolicy requiredStatusChecks{context integrationId}}
+... on PullRequestParameters{allowedMergeMethods requiredReviewThreadResolution}}}}}
+}}}`
+
+// page is the first 100 of a GraphQL connection.
+// shortcut: 100 checks, threads, reviews or rules; a pull request with more
+// waits and says so. Follow the cursor when a repository needs it.
+type page[T any] struct {
+	PageInfo *struct{ HasNextPage bool }
+	Nodes    []T
+}
+
+// whole reports whether GitHub answered with every node.
+func (p page[T]) whole() bool { return p.PageInfo != nil && !p.PageInfo.HasNextPage }
+
+type appID struct{ DatabaseID int }
+
+type gateCheck struct {
+	Type           string `json:"__typename"`
+	Name, Status   string
+	Conclusion     string
+	Context, State string
+	CheckSuite     struct{ App *appID }
+}
+
+type gateSuite struct {
+	Status, Conclusion string
+	WorkflowRun        *struct{ DatabaseID int }
+	CheckRuns          struct{ TotalCount int }
+}
+
+type gateRule struct {
+	Type       string
+	Parameters *struct {
+		Strict               bool `json:"strictRequiredStatusChecksPolicy"`
+		RequiredStatusChecks []struct {
+			Context       string
+			IntegrationID int
+		}
+		AllowedMergeMethods []string
+		Threads             bool `json:"requiredReviewThreadResolution"`
+	}
+}
+
+// MergeView is a pull request as GitHub sees it right before a merge.
+type MergeView struct {
+	State   string
+	Draft   bool                            `json:"isDraft"`
+	Head    string                          `json:"headRefOid"`
+	Base    string                          `json:"baseRefName"`
+	Reviews page[struct{ State string }]    `json:"latestOpinionatedReviews"`
+	Threads page[struct{ IsResolved bool }] `json:"reviewThreads"`
+	Commits struct {
+		Nodes []struct {
+			Commit struct {
+				OID    string
+				Rollup *struct{ Contexts page[gateCheck] } `json:"statusCheckRollup"`
+				Suites page[gateSuite]                     `json:"checkSuites"`
+			}
+		}
+	}
+	Mergeable      string
+	MergeState     string `json:"mergeStateStatus"`
+	ReviewDecision string
+	CanBypass      bool `json:"viewerCanMergeAsAdmin"`
+	Queue          bool `json:"isMergeQueueEnabled"`
+	BaseRef        *struct {
+		Compare *struct{ BehindBy *int }
+		Update  *struct {
+			Contexts []string `json:"requiredStatusCheckContexts"`
+			Threads  bool     `json:"requiresConversationResolution"`
+		} `json:"refUpdateRule"`
+		Protection *struct {
+			IsAdminEnforced, LockBranch, RequiresCommitSignatures, RequiresDeployments bool
+			RequiresLinearHistory, RequiresStrictStatusChecks, RestrictsPushes         bool
+			RequiredStatusChecks                                                       []struct {
+				Context string
+				App     *appID
+			}
+		} `json:"branchProtectionRule"`
+		Rules page[gateRule]
+	}
+}
+
+// ReadMerge reads pull request number of repo, owner/name, through run,
+// which runs gh. head is the commit the caller means to merge.
+func ReadMerge(run func(args ...string) ([]byte, error), repo string, number int, head string) (MergeView, error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	out, err := run("api", "graphql", "-f", "query="+mergeQuery, "-f", "owner="+owner, "-f", "name="+name,
+		"-F", "number="+strconv.Itoa(number), "-f", "head="+head)
+	if err != nil {
+		return MergeView{}, err
+	}
+	var got struct {
+		Data struct {
+			Repository struct{ PullRequest *MergeView }
+		}
+		Errors []struct{ Message string }
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		return MergeView{}, err
+	}
+	if len(got.Errors) > 0 {
+		return MergeView{}, errors.New(got.Errors[0].Message)
+	}
+	if got.Data.Repository.PullRequest == nil {
+		return MergeView{}, errors.New("GitHub answered without the pull request")
+	}
+	return *got.Data.Repository.PullRequest, nil
+}
+
+// MergeDecision is whether a pull request may merge with nobody watching.
+type MergeDecision struct {
+	// Why is the reason to wait, "" to merge.
+	Why string
+	// Admin says the merge bypasses a missing approval, the only thing
+	// against it.
+	Admin bool
+	// Unsettled marks a Why that can pass without the poll seeing anything
+	// new, so the caller asks again later.
+	Unsettled bool
+}
+
+type requiredCheck struct {
+	name string
+	app  int // 0 for any
+}
+
+// Decide is whether v may merge at head by method (squash, merge or
+// rebase). bypass lets a missing approval through, and only when pitwall
+// has read every rule of the base branch and found the rest met. Anything
+// it cannot read is a reason to wait.
+func (v MergeView) Decide(head, method string, bypass bool) MergeDecision {
+	wait := func(why string) MergeDecision { return MergeDecision{Why: why} }
+	unsettled := func(why string) MergeDecision { return MergeDecision{Why: why, Unsettled: true} }
+	switch {
+	case v.State != "OPEN":
+		return wait("the pull request is not open")
+	case head == "" || v.Head != head:
+		return unsettled("a new commit arrived")
+	case v.Draft || v.MergeState == "DRAFT":
+		return wait("draft")
+	case v.Mergeable == "CONFLICTING" || v.MergeState == "DIRTY":
+		return wait("conflicts with " + v.Base)
+	case v.Mergeable != "MERGEABLE":
+		return unsettled("GitHub is still checking for conflicts")
+	case v.Queue:
+		return wait(v.Base + " merges through a merge queue")
+	case v.BaseRef == nil || len(v.Commits.Nodes) != 1:
+		return unsettled("GitHub's answer is incomplete")
+	}
+	commit := v.Commits.Nodes[0].Commit
+	if commit.OID != head {
+		return unsettled("a new commit arrived")
+	}
+	if commit.Rollup == nil || len(commit.Rollup.Contexts.Nodes) == 0 {
+		return unsettled("no checks yet")
+	}
+	checks := commit.Rollup.Contexts
+	if !checks.whole() || !commit.Suites.whole() || !v.Reviews.whole() || !v.Threads.whole() || !v.BaseRef.Rules.whole() {
+		return wait("more than 100 checks, reviews, threads or rules, which pitwall does not read")
+	}
+	if v.ReviewDecision == "CHANGES_REQUESTED" || slices.ContainsFunc(v.Reviews.Nodes, func(r struct{ State string }) bool { return r.State == "CHANGES_REQUESTED" }) {
+		return wait("changes requested")
+	}
+
+	var failed, pending []string
+	for _, c := range checks.Nodes {
+		switch c.outcome() {
+		case "pass":
+		case "fail":
+			failed = append(failed, c.name())
+		default:
+			pending = append(pending, c.name())
+		}
+	}
+	if len(failed) > 0 {
+		return wait("failed: " + listText(failed))
+	}
+	if len(pending) > 0 {
+		return unsettled("running: " + listText(pending))
+	}
+	for _, s := range commit.Suites.Nodes {
+		// why: an app that never reports leaves an empty queued suite on every
+		// commit; an Actions run without its next job's check looks the same
+		// but has a workflow run.
+		if s.WorkflowRun == nil && s.CheckRuns.TotalCount == 0 && s.Status != "" {
+			continue
+		}
+		switch {
+		case s.Status != "COMPLETED":
+			return unsettled("a workflow is still running")
+		case s.Conclusion == "ACTION_REQUIRED" || s.Conclusion == "STARTUP_FAILURE":
+			return wait("a workflow did not run") // it has no check to say so
+		}
+	}
+
+	required, threads, ok := v.rules()
+	if !ok {
+		return unsettled("the rules of " + v.Base + " are unreadable")
+	}
+	needsApproval := v.ReviewDecision == "REVIEW_REQUIRED"
+	admin := bypass && needsApproval && v.MergeState == "BLOCKED"
+	var missing []string
+	for _, r := range required {
+		if !slices.ContainsFunc(checks.Nodes, func(c gateCheck) bool { return c.meets(r, admin) }) {
+			missing = append(missing, r.name)
+		}
+	}
+	if len(missing) > 0 {
+		return wait("required checks missing: " + listText(missing))
+	}
+	if threads && slices.ContainsFunc(v.Threads.Nodes, func(t struct{ IsResolved bool }) bool { return !t.IsResolved }) {
+		return wait("unresolved review threads")
+	}
+	switch {
+	case admin:
+		if why := v.onlyApproval(method); why != "" {
+			return wait(why)
+		}
+		return MergeDecision{Admin: true}
+	case needsApproval:
+		return wait("needs an approval")
+	case v.ReviewDecision != "" && v.ReviewDecision != "APPROVED":
+		return unsettled("GitHub's answer is incomplete")
+	}
+	switch v.MergeState {
+	case "CLEAN", "HAS_HOOKS":
+		return MergeDecision{}
+	case "BLOCKED":
+		return wait("the rules of " + v.Base + " block it")
+	case "BEHIND":
+		return wait("behind " + v.Base)
+	}
+	return unsettled("GitHub is still working out whether it can merge")
+}
+
+func (c gateCheck) name() string {
+	if c.Type == "StatusContext" {
+		return c.Context
+	}
+	return c.Name
+}
+
+// outcome is "pass", "fail" or "" for a check still to finish or unreadable.
+func (c gateCheck) outcome() string {
+	switch s := (ghCheck{Type: c.Type, Status: c.Status, Conclusion: c.Conclusion, State: c.State}).status(); {
+	case c.Type != "CheckRun" && c.Type != "StatusContext", s == "pending", c.Type == "CheckRun" && c.Conclusion == "", c.Type == "StatusContext" && c.State == "":
+		return ""
+	case s == "success", s == "skipped", s == "neutral":
+		return "pass"
+	}
+	return "fail" // cancelled too: it did not pass
+}
+
+// meets reports whether c is required check r. strict wants proof of the
+// app r names, which a commit status does not carry; without it GitHub's
+// own merge state has checked the app.
+func (c gateCheck) meets(r requiredCheck, strict bool) bool {
+	if c.name() != r.name {
+		return false
+	}
+	if r.app == 0 || !strict {
+		return true
+	}
+	return c.CheckSuite.App != nil && c.CheckSuite.App.DatabaseID == r.app
+}
+
+// rules are the base branch's required checks and whether its review
+// threads must be resolved; ok is false when a rule cannot be read.
+func (v MergeView) rules() (required []requiredCheck, threads, ok bool) {
+	if u := v.BaseRef.Update; u != nil {
+		threads = u.Threads
+		for _, c := range u.Contexts {
+			required = append(required, requiredCheck{name: c})
+		}
+	}
+	if p := v.BaseRef.Protection; p != nil {
+		for _, c := range p.RequiredStatusChecks {
+			r := requiredCheck{name: c.Context}
+			if c.App != nil {
+				r.app = c.App.DatabaseID
+			}
+			required = append(required, r)
+		}
+	}
+	for _, r := range v.BaseRef.Rules.Nodes {
+		switch r.Type {
+		case "":
+			return nil, false, false
+		case "REQUIRED_REVIEW_THREAD_RESOLUTION":
+			threads = true
+		case "PULL_REQUEST", "REQUIRED_STATUS_CHECKS":
+			if r.Parameters == nil {
+				return nil, false, false
+			}
+			threads = threads || r.Parameters.Threads
+			for _, c := range r.Parameters.RequiredStatusChecks {
+				required = append(required, requiredCheck{c.Context, c.IntegrationID})
+			}
+		}
+	}
+	return required, threads, true
+}
+
+// onlyApproval is what besides a missing approval stops a merge by method,
+// "" for nothing. gh pr merge --admin skips every rule at once, so each
+// rule must be one pitwall has checked itself.
+func (v MergeView) onlyApproval(method string) string {
+	unknown := "a rule of " + v.Base + " that pitwall cannot check: "
+	if !v.CanBypass {
+		return "needs an approval, and your GitHub account cannot bypass it"
+	}
+	strict := false
+	if v.BaseRef.Update != nil && v.BaseRef.Protection == nil {
+		return "the rules of " + v.Base + " are unreadable"
+	}
+	if p := v.BaseRef.Protection; p != nil {
+		switch {
+		case p.IsAdminEnforced, p.LockBranch, p.RequiresCommitSignatures, p.RequiresDeployments, p.RestrictsPushes:
+			return unknown + "branch protection"
+		case p.RequiresLinearHistory && method == "merge":
+			return v.Base + " does not allow merge commits"
+		}
+		strict = p.RequiresStrictStatusChecks
+	}
+	for _, r := range v.BaseRef.Rules.Nodes {
+		switch r.Type {
+		case "DELETION", "NON_FAST_FORWARD", "CREATION", "REQUIRED_REVIEW_THREAD_RESOLUTION":
+		case "REQUIRED_LINEAR_HISTORY":
+			if method == "merge" {
+				return v.Base + " does not allow merge commits"
+			}
+		case "PULL_REQUEST":
+			if !slices.Contains(r.Parameters.AllowedMergeMethods, strings.ToUpper(method)) {
+				return v.Base + " does not allow a " + method + " merge"
+			}
+		case "REQUIRED_STATUS_CHECKS":
+			strict = strict || r.Parameters.Strict
+		default:
+			return unknown + strings.ToLower(strings.ReplaceAll(r.Type, "_", " "))
+		}
+	}
+	if c := v.BaseRef.Compare; strict && (c == nil || c.BehindBy == nil || *c.BehindBy != 0) {
+		return "behind " + v.Base
+	}
+	return ""
+}
+
+// HeadMoved reports whether gh pr merge --match-head-commit failed because
+// the branch has another commit now.
+func HeadMoved(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "head branch was modified") || strings.Contains(msg, "expected head")
+}

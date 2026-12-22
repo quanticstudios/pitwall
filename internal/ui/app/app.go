@@ -840,6 +840,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.sidebar.GroupSidebar = u.nav.sidebarFolders
 	u.sidebar.CloseDoneWorkers = u.link().Level >= proto.CloseDoneWorkersLevel
 	u.sidebar.AllowWeb = u.link().Level >= proto.TrustLevel
+	u.sidebar.MergeGreen = u.link().Level >= proto.MergeWhenGreenLevel
 	u.sidebar.Forks = u.link().Level >= proto.ForkLevel
 	u.sidebar.Recap = u.link().Level >= proto.CacheRecapLevel
 	u.sidebar.Moves = u.canMove()
@@ -1477,6 +1478,8 @@ func (u *ui) sidebarEvent(st *model.State, ev sidebar.Event) {
 		}
 	case sidebar.MergePR:
 		u.prAction(st, e.WorkspaceID, "merge_pr")
+	case sidebar.MergeWhenGreen:
+		u.prAction(st, e.WorkspaceID, "merge_when_green")
 	case sidebar.RerunChecks:
 		u.prAction(st, e.WorkspaceID, "rerun_checks")
 	case sidebar.SendFailures:

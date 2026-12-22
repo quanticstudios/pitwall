@@ -88,6 +88,29 @@ func TestTabActions(t *testing.T) {
 	}
 }
 
+// TestMergeGreenAction: the menu has Merge when green for a tab whose
+// computer serves it and whose pull request is open, and always while on.
+func TestMergeGreenAction(t *testing.T) {
+	env := chatEnv{Open: true, Online: true, CanMergeGreen: true}
+	if mergeGreen(env) != nil {
+		t.Error("offered without a pull request")
+	}
+	env.Tab.AutoMerge = &remote.AutoMerge{Why: "the pull request was closed"}
+	if mergeGreen(env) != nil {
+		t.Error("offered for a closed pull request")
+	}
+	for _, am := range []remote.AutoMerge{{CanOn: true}, {On: true}} {
+		env.Tab.AutoMerge = &am
+		if mergeGreen(env) != &am {
+			t.Errorf("%+v is not in the menu", am)
+		}
+	}
+	env.CanMergeGreen = false
+	if mergeGreen(env) != nil {
+		t.Error("offered by an older daemon")
+	}
+}
+
 // restartAPI counts Restarts and answers err.
 type restartAPI struct {
 	chatAPI

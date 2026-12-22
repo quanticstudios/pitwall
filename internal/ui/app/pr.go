@@ -47,9 +47,9 @@ func rerunCmd(dir, branch string) []string {
 }
 
 // prActs are the [keys] actions on the open tab's pull request.
-var prActs = map[string]bool{"open_pr": true, "merge_pr": true, "rerun_checks": true, "send_failures": true, "send_review": true}
+var prActs = map[string]bool{"open_pr": true, "merge_pr": true, "merge_when_green": true, "rerun_checks": true, "send_failures": true, "send_review": true}
 
-// prBlocked is why the palette's open_pr, merge_pr, rerun_checks,
+// prBlocked is why the palette's open_pr, merge_pr, merge_when_green, rerun_checks,
 // send_failures or send_review cannot run on the open tab; ok is false for
 // any other action.
 func (n *nav) prBlocked(st *model.State, act string) (why string, ok bool) {
@@ -67,6 +67,8 @@ func (n *nav) prBlocked(st *model.State, act string) (why string, ok bool) {
 		return open, true
 	case "merge_pr":
 		return merge, true
+	case "merge_when_green":
+		return sidebar.MergeGreenBlocked(st, *ws), true
 	case "send_failures":
 		return failures, true
 	case "send_review":
@@ -84,9 +86,9 @@ func sendBlocked(st *model.State, ws model.Workspace) (failures, review string) 
 	return sidebar.SendBlocked(st, ws, ghInstalled())
 }
 
-// prAction runs act, "open_pr", "merge_pr", "rerun_checks",
+// prAction runs act, "open_pr", "merge_pr", "merge_when_green", "rerun_checks",
 // "send_failures" or "send_review", on tab id's pull request: the browser
-// on its URL, the merge dialog, gh run rerun in a tab of its own in id's
+// on its URL, the merge dialog, the daemon's switch, gh run rerun in a tab of its own in id's
 // group, as create_pr opens one, or a fetch whose message goes to the
 // tab's agent. A blocked act does nothing.
 func (u *ui) prAction(st *model.State, id, act string) {
@@ -102,6 +104,8 @@ func (u *ui) prAction(st *model.State, id, act string) {
 		openLink(pr.URL)
 	case act == "merge_pr" && merge == "":
 		u.modal.open(modalMerge, id)
+	case act == "merge_when_green" && sidebar.MergeGreenBlocked(st, *ws) == "":
+		u.send(proto.MergeWhenGreen{WorkspaceID: id, On: !ws.AutoMerge.On})
 	case act == "rerun_checks" && rerun == "":
 		dir := st.LivePath(*ws)
 		u.nav.expectSession(st)

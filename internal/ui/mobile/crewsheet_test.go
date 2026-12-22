@@ -91,6 +91,8 @@ func (s *crewSpyAPI) CloseTab(_ context.Context, tab string) error {
 	return nil
 }
 
+func (s *crewSpyAPI) MergeWhenGreen(context.Context, string, bool) error { return nil }
+
 func (s *crewSpyAPI) View(_ context.Context, _ string, _ bool) error { return nil }
 
 func runCrewFrame(c *chatView, th *theme.Theme, env chatEnv) {

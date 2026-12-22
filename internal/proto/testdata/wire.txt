@@ -1,4 +1,4 @@
-18.157
+18.158
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -6,6 +6,7 @@ image.Rectangle{Min image.Point; Max image.Point}
 layout.Node{Pane string; Dir layout.Dir; Ratios []float64; Children []*layout.Node}
 model.Activity{PaneID string; WorkspaceID string; Provider model.Provider; SessionID string; State model.AgentState; Detail string; Command string; UpdatedAt time.Time; Notice bool; Unseen bool; Resumes time.Time; AutoContinues bool; QuietSince time.Time; Repeats int; Repeating string; Options []string; OptionNotes []string; Buttons []string; Menu bool; Background bool; ReportStatus model.ReportStatus}
 model.AgentFace{Name string; Title string; Color string; Glyph string; Avatar string}
+model.AutoMerge{On bool; Number int; Branch string; Base string; Tried string; Why string}
 model.Away{Chat string; Since time.Time; At time.Time; Replies int; Turns int; Edited []string; EditedN int; Commands int; Failed string; Tests string; Item string; Seq int64; Status string; Needs string; Asking bool}
 model.BranchStats{Additions int; Deletions int; MergeStatus model.MergeStatus; Ahead int; Behind int; Base string; Compare string; DefaultBranch string; Pushed bool}
 model.Chat{ID string; WorkspaceID string; Provider model.Provider; Model string; Effort string; Mode string; Title string; RecentPrompt string; Pinned bool; State string; Pending int; Queued int; QueueHeld string; Turns int; Seq int64; UpdatedAt time.Time; Terminal string; HandoffRecap string}
@@ -63,7 +64,7 @@ model.TabStart{SessionID string; SessionName string; Parent string; ParentPane s
 model.Task{FreshWorktree bool; NextStart time.Time; Repeat time.Duration; Profile string; ID string; SessionID string; GroupID string; Dir string; Worktree string; Base string; Branch string; Cmd []string; Env []string}
 model.TaskRun{Pane string; Base string}
 model.WorkerEvent{State model.LaneState; At time.Time}
-model.Workspace{Automation string; Profile string; ID string; SessionID string; ProjectID string; Name string; NameSet bool; Label string; Branch string; Path string; FleetMeta model.FleetMeta; WorktreeRoot string; TaskRun *model.TaskRun; Ports model.PortBlock; RepoRoot string; RepoCommonDir string; Origin string; Trust *pinned.Repo; TrustLost string; Detached bool; Pinned bool; Settled time.Time; AutoSettleOptOut bool; SnoozedUntil time.Time; SnoozedAt time.Time; FocusedAt time.Time; Color string; Parent string; RemoteParent bool; ClientID bool; Status string; Lane model.Lane; UpdatedAt time.Time; Tabs []model.Tab; ActiveTab string; Chat string; Monitor bool; Popup *model.Popup; Council *model.Council}
+model.Workspace{Automation string; Profile string; ID string; SessionID string; ProjectID string; Name string; NameSet bool; Label string; Branch string; Path string; FleetMeta model.FleetMeta; WorktreeRoot string; TaskRun *model.TaskRun; Ports model.PortBlock; RepoRoot string; RepoCommonDir string; Origin string; Trust *pinned.Repo; TrustLost string; Detached bool; Pinned bool; Settled time.Time; AutoSettleOptOut bool; AutoMerge model.AutoMerge; SnoozedUntil time.Time; SnoozedAt time.Time; FocusedAt time.Time; Color string; Parent string; RemoteParent bool; ClientID bool; Status string; Lane model.Lane; UpdatedAt time.Time; Tabs []model.Tab; ActiveTab string; Chat string; Monitor bool; Popup *model.Popup; Council *model.Council}
 model.WorktreeFrom{Kind model.WorktreeKind; Ref string; PR int}
 pinned.ID{Dev uint64; Ino [2]uint64; Birth int64}
 pinned.Repo{Path string; ID pinned.ID; GitDir string; GitDirID pinned.ID; CommonDir string; CommonDirID pinned.ID}
@@ -155,6 +156,7 @@ proto.ImageResult{Pane string; Image vt.Image}
 proto.Input{Pane string; Data []uint8}
 proto.KillSession{WorkspaceID string}
 proto.LoadMsg{Load *model.MachineLoad}
+proto.MergeWhenGreen{WorkspaceID string; On bool}
 proto.MonitorSample{Snapshot sample.Snapshot; Table procs.Table; Tabs map[string]string; Err string}
 proto.MonitorWatch{WorkspaceID string; Interval time.Duration}
 proto.MoveGroup{GroupID string; Before string}

@@ -15,17 +15,18 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
 // tabMenu is the title pill's menu: Crew when the tab has lanes, Screen for a
-// terminal tab, Restart for a tab whose command exited, and Close tab, which
+// terminal tab, Merge when green for one with a pull request, Restart for a tab whose command exited, and Close tab, which
 // asks for a second tap.
 type tabMenu struct {
-	more, scrim, crew, screen, restart, close widget.Clickable
-	open, armed                               bool
-	gone                                      bool // the tab closed from here: the chat leaves
+	more, scrim, crew, screen, green, restart, close widget.Clickable
+	open, armed                                      bool
+	gone                                             bool // the tab closed from here: the chat leaves
 }
 
 // tabActions reports which of the menu's actions env's tab takes.
@@ -34,6 +35,15 @@ func tabActions(env chatEnv) (restart, close bool) {
 		return false, false
 	}
 	return env.CanRestart && env.Tab.Exited, env.CanClose
+}
+
+// mergeGreen is the open tab's Merge when green, nil when the menu has none.
+func mergeGreen(env chatEnv) *remote.AutoMerge {
+	am := env.Tab.AutoMerge
+	if !env.Open || !env.Online || !env.CanMergeGreen || am == nil || !am.On && !am.CanOn {
+		return nil
+	}
+	return am
 }
 
 // restartTab starts the exited tab's command again, once: the band says
@@ -67,10 +77,11 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 	hasCrew := c.hasCrew(env)
 	restart, closes := tabActions(env)
 	screen := screenAction(env)
+	green := mergeGreen(env)
 	if !m.open {
 		return
 	}
-	if (!hasCrew && !restart && !closes && !screen) || m.scrim.Clicked(gtx) {
+	if (!hasCrew && !restart && !closes && !screen && green == nil) || m.scrim.Clicked(gtx) {
 		m.open, m.armed = false, false
 		return
 	}
@@ -85,6 +96,16 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 		return
 	}
 	t := env.Tab
+	if green != nil && m.green.Clicked(gtx) && env.Do != nil {
+		m.open, m.armed = false, false
+		pane, on := c.pane, !green.On
+		env.Do(func(ctx context.Context, api chatAPI) error { return api.MergeWhenGreen(ctx, t.ID, on) }, func(err error) {
+			if c.pane == pane && err != nil {
+				c.cmp.note = sentence(err.Error())
+			}
+		})
+		return
+	}
 	if restart && m.restart.Clicked(gtx) {
 		m.open = false
 		c.restartTab(env)
@@ -119,7 +140,7 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 		rows = append(rows, layout.Rigid(func(gtx C) D {
 			return crewMenuItem(gtx, th, &m.crew, count, needs)
 		}))
-		if screen || restart || closes {
+		if screen || green != nil || restart || closes {
 			rows = append(rows, layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
 					sz := image.Pt(gtx.Constraints.Max.X, 1)
@@ -132,6 +153,15 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 	if screen {
 		rows = append(rows, layout.Rigid(func(gtx C) D {
 			return menuItem(gtx, th, &m.screen, 0, "screen", "Screen", "The agent's terminal as it is now", false)
+		}))
+	}
+	if green != nil {
+		note := "Merge once the checks pass"
+		if green.Why != "" {
+			note = sentence(green.Why)
+		}
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return menuItem(gtx, th, &m.green, 0, "green", "Merge when green", note, green.On)
 		}))
 	}
 	if restart {

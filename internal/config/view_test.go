@@ -77,7 +77,8 @@ func TestSecretKeysAreKnown(t *testing.T) {
 	looksSecret := regexp.MustCompile(`(?i)env|key|token|secret|pass|cred|auth|cookie|header`)
 	notSecret := map[string]bool{
 		"keys": true, "popups.key": true, "chat.send_key": true,
-		"agents.guard_secrets": true,
+		"agents.guard_secrets":      true,
+		"git.merge_bypass_approval": true,
 	}
 	var walk func(t reflect.Type, path string)
 	walk = func(typ reflect.Type, path string) {

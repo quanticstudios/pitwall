@@ -41,6 +41,7 @@ type prPoll struct {
 	groups     map[string]*prSeen
 	groupPause time.Time
 	common     map[string]commonDirSeen // repo toplevel: git common dir lookup
+	gates      map[string]*mergeGate    // tab: its Merge when green
 }
 
 // prRed remembers the pull request and pane that received failed checks,
@@ -52,11 +53,13 @@ type prRed struct {
 
 // prSeen is gh's last answer for one branch.
 type prSeen struct {
-	at    time.Time // zero: due now
-	pr    *model.PR // the last PR gh reported, kept through errors
-	ref   string    // the head branch or PR ref of the last successful lookup
-	err   error
-	fails int // errors in a row, for forge.Next
+	at  time.Time // zero: due now
+	pr  *model.PR // the last PR gh reported, kept through errors
+	ref string    // the head branch or PR ref of the last successful lookup
+	// updated is GitHub's updated_at for pr, "" when the reader has none.
+	updated string
+	err     error
+	fails   int // errors in a row, for forge.Next
 }
 
 // prKey names a branch checked out at dir; tabs in one folder share it.
@@ -72,6 +75,7 @@ func (d *Daemon) prLoop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		d.pollPRs(ctx, time.Now())
+		d.mergeGreens(ctx, time.Now())
 		d.mu.Lock()
 		d.syncStackPulls()
 		d.mu.Unlock()
@@ -94,6 +98,9 @@ func (d *Daemon) pokePR(id string) {
 	}
 	if s := d.prs.seen[prKey(d.st.LivePath(*w), w.Branch)]; s != nil {
 		s.at = time.Time{}
+	}
+	if g := d.prs.gates[id]; g != nil {
+		g.asked = 0 // gh may have changed what the poll does not show, such as a thread
 	}
 	if d.o.PRInvalidate != nil {
 		d.o.PRInvalidate(d.st.LivePath(*w))
@@ -227,7 +234,7 @@ func (d *Daemon) pollPRs(ctx context.Context, now time.Time) {
 		s.at, s.err = now, a.Err
 		switch {
 		case a.Err == nil:
-			s.pr, s.fails, s.ref = a.PR, 0, a.Ref
+			s.pr, s.fails, s.ref, s.updated = a.PR, 0, a.Ref, a.Updated
 		case errors.Is(a.Err, forge.ErrNoGH):
 			s.pr, s.fails, s.ref = nil, 0, ""
 		case errors.Is(a.Err, forge.ErrRateLimited):

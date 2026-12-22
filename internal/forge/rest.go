@@ -27,6 +27,9 @@ type Result struct {
 	PR  *model.PR
 	Err error
 	Ref string // the head branch or PR ref the lookup used
+	// Updated is GitHub's updated_at of an open PR: it moves on activity PR
+	// does not show.
+	Updated string
 }
 
 type response struct {
@@ -430,6 +433,7 @@ func (p *Poller) Poll(ctx context.Context, dirs []string) map[string]Result {
 			value, done := values[pr.Number]
 			if !done {
 				value.PR, value.Err = p.pull(ctx, b.dir, repo, pr)
+				value.Updated = pr.Updated
 				values[pr.Number] = value
 			}
 			value.Ref = b.name

@@ -879,6 +879,58 @@ Merge PR asks first and, with failed checks, asks again; it runs
 `merge_method` under `[git]`. Re-run failed checks runs
 `gh run rerun --failed` on the branch's latest failed run, in a tab too.
 
+Merge when green, under Merge PR in the "…" menu and in the command
+palette, has the daemon merge the tab's pull request once its checks pass,
+with the window closed too. It is off for every new or reopened tab, and
+stays on through a daemon restart. While it is on, the menu entry is
+checked, the tab's row has a green merge mark, and the hover card says what
+it waits for. `merge_when_green` under `[keys]` gives it a key.
+
+It merges when all of this holds for the last commit:
+
+- Every check has finished, none failed or was cancelled, and each check
+  the base branch requires is there. A pull request with no checks waits.
+- The pull request is open, not a draft, and has no conflicts and no
+  requested changes.
+- Review threads are resolved, when the base branch requires that.
+- GitHub says the base branch's rules allow the merge.
+
+When pitwall cannot read one of these, it waits. It waits too for a base
+branch with a merge queue, and for a pull request with more than 100
+checks, threads or reviews.
+
+Waiting costs no GitHub requests of its own: the daemon goes by the pull
+request state it already polls. Once that looks ready, it asks GitHub once
+more, then runs `gh pr merge` with `merge_method` and
+`--match-head-commit`, so a commit pushed in between fails the merge. If
+that last answer is not settled, such as a check that started again, it asks
+again after a minute, then less often, up to every 30 minutes. If the answer
+is a plain no, such as an unresolved thread, it asks again when the polled
+pull request changes or a `gh` command ends in the tab. After you resolve a
+thread in the browser, turn the switch off and on to have it look at once.
+
+A new commit keeps the switch on and waits for that commit's checks.
+pitwall tries each commit once. If GitHub refuses the merge, the switch
+turns off, the row shows a red mark, and the hover card has GitHub's reason.
+Turning it on again is a new try. It also turns off when the pull request
+closes, its base branch changes, or the tab moves to another branch.
+
+Only you can turn it on, from a pitwall window or your phone. The daemon
+refuses the CLI, and any window started from a pane, a chat or an agent, so
+start the window from your desktop. Anyone can turn it off. Like the guard,
+this is a seatbelt and not a sandbox: an agent runs as your user, so one
+that sets out to can leave its process tree or run `gh pr merge` itself.
+
+By default it never bypasses a branch rule, so a pull request that needs an
+approval waits for one. If you are the only author, nobody can give it. For
+that case turn on **Merge without approval** in Settings, Agents, Pull
+requests, or set `merge_bypass_approval = true` under `[git]`. It applies to
+every tab whose switch is on. When a missing approval is all that blocks the
+merge, pitwall adds `--admin`. It first checks every other rule of the base
+branch itself, and waits at one it does not know. A failed, missing or
+running check is never bypassed. Leave it off where someone else has to
+review your code.
+
 Two more entries hand the pull request's problems to the tab's agent.
 Send failures to agent shows when a check failed. It asks `gh pr checks`
 which checks failed, reads the last 150 lines of each GitHub Actions job's

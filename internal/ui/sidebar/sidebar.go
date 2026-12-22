@@ -44,7 +44,9 @@ type Sidebar struct {
 	CloseDoneWorkers bool
 	// AllowWeb is whether the daemon takes Allow web access.
 	AllowWeb bool
-	Forks    bool
+	// MergeGreen is whether the daemon takes Merge when green.
+	MergeGreen bool
+	Forks      bool
 	// Recap is whether the daemon takes Restart from recap.
 	Recap bool
 	// Moves is whether the daemon takes Move to worktree with its preview.
@@ -373,6 +375,7 @@ const (
 	actPR
 	actOpenPR
 	actMergePR
+	actMergeGreen
 	actRerun
 	actSendFailures
 	actSendReview

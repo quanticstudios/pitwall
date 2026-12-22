@@ -243,3 +243,25 @@ func tabAction(key, what string, do func(string) error) func(http.ResponseWriter
 		writeJSON200(w, map[string]any{})
 	}
 }
+
+// mergeWhenGreen serves POST /api/merge-when-green.
+func (s *Server) mergeWhenGreen(w http.ResponseWriter, r *http.Request, d Device) {
+	var req struct {
+		Tab string
+		On  *bool
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Tab == "" || req.On == nil {
+		http.Error(w, "name the tab, and on or off", http.StatusBadRequest)
+		return
+	}
+	if err := s.MergeWhenGreen(req.Tab, *req.On); err != nil {
+		log.Printf("remote: %q: merge when green %t for tab %s refused: %q", d.Name, *req.On, req.Tab, err)
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	log.Printf("remote: %q: merge when green %t for tab %s", d.Name, *req.On, req.Tab)
+	writeJSON200(w, map[string]any{})
+}

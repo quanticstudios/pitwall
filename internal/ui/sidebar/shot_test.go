@@ -497,3 +497,41 @@ func TestDocsSidebarShots(t *testing.T) {
 		}
 	})
 }
+
+// TestMergeWhenGreenShot draws Merge when green: on in the first tab, with
+// its menu and hover card, and turned off by a refusal in the second.
+func TestMergeWhenGreenShot(t *testing.T) {
+	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	th := theme.Dark()
+	pr := func(n int, ci model.CheckState) model.PR {
+		return model.PR{Number: n, State: model.PROpen, URL: "https://example.invalid/pull", Base: "main", Checks: []model.Check{{Name: "linux", State: ci}}}
+	}
+	st := model.State{
+		Sessions: []model.Session{{ID: "s1", Name: "Work", Order: []string{"w1", "w2"}}},
+		Workspaces: []model.Workspace{
+			{ID: "w1", SessionID: "s1", Name: "Fix login redirect", NameSet: true, Path: "/src/api", RepoRoot: "/src/api", Branch: "fix-login",
+				AutoMerge: model.AutoMerge{On: true, Number: 41, Branch: "fix-login", Base: "main", Why: "checks are running"}},
+			{ID: "w2", SessionID: "s1", Name: "Update API docs", NameSet: true, Path: "/src/api", RepoRoot: "/src/api", Branch: "api-docs",
+				AutoMerge: model.AutoMerge{Why: "GitHub refused the merge: the base branch policy prohibits the merge."}},
+		},
+		Panes: []model.Pane{{ID: "p1", WorkspaceID: "w1", Provider: model.ProviderClaude}, {ID: "p2", WorkspaceID: "w2", Provider: model.ProviderCodex}},
+		Stats: map[string]model.BranchStats{"w1": {Additions: 12, Ahead: 1}, "w2": {Additions: 4, Ahead: 1}},
+		PRs:   map[string]model.PR{"w1": pr(41, model.CheckPending), "w2": pr(42, model.CheckPass)},
+	}
+	s := &Sidebar{GH: true, MergeGreen: true, MachineLoad: config.MachineLoadOff, Window: image.Pt(980, 760)}
+	shot(t, "merge-when-green", image.Pt(980, 760), 1, 4, func(i int) time.Time { return now.Add(time.Duration(i) * time.Second) }, func(gtx layout.Context, _ *input.Router, i int) {
+		paint.Fill(gtx.Ops, th.Bg)
+		if i > 0 {
+			s.menuWS = "w1"
+		}
+		sb := gtx
+		sb.Constraints = layout.Exact(image.Pt(gtx.Dp(Width), gtx.Constraints.Max.Y))
+		s.Layout(sb, th, &st, "s1", "w2")
+		v := newView(gtx, th, &st, "s1", "w2")
+		for j, w := range st.Workspaces {
+			o := op.Offset(image.Pt(gtx.Dp(640), gtx.Dp(unit.Dp(40+260*j)))).Push(gtx.Ops)
+			drawCard(gtx, th, cardFor(v, w), 1)
+			o.Pop()
+		}
+	})
+}

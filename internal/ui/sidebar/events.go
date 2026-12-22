@@ -6,7 +6,7 @@ import "github.com/quanticstudios/pitwall/internal/model"
 // DetachSession, AttachSession, KillSession, GroupByFolder, DeleteWorkspace,
 // OpenSettings, SetProjectAppearance, MoveToGroup, NewGroup, RenameGroup,
 // Ungroup, NewWorktreeSession, MoveSession, MoveGroup, OpenSessions,
-// RunUpdate, ViewDiff, ViewFileDiff, CreatePR, Answer, OpenPR, MergePR,
+// RunUpdate, ViewDiff, ViewFileDiff, CreatePR, Answer, OpenPR, MergePR, MergeWhenGreen,
 // RerunChecks, SendFailures, SendReview, Archive, NewTaskIn, DropTask,
 // OpenPort, OpenCompare, CancelResume, RestartRecap, SecondOpinion, RequestChanges,
 // PictureInPicture, Peek, MoveToWorktree.
@@ -136,6 +136,9 @@ type OpenPort struct {
 
 // MergePR asks to merge the tab's pull request, after a confirm.
 type MergePR struct{ WorkspaceID string }
+
+// MergeWhenGreen turns the tab's Merge when green on, or off while it is on.
+type MergeWhenGreen struct{ WorkspaceID string }
 
 // RerunChecks re-runs the failed checks of the tab's pull request.
 type RerunChecks struct{ WorkspaceID string }

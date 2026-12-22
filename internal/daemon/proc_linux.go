@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -234,6 +235,12 @@ func carriesPane(pid int, pane string) bool {
 	}
 	want := []byte(paneVar + pane + "\x00")
 	return bytes.HasPrefix(b, want) || bytes.Contains(b, append([]byte{0}, want...))
+}
+
+// startedIn reports whether pid was started in one of panes, also after it
+// left their process trees.
+func startedIn(pid int, panes []string) bool {
+	return slices.ContainsFunc(panes, func(id string) bool { return id != "" && carriesPane(pid, id) })
 }
 
 // stdioOnly reports whether every process in kids is a stdio server of

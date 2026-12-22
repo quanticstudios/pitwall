@@ -92,6 +92,7 @@ func allMessages() []any {
 		SelectTab{WorkspaceID: "w", TabID: "t"}, DetachSession{WorkspaceID: "w", Detached: true}, KillSession{WorkspaceID: "w"},
 		CloseDoneWorkers{WorkspaceID: "w"},
 		AllowWebAccess{WorkspaceID: "w"},
+		MergeWhenGreen{WorkspaceID: "w", On: true},
 		Skillshare{Pane: "p", ID: 3, Call: skillshare.Call{Op: skillshare.OpRead, Name: "list", Scope: skillshare.Global}},
 		SkillshareResult{ID: 3, Done: true, Reply: skillshare.Reply{Result: skillshare.Result{Stdout: "[]"}, Preview: skillshare.Preview{MCP: []skillshare.KV{{Key: "env", Value: skillshare.Mask}}}}},
 		GroupByFolder{WorkspaceID: "w"}, Sync{}, FocusSession{WorkspaceID: "w", TabID: "t", SessionID: "s", Pane: "a"},

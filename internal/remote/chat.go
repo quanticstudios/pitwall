@@ -94,9 +94,21 @@ type Tab struct {
 	// Workers are the tabs this one started, with Crew lane state, history,
 	// PR/CI, queues and structured questions; nil for none or from an older daemon.
 	Workers []Worker `json:"workers,omitempty"`
+	// AutoMerge is the tab's Merge when green, which POST
+	// /api/merge-when-green turns on and off; nil without an open pull
+	// request while it is off with nothing to say, and from older daemons.
+	AutoMerge *AutoMerge `json:"autoMerge,omitempty"`
 	// Transcript is the agent session's file; the page never sees it.
 	Transcript string         `json:"-"`
 	Provider   model.Provider `json:"-"`
+}
+
+// AutoMerge is a tab's Merge when green. Why is what it waits for while On,
+// else why pitwall turned it off. CanOn is whether it can be turned on.
+type AutoMerge struct {
+	On    bool   `json:"on"`
+	CanOn bool   `json:"canOn"`
+	Why   string `json:"why,omitempty"`
 }
 
 // Models keeps Claude Code's family aliases so picks follow current releases.
@@ -158,6 +170,9 @@ func tabOf(st model.State, s model.Session, w model.Workspace) (Tab, bool) {
 	if w.Lane.Agent != "" || w.Lane.Face != nil {
 		t.Role = w.Lane.Agent
 		t.Face = tabFace(st, w)
+	}
+	if open := st.PRs[w.ID].State == model.PROpen; open || w.AutoMerge != (model.AutoMerge{}) {
+		t.AutoMerge = &AutoMerge{On: w.AutoMerge.On, CanOn: open, Why: w.AutoMerge.Why}
 	}
 	if w.RepoRoot != "" {
 		t.Repo = filepath.Base(w.RepoRoot)
@@ -373,7 +388,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request, d Device) {
 	}
 	wantFleet := s.Fleet != nil && r.URL.Query().Get("fleet") == "1"
 	if !send("hello", map[string]any{"device": d.Name, "version": s.Version, "web": s.Web != nil, "models": Models, "efforts": Efforts, "upload": s.Upload != nil, "files": s.Folder != nil,
-		"start": s.Start != nil, "close": s.CloseTab != nil, "restart": s.Restart != nil,
+		"start": s.Start != nil, "close": s.CloseTab != nil, "mergeWhenGreen": s.MergeWhenGreen != nil, "restart": s.Restart != nil,
 		"screen": s.Screen != nil, "key": s.Key != nil, "stop": s.Stop != nil,
 		"press": s.Press != nil, "form": s.FormAnswer != nil, "peek": s.Peek != nil, "fleet": s.Fleet != nil, "usage": s.Usage != nil, "askStatus": s.AskStatus != nil}) {
 		return

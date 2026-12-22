@@ -116,6 +116,8 @@ type Workspace struct {
 	Settled time.Time `json:",omitzero"`
 	// AutoSettleOptOut excludes this tab from automatic settling.
 	AutoSettleOptOut bool `json:",omitempty"`
+	// AutoMerge is the tab's Merge when green switch.
+	AutoMerge AutoMerge `json:",omitzero"`
 	// SnoozedUntil hides the tab in the inbox's Snoozed section until that
 	// time; SnoozedAt is when it was snoozed. An approval, question, plan
 	// or failure from its agent after SnoozedAt clears both. Zero for none.

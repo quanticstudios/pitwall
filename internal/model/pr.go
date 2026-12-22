@@ -70,6 +70,23 @@ type PR struct {
 	MergedAt time.Time `json:",omitzero"`
 }
 
+// AutoMerge is a tab's Merge when green: the daemon merges the tab's pull
+// request once its checks pass. Only the user turns it on. The zero value
+// is off.
+type AutoMerge struct {
+	On bool
+	// Number, Branch and Base are what the user turned it on for; another
+	// pull request, branch or base branch turns it off.
+	Number       int
+	Branch, Base string
+	// Tried is the head commit a merge was last tried at. It is saved
+	// before the merge runs, so no commit is tried twice.
+	Tried string
+	// Why is what it waits for while On, and while off why pitwall turned it
+	// off, "" when the user did or the pull request merged.
+	Why string
+}
+
 // Check is one CI check of a PR: a check run or a commit status.
 type Check struct {
 	Name  string

@@ -247,6 +247,9 @@ type Server struct {
 	Start      func(NewTab) (tab, pane string, err error)
 	CloseTab   func(tab string) error
 	Restart    func(pane string) error
+	// MergeWhenGreen turns a tab's Merge when green on or off: a paired
+	// phone is the user. Nil serves no POST /api/merge-when-green.
+	MergeWhenGreen func(tab string, on bool) error
 
 	// Usage reads what Settings, Usage shows from the calls since since;
 	// nil serves no GET /api/usage.
@@ -376,6 +379,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.CloseTab != nil {
 		mux.Handle("POST /api/close", sameOrigin(s.authed(tabAction("tab", "close", s.CloseTab))))
+	}
+	if s.MergeWhenGreen != nil {
+		mux.Handle("POST /api/merge-when-green", sameOrigin(s.authed(s.mergeWhenGreen)))
 	}
 	if s.Restart != nil {
 		mux.Handle("POST /api/restart", sameOrigin(s.authed(tabAction("pane", "restart", s.Restart))))

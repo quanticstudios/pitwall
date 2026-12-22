@@ -412,11 +412,25 @@ const Version = 18
 // Level 157 added NewWorkspace.Local, HostCheck.Local, model.Lane.Local and
 // model.FleetTask.Local (LocalLevel). An older daemon ignores HostCheck.Local
 // and checks the push too.
-const Level = 157
+//
+// Level 158 added MergeWhenGreen and model.Workspace.AutoMerge
+// (MergeWhenGreenLevel, ENG-4031).
+const Level = 158
 
 // LocalLevel added local-only workers. An older daemon would drop the flag
 // and tell the worker to push, so clients refuse to send it one.
 const LocalLevel = 157
+
+// MergeWhenGreenLevel added MergeWhenGreen.
+const MergeWhenGreenLevel = 158
+
+// MergeWhenGreen turns tab WorkspaceID's Merge when green on or off. The
+// daemon takes On only from a window outside its own panes and chats, so an
+// agent cannot give itself a merge; anyone may turn it off.
+type MergeWhenGreen struct {
+	WorkspaceID string
+	On          bool
+}
 
 // AutomationLevel added TriggerAutomation.
 const AutomationLevel = 154
@@ -835,6 +849,8 @@ func Since(msg any) int {
 		return CloseDoneWorkersLevel
 	case AllowWebAccess:
 		return TrustLevel
+	case MergeWhenGreen:
+		return MergeWhenGreenLevel
 	case NewSession:
 		if m.ID != "" || m.ParentTab != "" {
 			return RemoteWorkerLevel
@@ -1899,6 +1915,7 @@ var Messages = []any{
 	AgentAvatar{}, AgentAvatarResult{},
 	CouncilStart{}, CouncilStop{}, CouncilSend{},
 	WorkspaceImage{}, WorkspaceImageResult{},
+	MergeWhenGreen{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon

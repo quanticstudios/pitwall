@@ -62,6 +62,9 @@ func (demoAPI) Question(ctx context.Context, pane, id string, option int, text s
 	return nil
 }
 func (demoAPI) CloseTab(ctx context.Context, tab string) error { return nil }
+func (demoAPI) MergeWhenGreen(ctx context.Context, tab string, on bool) error {
+	return nil
+}
 func (demoAPI) Restart(ctx context.Context, pane string) error { return nil }
 func (demoAPI) Approve(ctx context.Context, chat, request, decision, reason string) error {
 	return nil

@@ -325,6 +325,7 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 				return clickable(gtx, &r.pr, func(gtx layout.Context) layout.Dimensions { return PRChip(gtx, th, pr, base) })
 			}})
 		}
+		line = append(line, mergeGreenMark(v, ws.AutoMerge)...)
 		line = append(line, radarMark(v, ws.ID)...)
 		if inRepo && hasStats && stats.MergeStatus == model.MergeConflicts {
 			// The hover card says it in words.

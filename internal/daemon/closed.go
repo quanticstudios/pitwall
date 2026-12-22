@@ -203,6 +203,7 @@ func (d *Daemon) closedPlace(ctx context.Context, c model.ClosedTab, path string
 func (d *Daemon) closedWorkspace(c model.ClosedTab, at closedPlace) model.Workspace {
 	w := c.Tab
 	w.TaskRun = nil
+	w.AutoMerge = model.AutoMerge{} // a reopened tab starts with it off
 	w.ID, w.SessionID = c.ID, d.reopenSession(c)
 	if w.ClientID {
 		w.ID = c.Tab.ID

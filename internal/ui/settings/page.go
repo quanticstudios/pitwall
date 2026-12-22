@@ -1599,8 +1599,10 @@ func (p *Page) agents() []section {
 	return []section{{rows: rows}, p.presets(), {title: "Pull requests", rows: []row{
 		{label: "Send CI failures automatically", desc: "Send failed checks once per head commit, and a short note when checks turn green after a failure or the pull request merges or closes. A busy agent holds one message until its turn ends. Fleet workers escalate after two failed commits.", extra: "git auto_send_failures send_failures_on_fail", control: p.toggle("git", "send_failures_on_fail", p.s.AutoSendFailures)},
 		{label: "Send requested changes automatically", desc: "Send review comments when changes are requested, once per review. A busy agent holds one message until its turn ends.", extra: "git send_review_on_request", control: p.toggle("git", "send_review_on_request", p.s.SendReviewOnRequest)},
-		{label: "Merge method", desc: "How Merge PR merges a tab's pull request.", extra: "git merge_method squash rebase gh pr merge",
+		{label: "Merge method", desc: "How Merge PR and Merge when green merge a tab's pull request.", extra: "git merge_method squash rebase gh pr merge",
 			control: p.dropdown("git", "merge_method", []string{"squash", "merge", "rebase"}, []string{"Squash", "Merge", "Rebase"}, cmp.Or(p.s.MergeMethod, "squash"))},
+		{label: "Merge without approval", desc: "Lets Merge when green merge a pull request that lacks a required approval, with your administrator rights. It bypasses the approval and nothing else: a failed, missing or running check still stops the merge. Leave it off where someone else has to review your code.", extra: "git merge_bypass_approval merge when green bypass admin approval review required",
+			control: p.toggle("git", "merge_bypass_approval", p.s.MergeBypassApproval)},
 		{label: "Archive on merge", desc: "Once a worktree tab's pull request merges, close its panes, remove the worktree and delete the branch, as Archive does.", extra: "git archive_on_merge worktree cleanup branch",
 			control: p.toggle("git", "archive_on_merge", p.s.ArchiveOnMerge)},
 		{label: "Conflict radar", desc: "Mark tabs on different branches of one repository that change the same files: amber, or red when merging them would conflict.", extra: "git conflict_radar overlap files branches",

@@ -198,11 +198,65 @@ func SendBlocked(st *model.State, ws model.Workspace, gh bool) (failures, review
 	return "", ""
 }
 
+// MergeGreenBlocked says why Merge when green of tab ws cannot be turned on,
+// "" when it can or when it is on, which can always be turned off. The
+// daemon runs its gh, not the window.
+func MergeGreenBlocked(st *model.State, ws model.Workspace) string {
+	pr, ok := st.PRs[ws.ID]
+	switch {
+	case ws.AutoMerge.On:
+		return ""
+	case !ok:
+		return "no PR"
+	case pr.State != model.PROpen:
+		return string(pr.State)
+	}
+	return ""
+}
+
+// MergeGreenText is what a tab's Merge when green waits for, or why pitwall
+// turned it off; "" while it is off with nothing to say.
+func MergeGreenText(am model.AutoMerge) string {
+	switch {
+	case am.On && am.Why == "":
+		return "Merge when green is on"
+	case am.On:
+		return "Merge when green: " + am.Why
+	case am.Why != "":
+		return "Merge when green turned off: " + am.Why
+	}
+	return ""
+}
+
+// mergeGreenEntry is the menu's Merge when green, checked while it is on.
+func (s *Sidebar) mergeGreenEntry(v *view, ws model.Workspace) menuEntry {
+	why := MergeGreenBlocked(v.st, ws)
+	e := menuEntry{c: &s.menuItem[actMergeGreen], icon: icGitMerge, text: "Merge when green", off: why != "", hint: why}
+	if ws.AutoMerge.On {
+		e.icon, e.hint = icCheck, "on"
+	}
+	return e
+}
+
+// mergeGreenMark is the mark on a tab's row while Merge when green is on,
+// in red after pitwall turned it off. The hover card has the words.
+func mergeGreenMark(v *view, am model.AutoMerge) []item {
+	icon, col := icGitMerge, v.th.Green
+	switch {
+	case am.On:
+	case am.Why != "":
+		icon, col = icCircleAlert, v.th.Red
+	default:
+		return nil
+	}
+	return []item{{opt: true, w: func(gtx layout.Context) layout.Dimensions { return drawIcon(gtx, icon, gtx.Dp(11), col, 0) }}}
+}
+
 // maxChecks is how many checks the hover card lists.
 const maxChecks = 8
 
 // prEntries are tab ws's menu entries for its pull request pr, in place of
-// Create pull request: Open PR, then Merge PR, Send review comments to
+// Create pull request: Open PR, then Merge PR, Merge when green, Send review comments to
 // agent and, when checks failed, Re-run failed checks and Send failures to
 // agent while it is open, or Archive once it merged.
 func (s *Sidebar) prEntries(v *view, ws model.Workspace, pr model.PR) []menuEntry {
@@ -216,6 +270,9 @@ func (s *Sidebar) prEntries(v *view, ws model.Workspace, pr model.PR) []menuEntr
 		hint = "ready"
 	}
 	out = append(out, menuEntry{c: &s.menuItem[actMergePR], icon: icGitMerge, text: "Merge PR…", off: merge != "", hint: hint})
+	if s.MergeGreen && pr.State == model.PROpen {
+		out = append(out, s.mergeGreenEntry(v, ws))
+	}
 	failures, review := SendBlocked(v.st, ws, s.GH)
 	if pr.CI() == model.CheckFail {
 		out = append(out, menuEntry{c: &s.menuItem[actRerun], icon: icRerun, text: "Re-run failed checks", off: rerun != "", hint: rerun},
@@ -254,6 +311,8 @@ func (s *Sidebar) prClicks(gtx layout.Context, v *view, ws model.Workspace) {
 		e = OpenPR{WorkspaceID: ws.ID}
 	case s.menuItem[actMergePR].Clicked(gtx) && merge == "":
 		e = MergePR{WorkspaceID: ws.ID}
+	case s.menuItem[actMergeGreen].Clicked(gtx) && MergeGreenBlocked(v.st, ws) == "":
+		e = MergeWhenGreen{WorkspaceID: ws.ID}
 	case s.menuItem[actRerun].Clicked(gtx) && rerun == "":
 		e = RerunChecks{WorkspaceID: ws.ID}
 	case s.menuItem[actSendFailures].Clicked(gtx) && failures == "":

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -137,6 +138,36 @@ func TestNewTabEndpoint(t *testing.T) {
 func equalNewTab(a, b NewTab) bool {
 	return a.Session == b.Session && a.Dir == b.Dir && a.Agent == b.Agent && a.Worktree == b.Worktree && a.Branch == b.Branch &&
 		a.Brief == b.Brief && a.Lane == b.Lane && a.Preset == b.Preset && slices.Equal(a.Cmd, b.Cmd)
+}
+
+// TestMergeWhenGreenEndpoint: only a paired phone turns the switch, and a
+// request that does not say on or off turns nothing.
+func TestMergeWhenGreenEndpoint(t *testing.T) {
+	s, _ := newServer(t)
+	var did []string
+	s.MergeWhenGreen = func(tab string, on bool) error {
+		if tab == "no-pr" {
+			return errors.New("no open pull request")
+		}
+		did = append(did, tab+" "+strconv.FormatBool(on))
+		return nil
+	}
+	h := s.Handler()
+	token := pairDevice(t, s, h, "phone")
+	for _, c := range []struct {
+		token, body string
+		want        int
+	}{
+		{token, `{"tab":"w1","on":true}`, 200}, {token, `{"tab":"w1","on":false}`, 200}, {token, `{"tab":"no-pr","on":true}`, 409},
+		{token, `{"tab":"w1"}`, 400}, {token, `{"on":true}`, 400}, {"", `{"tab":"w1","on":true}`, 401},
+	} {
+		if st, _ := call(t, h, "POST", "/api/merge-when-green", c.token, c.body); st != c.want {
+			t.Errorf("%s: %d, want %d", c.body, st, c.want)
+		}
+	}
+	if want := []string{"w1 true", "w1 false"}; !slices.Equal(did, want) {
+		t.Errorf("did %q, want %q", did, want)
+	}
 }
 
 func TestCloseAndRestartEndpoints(t *testing.T) {

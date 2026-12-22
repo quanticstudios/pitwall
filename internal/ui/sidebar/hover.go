@@ -165,6 +165,7 @@ type card struct {
 	add, del     int
 	conflicts    bool              // merging the branch would conflict
 	pr           *model.PR         // the branch's pull request
+	autoMerge    model.AutoMerge   // the tab's Merge when green
 	sendFails    *widget.Clickable // Send failures to agent; nil draws none
 	sendNotes    *widget.Clickable // Send review comments to agent; nil draws none
 	act          *model.Activity
@@ -217,6 +218,9 @@ func (c card) lines() string {
 		if c.sendFails != nil || c.sendNotes != nil {
 			out += "g"
 		}
+	}
+	if MergeGreenText(c.autoMerge) != "" {
+		out += "M"
 	}
 	if len(c.radar) > 0 {
 		out += "x"
@@ -287,6 +291,7 @@ func cardFor(v *view, ws model.Workspace) card {
 			c.resume = "Claude will continue on its own"
 		}
 	}
+	c.autoMerge = ws.AutoMerge
 	if pr, ok := v.st.PRs[ws.ID]; ok && c.branch != "" {
 		c.pr = &pr
 	}
@@ -468,6 +473,14 @@ func drawCard(gtx layout.Context, th *theme.Theme, c card, alpha float32) image.
 			}
 			line(nil, func(gtx layout.Context) layout.Dimensions {
 				return label(gtx, th, th.UIFont, th.Sp(theme.Small), col, ReasonText(*c.pr))
+			})
+		case 'M':
+			icon, col := icGitMerge, th.Green
+			if !c.autoMerge.On {
+				icon, col = icCircleAlert, th.Red
+			}
+			line(iconOf(icon, col), func(gtx layout.Context) layout.Dimensions {
+				return wrapLabel(gtx, th, th.UIFont, th.Sp(theme.Small), theme.Mix(bg, th.Fg, 0.85), MergeGreenText(c.autoMerge), 4)
 			})
 		case 'c':
 			// The checks belong to the PR above them, closer together.
