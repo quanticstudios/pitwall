@@ -112,12 +112,20 @@ func (s *session) poll() bool {
 		if c.kid == nil {
 			c.kid = newSession(s.provider, c.file, true, c.Start)
 		}
+		// Past the look, a file still counts only if it was written within
+		// the look: the file's mtime decides, not when this poll ran.
+		if !c.view().Running() && !c.kid.t.whole() && c.late(now, s.look) {
+			if fi, err := os.Stat(c.file); err != nil || fi.ModTime().After(c.ended.Add(s.look)) {
+				c.done = true
+				continue
+			}
+		}
 		if c.kid.poll() {
 			changed = true
 		}
 		// An ended subagent's file is read once more, or not at all once
 		// the look ends.
-		c.done = !c.view().Running() && (c.kid.t.info != nil || c.late(now, s.look))
+		c.done = !c.view().Running() && (c.kid.t.whole() || c.late(now, s.look))
 	}
 	return changed
 }
@@ -229,6 +237,10 @@ func (t *tail) read(reset func(), line func([]byte)) (changed bool) {
 	}
 	return changed
 }
+
+// whole reports whether a read got bytes and ended at a line end, so an
+// empty file or one caught mid-write does not count as read.
+func (t *tail) whole() bool { return t.off > t.start && len(t.part) == 0 }
 
 func (t *tail) lines(data []byte, line func([]byte)) (changed bool) {
 	if t.skip {
