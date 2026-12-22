@@ -2,6 +2,7 @@ package agent
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -735,18 +736,18 @@ func agyStrip(s string) bool {
 }
 
 // trustTitles are the titles of each agent's folder-trust prompt, the
-// dialog it opens in a folder it has not trusted yet.
-var trustTitles = map[model.Provider]string{
-	model.ProviderClaude:      "Accessing workspace:",
-	model.ProviderCodex:       "Folder access",
-	model.ProviderAntigravity: "Accessing workspace:",
+// dialog it opens in a folder it has not trusted yet, across versions.
+var trustTitles = map[model.Provider][]string{
+	model.ProviderClaude:      {"Trust this folder?", "Accessing workspace:"},
+	model.ProviderCodex:       {"Folder access"},
+	model.ProviderAntigravity: {"Accessing workspace:"},
 }
 
 // TrustPopup is agent p's folder-trust prompt on screen g: its Body is the
 // folder, its Options the agent's own answers.
 func TrustPopup(p model.Provider, g vt.Grid) (*Popup, bool) {
 	pp, ok := ReadPopup(p, g)
-	if !ok || trustTitles[p] == "" || pp.Title != trustTitles[p] {
+	if !ok || !slices.Contains(trustTitles[p], pp.Title) {
 		return nil, false
 	}
 	return pp, true

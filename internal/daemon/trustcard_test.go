@@ -46,6 +46,8 @@ func TestTrustCard(t *testing.T) {
 	}{
 		{"claude", "popups/claude-trust-folder-2-1-352.txt", "claude-idle.txt", 100, " ❯ No, exit\n   Yes, I trust", "   No, exit\n ❯ Yes, I trust",
 			[]string{"No, exit", "Yes, I trust this folder"}, "Yes, I trust this folder", "B\r"},
+		{"claude 2.1.355", "popups/claude-trust-folder-2-1-355.txt", "claude-idle.txt", 100, " ❯ No, exit\n   Yes, I trust", "   No, exit\n ❯ Yes, I trust",
+			[]string{"No, exit", "Yes, I trust this folder"}, "Yes, I trust this folder", "B\r"},
 		{"codex", "popups/codex-trust-folder-0-179.txt", "codex-idle.txt", 300, "", "",
 			[]string{"Trust and continue", "Back to Agent Command Center"}, "Trust and continue", "\r"},
 		{"agy", "popups/agy-trust-folder-1-6-1.txt", "antigravity-idle.txt", 900, "", "",
