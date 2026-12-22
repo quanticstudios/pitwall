@@ -484,8 +484,11 @@ pitwall fleet claim level --from 157 --ticket FEAT-12    # prints the number
 Pass `--from` with the first number that is free on the main branch. The
 same ticket gets the same number again. `pitwall fleet claim ls` lists the
 claims, and `pitwall fleet claim release level 157` frees one that was not
-used. Claims are per machine: for a worker on another host, claim here and
-put the number in its brief.
+used. A worker in a sandbox that keeps pitwall's state folder read-only,
+such as Codex in `workspace-write`, can list notes and claims but cannot
+claim: claim the number yourself and put it in the worker's brief. Claims
+are per machine: for a worker on another host, claim here and put the
+number in its brief.
 
 ### Fleet plans
 

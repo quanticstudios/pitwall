@@ -2966,7 +2966,9 @@ pitwall fleet notes clear
 
 The first prompt of every lane worker, named agent, later stage and
 respawned worker carries the notes, after the contract and before the role
-brief and the task. The block starts by saying that these are known quirks,
+brief and the task. A lane brief that starts with a skill, such as
+`/tdd fix the login`, keeps it first when there is no contract, so the agent
+still expands it. The block starts by saying that these are known quirks,
 not permission to ignore a failure, and that new ones go in the worker's
 final report. Without notes, prompts have no such block. A repository holds
 40 notes of one line, up to 300 characters each; control characters are
@@ -2998,9 +3000,13 @@ the command fails and names it; pitwall never starts the numbers over.
 Notes and claims belong to the repository, so all its worktrees share them.
 They are files under `fleet/` in pitwall's state folder, outside git, and
 each machine has its own. A lane worker started on another host gets this
-machine's notes in its prompt, but a number it claims there comes from that
-host's counter, so claim it here and put it in the brief. Moving the
-repository to another folder starts it with no notes and no claims.
+machine's notes in its prompt, in place of that host's. If it is respawned
+there, the new agent gets that host's notes instead. A number it claims
+there comes from that host's counter, so claim it here and put it in the
+brief. An agent whose sandbox keeps pitwall's state folder read-only, such
+as Codex in `workspace-write`, can list notes and claims but cannot claim.
+Moving the repository to another folder starts it with no notes and no
+claims.
 
 #### Fleet plans
 

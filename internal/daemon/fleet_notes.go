@@ -17,9 +17,7 @@ func (d *Daemon) promptWithNotes(dir string, build func(notes string) (string, e
 	if d.o.CommonDir != nil && dir != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if common := d.o.CommonDir(ctx, dir); common != "" {
-			notes = fleet.SharedOf(common).NotesBlock()
-		}
+		notes = fleet.NotesFor(dir, d.o.CommonDir(ctx, dir))
 	}
 	prompt, err := build(notes)
 	if err == nil && notes != "" && argvLimit > 0 && windowsArgv([]string{prompt})+argvRoom > argvLimit {

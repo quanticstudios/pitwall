@@ -202,7 +202,7 @@ host = "box"
 		}
 		t.Fatalf("no pane in tab %s", tab)
 	}
-	if code, out, errOut := worktreeOutput("new", "w2", "--lane", "small", "--repo", "box/app", "--", "Fix it."); code != 0 || !strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
+	if code, out, errOut := worktreeOutput("new", "w2", "--lane", "small", "--repo", "box/app", "--", "/tdd Fix it."); code != 0 || !strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
 		t.Fatalf("a lane worker: %d %q %q", code, out, errOut)
 	}
 	bs = box()
@@ -211,6 +211,11 @@ host = "box"
 		t.Fatalf("the lane worker on box: %+v", w2)
 	}
 	briefed(bs, w2.ID, "Fix it.")
+	for _, p := range bs.Panes {
+		if p.WorkspaceID == w2.ID && !strings.HasPrefix(p.Cmd[len(p.Cmd)-1], "/tdd Known quirks") {
+			t.Fatalf("the brief's skill is not first: %q", p.Cmd)
+		}
+	}
 	// --host local keeps one here.
 	if code, out, errOut := worktreeOutput("new", "w3", "--lane", "small", "--host", "local", "--", "Fix it here."); code != 0 || !strings.HasPrefix(out, "#") || strings.HasPrefix(out, "#box:") || len(workers()) != 2 {
 		t.Fatalf("a lane worker kept here: %d %q %q", code, out, errOut)
