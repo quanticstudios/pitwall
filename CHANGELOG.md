@@ -32,6 +32,7 @@ takes `--dry-run`.
 - Web worktree removal: the removal check lists a file as changed, so removal needs force, when its raw bytes match the index but git would convert them (a filter, `ident`, `working-tree-encoding` or a line-end attribute), when it grew or was rewritten while pitwall read it, when a folder above it is now a link, and when a submodule's folder is gone, is not a folder or is not empty. (ENG-4011)
 - `pitwall codemode`: on Linux, a script that fills the interpreter's memory gets `MemoryLimitExceeded` every time. About 6% of such runs died with a segmentation fault in the Go garbage collector, which keeps a failed allocation at the memory limit and writes through it, and got `InterpreterError`. (ENG-4007)
 - Web worktree removal: the removal check also lists a file as changed when a folder above it turns into a link while pitwall opens it, and, on Windows, when the file was rewritten during the read with its size and modification time put back. (ENG-4014)
+- Tests: the dev proxy tests bind port 0 and read the port the proxy publishes, instead of reserving a port and closing it. A fork in a parallel test could keep the closed listener alive until its exec, so the proxy's bind failed with "address already in use". (ENG-4009)
 
 ## v0.6.6
 
