@@ -2035,7 +2035,7 @@
             "merged": {"type": "boolean", "description": "mergePR with deleteBranch: true once GitHub reports the pull request merged; false when gh pr merge only queued it; absent when the gh pr view after the merge failed or the request ended first."},
             "alreadyMerged": {"const": true, "description": "mergePR with deleteBranch: the pull request was already merged at expectedHead, so pitwall merged nothing and only tried the deletion again."},
             "branchDeleted": {"const": true, "description": "mergePR with deleteBranch: the remote has no such branch now."},
-            "branchKept": {"type": "string", "description": "mergePR with deleteBranch: the branch is on the remote and pitwall did not delete it, and why: queued, fork, default branch, base of open pull requests (with their numbers), could not check for pull requests based on it, moved, no single push URL, cancelled, unexpected answer from gh, or git's own words."},
+            "branchKept": {"type": "string", "description": "mergePR with deleteBranch: the branch is on the remote and pitwall did not delete it, and why: queued, fork, on in other tabs (with their names), commits past the merged head (with the count), default branch, base of open pull requests (with their numbers), could not check for pull requests based on it, moved, no single push URL, cancelled, unexpected answer from gh, or git's own words."},
             "branchUnknown": {"type": "string", "description": "mergePR with deleteBranch: the push or the ls-remote after it failed, so pitwall cannot say whether the branch is there; git's words."},
             "path": {
               "type": "string",

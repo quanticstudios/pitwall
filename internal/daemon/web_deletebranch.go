@@ -5,6 +5,7 @@ package daemon
 // a lease, so a push since the merge is never deleted with it.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -80,6 +81,28 @@ func (h chatHub) deleteMerged(ctx context.Context, root *os.Root, trust pinned.R
 		return kept("moved")
 	case *v.IsCrossRepository:
 		return kept("fork")
+	}
+	// why: another tab on the branch, in this folder or another clone, would recreate it with its next push, with no pull request.
+	var others []string
+	h.d.mu.Lock()
+	if me := h.d.workspace(ws); me != nil {
+		for _, w := range h.d.st.Workspaces {
+			if w.ID != ws && w.Branch == branch && (cmp.Or(w.RepoRoot, w.Path) == cmp.Or(me.RepoRoot, me.Path) || strings.EqualFold(urlRepo(h.d.st.PRs[w.ID].URL), repo)) {
+				others = append(others, cmp.Or(w.Label, w.Name, w.ID))
+			}
+		}
+	}
+	h.d.mu.Unlock()
+	if len(others) > 0 {
+		return kept("on in other tabs: " + strings.Join(others, ", "))
+	}
+	// why: commits made after the merged head are in no pull request, so deleting the branch would leave them looking merged.
+	out, err = gitstat.PinnedGit(ctx, root, trust, "rev-list", "--count", head+"..refs/heads/"+branch, "--").Output()
+	if err != nil {
+		return kept(gitError(err).Error())
+	}
+	if past := strings.TrimSpace(string(out)); past != "0" {
+		return kept("commits past the merged head: " + past)
 	}
 	url, err := gitstat.PushURLFor(ctx, root, trust, repo)
 	if err != nil {
