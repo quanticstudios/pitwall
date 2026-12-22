@@ -276,7 +276,7 @@ func hookName(command string) string {
 // errorRefusals are the refusals an agent reports as a call's plain error:
 // one by pitwall's own guard, and agy's for any hook.
 var (
-	guardRefusal = regexp.MustCompile(`(?s)^(?:Error: )?(pitwall guard\b.*)`)
+	guardRefusal = regexp.MustCompile(`(?s)^(?:Error: )?((pitwall (?:secrets )?guard)\b.*)`)
 	agyRefusal   = regexp.MustCompile(`(?s)^.{0,200}? denied by pre-tool hook: (.*)$`)
 )
 
@@ -284,7 +284,7 @@ var (
 // a refusal.
 func refusedBy(provider model.Provider, output string) (hook, reason string, ok bool) {
 	if m := guardRefusal.FindStringSubmatch(output); m != nil {
-		return "pitwall guard", m[1], true
+		return m[2], m[1], true
 	}
 	if provider == model.ProviderAntigravity {
 		if m := agyRefusal.FindStringSubmatch(output); m != nil {

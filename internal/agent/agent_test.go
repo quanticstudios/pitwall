@@ -748,6 +748,8 @@ func TestToolFailure(t *testing.T) {
 			Failure{Tool: "bash", Command: "x", Output: "pitwall guard: no.\nStop and ask.", Shell: true, Refused: true, Hook: "pitwall guard"}, true},
 		{opencode, `{"hook_event_name":"PostToolUseFailure","session_id":"s","tool_name":"bash","tool_input":{"command":"git push"},"error":"Error: pitwall guard: ` + "`git push`" + ` is for the human; stop and ask."}`,
 			Failure{Tool: "bash", Command: "git push", Output: "pitwall guard: `git push` is for the human; stop and ask.", Shell: true, Refused: true, Hook: "pitwall guard"}, true},
+		{opencode, `{"hook_event_name":"PostToolUseFailure","session_id":"s","tool_name":"bash","tool_input":{"command":"env"},"error":"Error: pitwall secrets guard: no env"}`,
+			Failure{Tool: "bash", Command: "env", Output: "pitwall secrets guard: no env", Shell: true, Refused: true, Hook: "pitwall secrets guard"}, true},
 		{model.ProviderAntigravity, `{"hook_event_name":"PostToolUseFailure","tool_name":"run_command","tool_input":{"command":"env"},"error":"tool call denied by pre-tool hook: no secrets"}`,
 			Failure{Tool: "run_command", Command: "env", Output: "no secrets", Shell: true, Refused: true}, true},
 		{claude, `{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"sleep 99"},"error":"Exit code 130","is_interrupt":true}`,
