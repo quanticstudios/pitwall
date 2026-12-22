@@ -45,6 +45,8 @@ func StateText(l *graph.Lane) string {
 		return "Pushed"
 	case l.Stage == graph.StageClaimed:
 		return "Claimed"
+	case l.Local && l.State == model.LaneDone:
+		return "Done"
 	}
 	return "Working"
 }
@@ -61,6 +63,8 @@ func Lands(l *graph.Lane, base string) string {
 		base = l.Ring.Base
 	}
 	switch {
+	case l.Local && (l.Ring == nil || l.Ring.PR == 0):
+		return "Local only, stays on its branch"
 	case l.Ring == nil:
 		return "Into " + base + ", no PR yet"
 	case l.Land == graph.LandGroup:

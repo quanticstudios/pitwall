@@ -78,7 +78,7 @@ func workspaceBrief(s config.Settings, m proto.NewWorkspace) (string, error) {
 		}
 		s.Fleet.Contract = m.LaneContract
 	}
-	return s.Fleet.Brief(m.LaneBrief)
+	return s.Fleet.Brief(control.LocalBrief(m.LaneBrief, m.Local))
 }
 
 // routeWorkspace selects and builds the command immediately before launch.

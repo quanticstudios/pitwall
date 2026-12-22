@@ -404,7 +404,14 @@ const Version = 18
 //
 // Level 155 added model.InboxItem.Answer, which only the phone's copy of a
 // tab's inbox sets; a window reads it as false.
-const Level = 155
+//
+// Level 156 added NewWorkspace.Local, model.Lane.Local and
+// model.FleetTask.Local (LocalLevel).
+const Level = 156
+
+// LocalLevel added local-only workers. An older daemon would drop the flag
+// and tell the worker to push, so clients refuse to send it one.
+const LocalLevel = 156
 
 // AutomationLevel added TriggerAutomation.
 const AutomationLevel = 154
@@ -789,6 +796,9 @@ func Since(msg any) int {
 	case RemoteWorkers, Reparent:
 		return RemoteWorkerLevel
 	case NewWorkspace:
+		if m.Local {
+			return LocalLevel
+		}
 		if m.Agent != "" {
 			return NamedAgentsLevel
 		}
@@ -1099,6 +1109,9 @@ type NewWorkspace struct {
 	// LanePrograms maps a preset's agent command to the executable on the caller's PATH.
 	LaneContract string
 	LanePrograms map[string]string
+	// Local is model.Lane.Local. It needs Agent or Lane, whose prompt the
+	// daemon writes.
+	Local bool
 }
 
 type RenameWorkspace struct {

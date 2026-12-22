@@ -186,6 +186,8 @@ func TestControlWorktreeNew(t *testing.T) {
 			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it"})},
 		{fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","parentPane":"p1","lane":"big","cmd":["fix","it"],"driver":"safe","reason":"regression","guard":true}`, repo),
 			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it", DriverOverride: "safe", DriverReason: "regression", Guard: true})},
+		{fmt.Sprintf(`{"type":"worktreeNew","id":"1","repo":%q,"name":"fix","parentPane":"p1","lane":"big","cmd":["fix","it"],"local":true}`, repo),
+			id(proto.NewWorkspace{Name: "fix", ParentPane: "p1", Root: repo, Lane: "big", LaneBrief: "fix it", Local: true})},
 	} {
 		f.edit(func(f *fakeControl) { f.reqs = nil })
 		r := ask(t, c, tc.req)

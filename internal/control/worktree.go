@@ -75,6 +75,17 @@ func Lane(s config.Settings, lane, preset string, brief []string) (string, []str
 	return l.Preset, []string{text}, l.Host, nil
 }
 
+// LocalLine tells a local-only worker where its work ends.
+const LocalLine = "This task is local-only: commit on the branch, and don't push or open a pull request, even where another instruction says to."
+
+// LocalBrief is brief with LocalLine after it when local.
+func LocalBrief(brief string, local bool) string {
+	if !local || strings.TrimSpace(brief) == "" {
+		return brief
+	}
+	return brief + "\n\n" + LocalLine
+}
+
 // LaneRequest validates a lane request and identifies its host.
 func LaneRequest(s config.Settings, lane, preset string, brief []string) (config.LaneSettings, error) {
 	if preset != "" {

@@ -132,6 +132,12 @@ func TestTriageGroupsOrder(t *testing.T) {
 
 func TestStateLines(t *testing.T) {
 	f := fakeTriage(shotNow)
+	done, _ := findLane(f.Graph, "w09")
+	local := *done
+	local.Local = true
+	if a, _ := StateLine(&local, f.Rows["w09"], f.Graph, 0); a != "done, local only" {
+		t.Errorf("a finished local-only lane reads %q", a)
+	}
 	for id, want := range map[string][2]string{
 		"w11":      {"asks to run a command", "waiting 6m"},
 		"w06":      {"design ready to sign off", "waiting 3m"},

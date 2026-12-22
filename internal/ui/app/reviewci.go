@@ -220,12 +220,17 @@ func (r *reviewView) ciNext(files []review.File) {
 // is ready.
 func (u *ui) sendCI(st *model.State, pr int, anns []forge.Annotation, now time.Time) {
 	r := &u.review
-	p := agentPane(st, findWorkspace(st, r.ws))
+	ws := findWorkspace(st, r.ws)
+	p := agentPane(st, ws)
 	if p == nil {
 		r.status = "The tab has no agent to send to"
 		return
 	}
-	r.enqueue(p.ID, forge.AnnotationsPrompt(pr, anns), nil)
+	text := forge.AnnotationsPrompt(pr, anns)
+	if ws.Lane.Local {
+		text = forge.ForLocal(text)
+	}
+	r.enqueue(p.ID, text, nil)
 	r.status = "Queued until " + agentName(p) + " waits for input"
 	u.deliver(st, now)
 }

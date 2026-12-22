@@ -1427,6 +1427,7 @@ Each mutation replies with an ordinary `result`.
 an object keyed by ticket ID. It reads stdin by default, or a file when
 named. Each row supplies `ticket`, `title`, `stack` (the landing branch),
 `branch`, `base_branch`, `lane`, `driver` and `waits_for` as applicable.
+`"local": true` makes the task local-only, as `--local` does for a worker.
 `waits_for` takes ticket IDs or objects with `task` and `until`. For ticket
 IDs, `wait_until` sets the condition for that row.
 
@@ -1981,7 +1982,9 @@ one brief; without them the tab opens empty. A lane whose workers start
 on another host is `remote`. `guard` and `parentPane` work as for
 `newTab`, and the tab joins the group of `parentPane`'s tab; without
 `parentPane` it joins the repository's group in `session`, which the
-daemon makes when missing.
+daemon makes when missing. `local` is `--local`: the worker, its later stages
+and its respawns are told to commit on the branch and not to push or open a
+pull request. It needs `agent` or `lane`.
 
 `ticket`, `title` and `stack` name the worker's planned work. A lane may
 set `routing` to `static` or `auto` for this launch. `driver` selects a

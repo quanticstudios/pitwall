@@ -580,6 +580,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		LaneBrief: taskBrief,
 		Guard:     guarded || s.GuardWorkers && parentID != "",
 		Env:       profEnv,
+		Local:     lane.Local,
 	}
 	if err := d.finalizeNamedAgent(pa, workDir, &nw); err != nil {
 		return fail(err)
@@ -672,6 +673,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 			StageIndex:     targetIdx,
 			SignOff:        nil,
 			PendingAdvance: nil,
+			Local:          l.Local,
 		}
 		// Record a fresh attempt without incrementing CI respawn count.
 		d.fleetAttempt(w, nil, now)

@@ -87,6 +87,9 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	if d.hasStageState() && level < proto.StagesLevel {
 		return fmt.Errorf("the new daemon needs protocol level %d to keep agent stages; keeping this daemon running", proto.StagesLevel)
 	}
+	if d.hasLocalWork() && level < proto.LocalLevel {
+		return fmt.Errorf("the new daemon needs protocol level %d to keep local-only workers from pushing; keeping this daemon running", proto.LocalLevel)
+	}
 	log.Printf("handoff: freezing %d panes", len(d.st.Panes))
 	f := &frozen{ln: ln}
 	d.gate.pause(ln)
@@ -109,6 +112,18 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	d.stop() // before the gate ends, so Serve sees its context done
 	d.gate.end(ln, true)
 	return nil
+}
+
+// hasLocalWork reports whether a tab or a planned task is local-only.
+// Callers hold d.mu.
+func (d *Daemon) hasLocalWork() bool {
+	for _, p := range d.st.Fleet {
+		if slices.ContainsFunc(p.Tasks, func(t model.FleetTask) bool { return t.Local }) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(d.st.Workspaces, func(w model.Workspace) bool { return w.Lane.Local }) ||
+		slices.ContainsFunc(d.st.Closed, func(c model.ClosedTab) bool { return c.Tab.Lane.Local })
 }
 
 // frozen is what a handoff paused, to send or to resume.

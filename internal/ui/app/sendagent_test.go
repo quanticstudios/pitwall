@@ -70,6 +70,13 @@ func TestSendToAgent(t *testing.T) {
 		t.Errorf("notice %q", u.notice)
 	}
 
+	st.Workspaces[0].Lane.Local = true
+	u.sidebarEvent(&st, sidebar.SendFailures{WorkspaceID: "w"})
+	waitSends(t, u, &st)
+	if paste = b.delivered[len(b.delivered)-1].Text; len(b.delivered) != 2 || strings.Contains(paste, "and push") || !strings.Contains(paste, "Don't push") {
+		t.Errorf("a local-only worker got %q", paste)
+	}
+
 	u.sidebarEvent(&st, sidebar.SendReview{WorkspaceID: "w"})
 	waitSends(t, u, &st)
 	if u.notice != "No unresolved review comments" || len(u.review.queue) != 0 {

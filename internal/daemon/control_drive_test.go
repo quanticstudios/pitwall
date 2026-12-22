@@ -338,6 +338,30 @@ func TestControlStartIDHandoffToOldDaemon(t *testing.T) {
 	answers(t, sock)
 }
 
+// TestLocalOnlyHandoffToOldDaemon: a daemon that would drop Lane.Local, and
+// tell the next stage to push, never takes over.
+func TestLocalOnlyHandoffToOldDaemon(t *testing.T) {
+	d, _, sock := controlDaemon(t, func(*Options) {})
+	d.mu.Lock()
+	d.st.Workspaces[0].Lane.Local = true
+	d.mu.Unlock()
+	conn, err := proto.Dial(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.Send(proto.Hello{Version: proto.Version, Level: proto.LocalLevel - 1, Kind: "handoff"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Send(handoffRequest{Version: handoffVersion}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := conn.Recv()
+	if abort, ok := m.(handoffAbort); err != nil || !ok || !strings.Contains(abort.Reason, "local-only") {
+		t.Fatalf("old daemon accepted local-only work: %v, %v", m, err)
+	}
+}
+
 func TestControlSendQueueBound(t *testing.T) {
 	d, _, sock := controlDaemon(t, func(*Options) {})
 	d.mu.Lock()

@@ -160,7 +160,7 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 		w.Trust, w.TrustLost = nil, "" // trust is for the folder it was given in (B2)
 	}
 	w.Path, w.Branch, w.RepoRoot = path, branch, root
-	w.Detached, w.Pinned, w.Chat, w.Status, w.Lane = false, false, "", "", model.Lane{}
+	w.Detached, w.Pinned, w.Chat, w.Status, w.Lane = false, false, "", "", model.Lane{Local: w.Lane.Local || d.localTask(c.Tab.ID)}
 	w.Settled, w.SnoozedUntil, w.SnoozedAt = time.Time{}, time.Time{}, time.Time{}
 	w.UpdatedAt = time.Now()
 	if d.workspace(w.Parent) == nil && !w.RemoteParent {

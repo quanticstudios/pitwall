@@ -1,0 +1,223 @@
+package daemon
+
+import (
+	"context"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/forge"
+	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/store"
+)
+
+// tabPrompt is the first prompt of tab name's agent: its command's last word.
+func tabPrompt(t *testing.T, d *Daemon, name string) string {
+	t.Helper()
+	st := snapshot(d)
+	w, ok := workspaceByName(st, name)
+	if !ok {
+		t.Fatalf("no tab %s", name)
+	}
+	pane := d.agentPane(w)
+	i := slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.ID == pane })
+	if i < 0 || len(st.Panes[i].Cmd) == 0 {
+		t.Fatalf("tab %s has no agent command", name)
+	}
+	return st.Panes[i].Cmd[len(st.Panes[i].Cmd)-1]
+}
+
+func wantLocalPrompt(t *testing.T, d *Daemon, name, when string) {
+	t.Helper()
+	got := tabPrompt(t, d, name)
+	if !strings.Contains(got, "commit on the branch, and don't push or open a pull request") {
+		t.Errorf("%s: prompt lacks the local-only line:\n%s", when, got)
+	}
+	for _, order := range []string{stageLastLine, stageMiddleLine, "finish the task and push"} {
+		if strings.Contains(got, order) {
+			t.Errorf("%s: prompt still has %q:\n%s", when, order, got)
+		}
+	}
+}
+
+// TestLocalOnlyPrompts: --local reaches a lone stage, each stage of a chain
+// across a daemon restart, and a respawn.
+func TestLocalOnlyPrompts(t *testing.T) {
+	clis := map[string]bool{"claude": true, "codex": true, "agy": true}
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, _, repo := newStageDaemon(t, &s, clis, senv)
+	start := func(name, agent string) {
+		t.Helper()
+		if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+			Root: repo, ParentPane: "po", Name: name, Agent: agent, LaneBrief: "Build it.", Local: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start("solo", "reviewer")
+	wantLocalPrompt(t, d, "solo", "one stage")
+	start("chain", "engineer")
+	wantLocalPrompt(t, d, "chain", "first stage")
+
+	respawn := func() {
+		t.Helper()
+		w, _ := workspaceByName(snapshot(d), "chain")
+		pane := d.agentPane(w)
+		prov := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+		// A respawn takes only a pane its agent's hooks have named.
+		if err := d.handle(t.Context(), proto.AgentEvent{Pane: pane, Provider: prov, Payload: []byte(`{"hook_event_name":"UserPromptSubmit","session_id":"s-` + pane + `","prompt":"work"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.respawnAs(t.Context(), proto.RespawnAs{Workspace: w.ID, Pane: pane, Preset: w.Lane.Driver}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	respawn()
+	wantLocalPrompt(t, d, "chain", "respawned first stage")
+
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := store.Save(path, snapshot(d)); err != nil {
+		t.Fatal(err)
+	}
+	d = newDaemonFromSavedState(t, path, &s, clis, senv)
+	w, _ := workspaceByName(snapshot(d), "chain")
+	sendStopHook(t, d, d.agentPane(w), fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model)), "Built.\nDONE")
+	waitWorkspaceStage(t, d, "chain", 1)
+	wantLocalPrompt(t, d, "chain", "last stage after a restart")
+
+	respawn()
+	wantLocalPrompt(t, d, "chain", "respawned last stage")
+	if w, _ = workspaceByName(snapshot(d), "chain"); !w.Lane.Local {
+		t.Error("the lane lost Local")
+	}
+}
+
+// TestLocalOnlyTask: a plan's local task starts a local worker, --local marks
+// the task it starts, and marking a running worker's task reaches its lane.
+func TestLocalOnlyTask(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, _, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+	set := func(tasks ...model.FleetTask) {
+		t.Helper()
+		if err := d.patchFleetPlan("orch", model.FleetPatch{Tasks: tasks}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(task string, local bool) {
+		t.Helper()
+		if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+			Root: repo, ParentPane: "po", ParentTab: "orch", Task: task, Name: task, Agent: "engineer", LaneBrief: "Build it.", Local: local,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taskLocal := func(id string) bool {
+		p, _ := plan(d, "orch")
+		return p.Task(id).Local
+	}
+	set(model.FleetTask{ID: "T-1", Local: true}, model.FleetTask{ID: "T-2"}, model.FleetTask{ID: "T-3"})
+	start("T-1", false)
+	wantLocalPrompt(t, d, "T-1", "local task")
+	start("T-2", true)
+	set(model.FleetTask{ID: "T-2", Title: "Renamed"})
+	if !taskLocal("T-2") {
+		t.Error("--local did not stay on its task")
+	}
+	start("T-3", false)
+	if got := tabPrompt(t, d, "T-3"); !strings.Contains(got, stageMiddleLine) || taskLocal("T-3") {
+		t.Errorf("an ordinary task turned local:\n%s", got)
+	}
+	set(model.FleetTask{ID: "T-3", Local: true})
+	if w, _ := workspaceByName(snapshot(d), "T-3"); !w.Lane.Local {
+		t.Error("marking a running task did not reach its worker's lane")
+	}
+
+	set(model.FleetTask{ID: "T-4", Local: true})
+	err := d.newWorkspace(t.Context(), proto.NewWorkspace{Root: repo, ParentPane: "po", ParentTab: "orch", Task: "T-4", Name: "T-4", Cmd: []string{"claude", "Build it."}})
+	if err == nil || !strings.Contains(err.Error(), "--as or --lane") {
+		t.Errorf("a raw command for a local task: %v, want a refusal", err)
+	}
+}
+
+// TestLocalOnlyLaneBrief: a lane worker's brief ends with the local-only
+// line, and stays as it was without the choice.
+func TestLocalOnlyLaneBrief(t *testing.T) {
+	s := fleetSettings()
+	for local, want := range map[bool]string{false: "Fix it.", true: "Fix it.\n\nThis task is local-only: commit on the branch, and don't push or open a pull request, even where another instruction says to."} {
+		if got, err := workspaceBrief(s, proto.NewWorkspace{Lane: "small", LaneBrief: "Fix it.", Local: local}); err != nil || got != want {
+			t.Errorf("local=%v: %q, %v, want %q", local, got, err, want)
+		}
+	}
+}
+
+// TestLocalOnlyLaneRespawn: a lane worker with no agent role keeps the choice
+// when the fleet view respawns it.
+func TestLocalOnlyLaneRespawn(t *testing.T) {
+	s := fleetSettings()
+	s.Fleet.Escalate, s.Fleet.Lanes[2].Preset = "respawn", "Deep"
+	s.Presets = []config.AgentPreset{{Name: "Deep", Agent: "claude"}}
+	d, _ := fleetDaemon(t, time.Now(), &s)
+	d.mu.Lock()
+	d.workspace("w").Lane.Local = true
+	d.mu.Unlock()
+	if err := d.respawnAs(t.Context(), proto.RespawnAs{Workspace: "w", Pane: "wa", Preset: "Deep"}); err != nil {
+		t.Fatal(err)
+	}
+	wantLocalPrompt(t, d, "fix-login", "respawned lane worker")
+
+	// Someone else opened its pull request, and CI failed.
+	d.o.Failures = func(context.Context, string) ([]forge.FailedCheck, error) {
+		return []forge.FailedCheck{{Name: "test"}}, nil
+	}
+	w, _ := workspaceByName(snapshot(d), "fix-login")
+	d.escalate(t.Context(), s, escalation{ws: "w", key: "k", dir: w.Path, pane: d.agentPane(w), pr: model.PR{Number: 7, State: model.PROpen, Head: "h1"}})
+	wantLocalPrompt(t, d, "fix-login", "worker respawned for CI")
+	if got := tabPrompt(t, d, "fix-login"); !strings.Contains(got, "pull request #7") || strings.Contains(got, "and push") {
+		t.Errorf("prompt after CI failed:\n%s", got)
+	}
+	if w, _ := workspaceByName(snapshot(d), "fix-login"); !w.Lane.Local {
+		t.Error("the lane lost Local")
+	}
+}
+
+// TestLocalOnlyTimebox: a local worker past its timebox is never told to open
+// a pull request, and one that finished gets no nudge at all.
+func TestLocalOnlyTimebox(t *testing.T) {
+	t0 := time.Now()
+	for _, done := range []bool{false, true} {
+		s := fleetSettings()
+		s.Fleet.Nudge = config.DefaultNudge
+		d, _ := fleetDaemon(t, t0, &s)
+		d.sendMu.Lock()
+		d.mu.Lock()
+		d.workspace("w").Lane.Local = true
+		if done {
+			d.st.Activities = []model.Activity{{PaneID: "wa", WorkspaceID: "w", Provider: model.ProviderClaude, State: model.StateCompleted, ReportStatus: model.ReportDone}}
+		}
+		d.mu.Unlock()
+		d.checkFleet(t0.Add(3 * time.Hour))
+		d.mu.Lock()
+		worker, parent := d.mail.queue["wa"], d.mail.queue["pa"]
+		d.mu.Unlock()
+		d.sendMu.Unlock()
+		if done {
+			if len(worker)+len(parent) != 0 {
+				t.Errorf("a finished local worker got %+v, its parent %+v", worker, parent)
+			}
+			continue
+		}
+		if len(worker) != 1 || !strings.Contains(worker[0].text, "don't push or open a pull request") {
+			t.Errorf("nudge = %+v", worker)
+		}
+		if len(parent) != 1 || strings.Contains(parent[0].text, "pull request") {
+			t.Errorf("note to the parent = %+v", parent)
+		}
+	}
+}

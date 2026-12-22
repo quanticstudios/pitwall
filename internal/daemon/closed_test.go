@@ -59,8 +59,13 @@ func TestReopenClosedTab(t *testing.T) {
 		t.Fatalf("record: %+v", c)
 	}
 
+	// A plan that marks the closed tab's task local-only reaches the reopened tab.
+	d.st.Fleet = map[string]model.FleetPlan{"orch": {Tasks: []model.FleetTask{{ID: "T-1", Workspace: ws, Local: true}}}}
 	must(t, d.handle(ctx, proto.ReopenTab{ID: c.ID}))
 	w := d.st.Workspace(c.ID)
+	if w != nil && !w.Lane.Local {
+		t.Error("the reopened tab is not local-only")
+	}
 	if w == nil || len(d.st.Closed) != 0 {
 		t.Fatalf("reopen: tab %v, %d closed left", w, len(d.st.Closed))
 	}

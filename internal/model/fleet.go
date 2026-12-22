@@ -65,6 +65,7 @@ type FleetTask struct {
 	Branch   string      `json:",omitempty"` // the worker branch
 	Onto     string      `json:",omitempty"` // the branch it starts from and diffs against
 	WaitsFor []FleetWait `json:",omitempty"`
+	Local    bool        `json:",omitempty"` // Lane.Local for its worker
 	// Workspace is the worker tab's id once launched, kept after it closes.
 	Workspace string        `json:",omitempty"`
 	QueuedAt  time.Time     `json:",omitzero"`

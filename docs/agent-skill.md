@@ -391,8 +391,12 @@ esac
 A worker that must not push or merge gets `--guard`, or every
 `worktree new` worker does when the user sets `guard_workers`. Its agent
 then gets a deny with a reason for `git push`, `gh pr merge` and the like,
-and should stop and report instead. `--preset NAME` starts one of the
-user's [agent presets](usage.md#agent-presets), with the prompt after `--`.
+and should stop and report instead. When the work should stay on its
+branch, start the worker with `--local` and `--as` or `--lane`: pitwall then
+tells it, its later stages and its respawns to commit and not to push or
+open a pull request, and it reads as done without one. `--preset NAME`
+starts one of the user's [agent presets](usage.md#agent-presets), with the
+prompt after `--`.
 
 ### Lanes
 
@@ -479,9 +483,9 @@ EOF
 A row takes `ticket` (required), `title`, `lane`, `driver` (a preset
 name), `stack` (a branch several tasks land on, with one group pull
 request), `branch`, `base_branch` (the branch the work should land on),
-`waits_for` and `wait_until` (`pr`, `ci` or `merged`, the default). An
-object keyed by ticket works too, and its rows may leave out `ticket`.
-pitwall refuses a row whose preset does not exist or whose lane is off or
+`waits_for`, `wait_until` (`pr`, `ci` or `merged`, the default) and `local`
+(`true` starts the task's worker as `--local` does). An object keyed by
+ticket works too, and its rows may leave out `ticket`. pitwall refuses a row whose preset does not exist or whose lane is off or
 has no preset.
 
 The plan describes the work. It does not launch workers or check out
@@ -591,8 +595,8 @@ can return between stages, so read `stage` and `stage_chain` in
 Pitwall tells any stage with a later stage to commit on the branch without
 pushing or opening a pull request, and tells the last stage (or a standalone
 named agent) to push and open the pull request unless your brief says
-otherwise. When a stage hands off, its last reply stays readable with
-`pitwall read @<pane-id>` until daemon restart or closed-tab history
+otherwise. With `--local` no stage is told to push. When a stage hands off,
+its last reply stays readable with `pitwall read @<pane-id>` until daemon restart or closed-tab history
 eviction, and `pitwall wait --children` lists each finished stage's pane id
 on the worker's line (for example `#2 feat-12 done (engineer @<id>, reviewer @<id>)`).
 
