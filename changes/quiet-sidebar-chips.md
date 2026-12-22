@@ -1,0 +1,1 @@
+- The sidebar's port and worker count are quiet text now, with no blue pill, so tab names and statuses stand out. Both brighten under the pointer and click as before.

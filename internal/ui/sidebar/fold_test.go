@@ -189,28 +189,6 @@ func TestFoldFocus(t *testing.T) {
 	}
 }
 
-// TestWorkerChip: the chip counts a tab's sub-rows and turns Blue while
-// one works in the foreground or connects, Muted otherwise.
-func TestWorkerChip(t *testing.T) {
-	th := theme.Dark()
-	h := newFoldHarness(t)
-	v := newView(layout.Context{}, th, &h.st, "", "u1")
-	n, on := v.workerChip("o")
-	if n != 3 {
-		t.Errorf("o's chip counts %d, want 3", n)
-	}
-	if !on {
-		t.Error("o's chip is Muted while w1 works")
-	}
-	h.st.Activities[1].Background = true
-	if _, on := newView(layout.Context{}, th, &h.st, "", "u1").workerChip("o"); on {
-		t.Error("o's chip is Blue with only background work and an approval")
-	}
-	if chipColor(th, true, th.Sidebar) != th.Blue || chipColor(th, false, th.Sidebar) != th.Muted {
-		t.Error("the chip is not Blue while working, Muted otherwise")
-	}
-}
-
 func TestFleetRootWatching(t *testing.T) {
 	st := model.State{
 		Workspaces: []model.Workspace{{ID: "o", Name: "orch"}, {ID: "w", Name: "w", Parent: "o"}},
