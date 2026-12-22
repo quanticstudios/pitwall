@@ -32,6 +32,15 @@ const fleetUsage = `usage:
                           drop a plan without closing its workers
   pitwall fleet ask [--session <name>] <worker>
                           ask a worker for its status (tab address, @pane or ticket)
+  pitwall fleet notes [ls] [--json]
+                          list this repository's notes, which every fleet worker's first prompt carries
+  pitwall fleet notes add "<text>" | rm <number> | clear
+                          change the notes (not from a worker's pane)
+  pitwall fleet claim <name> [--from <n>] [--ticket <ID>] [--json]
+                          take the next number of a counter this repository's workers share, and print it
+  pitwall fleet claim ls [--json]
+  pitwall fleet claim release <name> <number>
+                          list the claimed numbers, or free one
   Set, cast and clear use the calling tab when --tab is omitted.`
 
 func runFleet(args []string, in io.Reader, out, errOut io.Writer) int {
@@ -51,6 +60,9 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	command := args[0]
+	if command == "notes" || command == "claim" {
+		return fleetShared(command, args[1:], out)
+	}
 	flags := flag.NewFlagSet("fleet "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	session := flags.String("session", "", "")

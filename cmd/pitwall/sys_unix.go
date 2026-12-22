@@ -11,23 +11,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/quanticstudios/pitwall/internal/filelock"
 )
 
 // ttyPath is the calling process's terminal, for pitwall notify.
 const ttyPath = "/dev/tty"
 
-// tryLock takes an exclusive flock on f without waiting; false means another
-// process holds it.
-func tryLock(f *os.File) (bool, error) {
-	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// waitLock takes an exclusive flock on f, waiting for it.
-func waitLock(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_EX) }
+var tryLock, waitLock = filelock.Try, filelock.Wait
 
 // detach starts cmd in a session of its own, so it outlives this process.
 func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }

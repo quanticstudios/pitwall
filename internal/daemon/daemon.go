@@ -1998,7 +1998,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			return err
 		}
 	} else {
-		brief, err = workspaceBrief(settings, m)
+		brief, err = d.workspaceBrief(settings, m, p.Root)
 		if err != nil {
 			return err
 		}

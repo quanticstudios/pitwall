@@ -248,7 +248,9 @@ func (d *Daemon) finalizeNamedAgent(pa *preparedAgent, workDir string, m *proto.
 	} else {
 		roleBrief = stageLine
 	}
-	prompt, err := fleet.BuildFirstPrompt(pa.cli, checkRes.Resolved, pa.contract, roleBrief, m.LaneBrief)
+	prompt, err := d.promptWithNotes(workDir, func(notes string) (string, error) {
+		return fleet.BuildFirstPrompt(pa.cli, checkRes.Resolved, pa.contract, notes+roleBrief, m.LaneBrief)
+	})
 	if err != nil {
 		return fmt.Errorf("agent %q prompt: %w", pa.agent.Name, err)
 	}

@@ -19,6 +19,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -237,7 +238,9 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 		}
 		// Keep a prepared command for old daemons and hosts without local fleet settings.
 		if worker.Agent == "" && lane != "" && (host != "" || level < proto.FleetRoutingLevel) {
-			if preset, cmd, _, err = control.Lane(fleetConfig, lane, preset, cmd); err != nil {
+			// Notes are this machine's, so a host's daemon does not have them.
+			laneBrief = fleet.SharedOf(gitstat.CommonDir(ctx, root)).NotesBlock() + laneBrief
+			if preset, cmd, _, err = control.Lane(fleetConfig, lane, preset, []string{laneBrief}); err != nil {
 				return err
 			}
 			guarded = guarded || control.WorkerGuard(fleetConfig, envCaller(""), cmd, preset)
