@@ -14,4 +14,10 @@ type FleetOutcome struct {
 	Result       PRState   `json:",omitempty"`
 	Escalated    bool      `json:",omitempty"`
 	UnknownCI    bool      `json:",omitempty"`
+	// Fixes counts the review rounds pitwall fleet fix started, apart from
+	// Respawns, and Rejected is what those rounds ruled out, a line each.
+	Fixes    int      `json:",omitempty"`
+	Rejected []string `json:",omitempty"`
+	// Task is what the first agent was asked, kept once another replaces it.
+	Task string `json:",omitempty"`
 }

@@ -32,6 +32,10 @@ const fleetUsage = `usage:
                           drop a plan without closing its workers
   pitwall fleet ask [--session <name>] <worker>
                           ask a worker for its status (tab address, @pane or ticket)
+  pitwall fleet fix [--session <name>] <worker> --review <file>|- [--rejected <text>]...
+                    [--preset <name>] [--force]
+                          start a fresh agent on a worker's branch with a review, also
+                          after its tab closed; --force replaces one that is mid-turn
   Set, cast and clear use the calling tab when --tab is omitted.`
 
 func runFleet(args []string, in io.Reader, out, errOut io.Writer) int {
@@ -51,6 +55,9 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	command := args[0]
+	if command == "fix" {
+		return fleetFix(args[1:], in, out)
+	}
 	flags := flag.NewFlagSet("fleet "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	session := flags.String("session", "", "")

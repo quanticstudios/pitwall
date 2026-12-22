@@ -25,14 +25,20 @@ type fleetControl interface {
 	ClearFleet(owner string)
 	ChooseFleet(session, owner string) error
 	CastFleet(owner string, cast map[string]string, clear bool) error
+	FixFleet(ctx context.Context, m FleetFix) (tab, pane string, err error)
 }
 
 var fleetReads = []string{"readFleet", "subscribeFleet", "unsubscribeFleet"}
-var fleetWrites = []string{"fleetSet", "fleetChoose", "fleetCast", "fleetClear"}
+var fleetWrites = []string{"fleetSet", "fleetChoose", "fleetCast", "fleetClear", "fleetFix"}
 
 func (s *Server) fleet(c *conn, typ, id string, msg []byte) bool {
 	if c.lines && slices.Contains(fleetWrites, typ) {
 		if f, ok := s.Control.(fleetControl); ok {
+			if typ == "fleetFix" {
+				data, err := fixFleet(s.ctlOf(c).ctx, f, msg)
+				c.reply(answer(id, data, err))
+				return true
+			}
 			c.reply(answer(id, nil, s.changeFleet(f, typ, msg)))
 			return true
 		}

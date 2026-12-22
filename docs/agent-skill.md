@@ -544,6 +544,29 @@ If the daemon restarts while workers run, it resumes them, and each one
 that was mid-turn is told to continue (see `pitwall new` above). Run the
 same `wait` again.
 
+### Fix rounds
+
+When a review of a worker's branch finds problems, start a fresh agent for
+the fixes from the tab that owns the worker:
+
+```sh
+pitwall fleet fix FEAT-12 --review - --rejected "Keep the redirect target in a cookie" <<'EOF'
+1. login.go:40 drops the query string.
+EOF
+```
+
+It works by tab address, `@<pane-id>` or ticket, also after the worker's tab
+closed, while its worktree exists. It prints the tab's number. The new agent
+gets the original task, the last agent's report, your review, the diff stat
+and the rejected approaches, so the review needs only the findings. Pass
+each approach you ruled out as its own `--rejected`; pitwall keeps them for
+the task's later rounds. The preset, role, skills and guard stay the same
+unless you pass `--preset`.
+
+It refuses a worker that is mid-turn. Wait for the turn to end; use
+`--force` only to give up on that turn. Exit 1 means nothing changed. You
+cannot run it for a worker another tab owns.
+
 ### Named agents
 
 `pitwall worktree new <name> --as <agent> -- "<brief>"` starts a worker

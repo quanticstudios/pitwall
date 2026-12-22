@@ -130,11 +130,13 @@ func (d *Daemon) sendNotes(notes []note) {
 }
 
 // escalation is a lane worker whose checks failed again after two sends,
-// or one the user asked to respawn (asked).
+// one the user asked to respawn (asked), or one a review sends to a fresh
+// agent (fix).
 type escalation struct {
 	ws, key, dir, pane string
 	pr                 model.PR
 	asked              bool
+	fix                *fixRound
 }
 
 // escalations lists, for [fleet] escalate, the lane workers whose open
@@ -210,19 +212,37 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 }
 
 // respawn starts preset, then closes e's agent pane. The
-// brief includes the contract, diff stat, failed checks and old screen.
+// brief includes the contract, diff stat, failed checks and old screen, or
+// a fix round's parts. A fix round on a closed tab opens the tab again.
 func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, preset config.AgentPreset) error {
+	contract, err := s.Fleet.ReadContract()
+	if err != nil {
+		return err
+	}
+	var closed *model.ClosedTab
+	if e.fix != nil {
+		closed = e.fix.closed
+	}
 	d.mu.Lock()
 	old := d.panes[e.pane]
-	var guarded bool
+	var was model.Pane
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {
-		guarded = slices.ContainsFunc(d.st.Panes[i].Env, guard.EnvOn)
+		was = d.st.Panes[i]
 	}
-	var agentName, workDir, repoRoot string
-	var profEnv []string
+	w := d.workspace(e.ws)
+	profEnv := d.profileEnv(w)
+	if closed != nil {
+		w, was = &closed.Tab, closed.Pane
+		if w.Profile != "" {
+			profEnv = profileVars(was.Env)
+		}
+	}
+	guarded := slices.ContainsFunc(was.Env, guard.EnvOn)
+	var agentName, workDir, repoRoot, task string
 	targetStageIdx := -1
 	var hasNextStage bool
-	if w := d.workspace(e.ws); w != nil {
+	if w != nil {
+		task = d.originalTask(*w, was, contract)
 		agentName = w.Lane.Agent
 		stageIdx := w.Lane.StageIndex
 		if !e.asked {
@@ -235,18 +255,24 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		hasNextStage = stageIdx >= 0 && stageIdx+1 < len(w.Lane.Stages)
 		workDir = cmp.Or(w.Path, e.dir)
 		repoRoot = cmp.Or(w.WorktreeRoot, w.RepoRoot)
-		profEnv = d.profileEnv(w)
 	}
 	d.mu.Unlock()
-	if old == nil {
+	if old == nil && closed == nil {
 		return fmt.Errorf("no pane %s", e.pane)
 	}
-	screen := screenText(old.Snapshot())
-	var stat, failures string
-	if d.o.DiffStat != nil {
-		stat, _ = d.o.DiffStat(ctx, e.dir)
+	var screen, stat, failures string
+	if e.fix == nil {
+		screen = screenText(old.Snapshot())
 	}
-	if d.o.Failures != nil && !e.asked {
+	if d.o.DiffStat != nil {
+		sctx, cancel := ctx, func() {}
+		if e.fix != nil {
+			sctx, cancel = context.WithTimeout(ctx, stageStatWait)
+		}
+		stat, _ = d.o.DiffStat(sctx, e.dir)
+		cancel()
+	}
+	if d.o.Failures != nil && !e.asked && e.fix == nil {
 		cctx, cancel := context.WithTimeout(ctx, autoSendTimeout)
 		if checks, err := d.o.Failures(cctx, e.dir); err == nil && len(checks) > 0 {
 			failures = forge.FailuresPrompt(e.pr.Number, checks)
@@ -256,6 +282,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	text := respawnBrief(e.pr, stat, failures, screen, !hasNextStage)
 	if e.asked {
 		text = askedBrief(stat, screen, !hasNextStage)
+	}
+	if e.fix != nil {
+		text = e.fix.brief(task, stat, !hasNextStage)
 	}
 	var brief string
 	var cmd, env []string
@@ -269,15 +298,15 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		if !ok {
 			return fmt.Errorf("unknown agent %q (see pitwall agents ls)", agentName)
 		}
-		contract, err := s.Fleet.ReadContract()
-		if err != nil {
-			return err
+		args := slices.Clone(preset.Args)
+		if e.fix != nil && e.fix.same {
+			args = e.fix.args(s, preset, ag)
 		}
 		pa := &preparedAgent{
 			agent:        ag,
 			settings:     s,
 			preset:       preset,
-			args:         slices.Clone(preset.Args),
+			args:         args,
 			cli:          agent.Identify("", preset.Agent),
 			contract:     contract,
 			hasNextStage: hasNextStage,
@@ -289,10 +318,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		brief, cmd, env = pa.prompt, nw.Cmd, nw.Env
 		skillsLoaded, skillWarnings = pa.skills, pa.warnings
 	} else {
-		var err error
-		brief, err = s.Fleet.Brief(text)
-		if err != nil {
-			return err
+		brief = text
+		if contract != "" {
+			brief = contract + "\n\n" + text
 		}
 		cmd = store.AgyInteractive(append(append([]string{preset.Agent}, preset.Args...), brief))
 		env = slices.Clone(preset.Env)
@@ -301,42 +329,82 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		}
 	}
 
-	d.mu.Lock()
-	w := d.workspace(e.ws)
-	if w == nil || d.panes[e.pane] != old || e.asked && !d.hasLiveAgentPane(*w, e.pane) {
-		d.mu.Unlock()
-		return fmt.Errorf("the worker's tab or pane closed")
+	var at closedPlace
+	if closed != nil {
+		at = d.closedPlace(ctx, *closed, closed.Tab.Path)
 	}
-	ti := paneTab(w, e.pane)
-	if ti < 0 {
-		d.mu.Unlock()
-		return fmt.Errorf("pane %s is in no tab", e.pane)
+
+	d.mu.Lock()
+	ti := 0
+	if closed != nil {
+		if e.ws, err = d.placeClosed(*closed, at); err != nil {
+			d.mu.Unlock()
+			return err
+		}
+		w = d.workspace(e.ws)
+	} else {
+		w = d.workspace(e.ws)
+		if w == nil || d.panes[e.pane] != old || e.asked && !d.hasLiveAgentPane(*w, e.pane) {
+			d.mu.Unlock()
+			return fmt.Errorf("the worker's tab or pane closed")
+		}
+		if ti = paneTab(w, e.pane); ti < 0 {
+			d.mu.Unlock()
+			return fmt.Errorf("pane %s is in no tab", e.pane)
+		}
+		if e.fix != nil {
+			if err := d.fixBlocked(*w, e.pane, e.fix.force); err != nil {
+				d.mu.Unlock()
+				return err
+			}
+		}
 	}
 	id := newID()
 	if agentName == "" {
 		env = append(env, d.profileEnv(w)...)
 	}
 	if err := d.start(id, cmd, w.Path, w.Ports, env); err != nil {
+		if closed != nil {
+			d.unplaceClosed(e.ws)
+		}
 		d.mu.Unlock()
 		return err
 	}
 	p := paneRecord(id, w.ID, w.Path, cmd, env)
+	p.Held = e.fix != nil // as a worker's first pane: an agent that ends at once leaves its error in view
 	d.st.Panes = append(d.st.Panes, p)
-	m := d.newFleetMessage(model.FleetActor{Kind: model.FleetPitwall}, id, model.FleetEscalation, brief)
-	d.fleetJournal.add(m, model.FleetDelivered)
-	l := w.Lane
-	prevModel := d.settingsOf(e.pane).model
-	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {
-		prevModel = cmp.Or(prevModel, d.st.Panes[i].Model)
+	if closed != nil {
+		d.reopened(*closed, w.ID)
 	}
-	w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, e.pane, id, layout.Horizontal)
-	closing := d.removePane(e.pane)
+	from, kind, said := model.FleetActor{Kind: model.FleetPitwall}, model.FleetEscalation, brief
+	if e.fix != nil {
+		from, kind, said = e.fix.actor, model.FleetSend, "Fix round: "+e.fix.review
+	}
+	m := d.newFleetMessage(from, id, kind, said)
+	d.fleetJournal.add(m, model.FleetDelivered)
+	if out := d.fleetOutcome(*w); out.Task == "" && task != "" {
+		out.Task = task
+		d.storeFleetOutcome(w, out)
+	}
+	l := w.Lane
+	prevModel := cmp.Or(d.settingsOf(e.pane).model, was.Model)
+	var closing []Pane
+	if closed != nil {
+		w.Tabs = []model.Tab{{ID: newID(), Layout: &layout.Node{Pane: id}}}
+		w.ActiveTab = w.Tabs[0].ID
+	} else {
+		w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, e.pane, id, layout.Horizontal)
+		if e.fix != nil {
+			d.keepStageReply(w.ID, e.pane, "")
+		}
+		closing = d.removePane(e.pane)
+	}
 	if w = d.workspace(e.ws); w != nil {
 		now := time.Now()
 		name, timebox, nudge := "big", s.Fleet.Timebox("big"), ""
 		lane, _ := s.Fleet.Lane(l.Name)
 		same := cmp.Or(l.Driver, lane.Preset) == preset.Name
-		if e.asked || same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
+		if e.asked || e.fix != nil || same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
 			name, timebox, nudge = l.Name, l.Timebox, l.Nudge
 			if l.AttemptStart.IsZero() && l.Timebox == 0 && l.Nudge == "" {
 				timebox = s.Fleet.Timebox(l.Name)
@@ -350,6 +418,10 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		escalated, escalatedAt := true, cmp.Or(l.EscalatedAt, now)
 		if e.asked {
 			reason = fmt.Sprintf("Respawned as %s from the fleet view.", preset.Name)
+			escalated, escalatedAt = l.Escalated, l.EscalatedAt
+		}
+		if e.fix != nil {
+			reason = fmt.Sprintf("Fix round %d after a review, on %s.", e.fix.round, preset.Name)
 			escalated, escalatedAt = l.Escalated, l.EscalatedAt
 		}
 		laneSkills, laneWarnings := l.Skills, l.SkillWarnings
@@ -385,14 +457,22 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			Timebox: timebox, Nudge: nudge, Escalated: escalated, EscalatedAt: escalatedAt,
 			Stages: stages, StageIndex: stageIdx, SignOff: signOff,
 		}
-		d.fleetAttempt(w, &l, now)
+		if e.fix != nil {
+			out := d.fleetOutcome(*w)
+			out.Fixes, out.Rejected = e.fix.round, e.fix.rejected
+			d.storeFleetOutcome(w, out)
+			d.fleetAttempt(w, nil, now) // a review round, not a CI respawn
+			e.fix.tab, e.fix.pane = w.ID, id
+		} else {
+			d.fleetAttempt(w, &l, now)
+		}
 	}
 	delete(d.prs.sent, e.key) // the new agent gets its own sends
 	delete(d.prs.red, e.key)
 	d.changed()
 	d.mu.Unlock()
 	closeAll(closing)
-	log.Printf("fleet: tab %s: started %s in place of pane %s (asked %v)", e.ws, preset.Name, e.pane, e.asked)
+	log.Printf("fleet: tab %s: started %s in place of pane %s (asked %v, fix %v)", e.ws, preset.Name, e.pane, e.asked, e.fix != nil)
 	return nil
 }
 

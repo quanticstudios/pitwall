@@ -3012,6 +3012,55 @@ stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
 worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
 
+#### Fix rounds
+
+When a review sends work back, `pitwall fleet fix` starts a fresh agent on
+the worker's branch instead of filling the old agent's context further:
+
+```sh
+pitwall fleet fix FEAT-12 --review review.md --rejected "Keep the redirect target in a cookie"
+```
+
+The worker is a tab address, `@pane` or ticket. Its tab may have closed, as
+finished workers do after `close_done_workers`. pitwall then opens the tab
+again in its worktree, which must still exist. The new agent gets the
+worker's preset, role, skills and guard, and `--preset` picks another
+preset. In a chain of [stages](#stages) the round goes to the last stage
+that wrote code, and the stages after it run again. `--review -` reads the
+review from stdin.
+
+The new agent's first prompt has the contract and the role's brief, and then:
+
+1. the original task
+2. the previous agent's last report, from the reply `pitwall read` keeps or
+   from the stored Claude Code or Codex session
+3. the review
+4. the branch's diff stat
+5. the rejected approaches, a line each
+6. what to do: fix the findings, say which ones it rejects and why, then
+   commit, or commit and push when no later stage follows
+
+pitwall cuts the task to 24 KiB, the report to 12, the review to 32, the
+diff stat to 6 and the rejected approaches to 8, and marks each cut. When it
+has no text for a part, the prompt says so. It has no original task for a
+worker whose agent was already replaced before this command existed.
+
+`--rejected` takes one approach and repeats. pitwall keeps them with the
+task, so later rounds list them without passing them again. Each round
+restarts the lane's timebox and counts as a review round, apart from the
+respawns for failed CI. The new agent gets its own two sends of failed
+checks, and a task still escalates once.
+
+A worker that is mid-turn, waits on you or has a background task running is
+refused unless you pass `--force`. One waiting for a sign-off, or between
+two stages, is always refused. If the new agent cannot start, the old one
+keeps running, or its tab stays closed, and the command exits 1 with the
+reason. Only the tab that owns the worker may run a round, or your own
+shell: a pane without an agent, in a tab no other tab started. pitwall goes
+by `$PITWALL_PANE`, so a command run without it counts as your shell. A
+worker started without a preset needs `--preset`, and a worker on another
+host needs the command run there.
+
 #### Named agents
 
 Named agents let a fleet cast workers by role instead of naming a preset on every
