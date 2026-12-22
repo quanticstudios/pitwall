@@ -71,7 +71,7 @@ func (h ctlHub) FleetState() model.State {
 	}
 	st := model.State{
 		Sessions:      slices.Clone(h.d.st.Sessions),
-		Workspaces:    slices.Clone(h.d.st.Workspaces),
+		Workspaces:    cloneWorkspaces(h.d.st.Workspaces),
 		Panes:         panes,
 		Activities:    activities,
 		Forms:         slices.Clone(h.d.st.Forms),
