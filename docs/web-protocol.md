@@ -1553,10 +1553,14 @@ After the merge, pitwall:
    that repository has no such branch now, GitHub deleted it first, and
    the answer is `branchDeleted: true` whatever would have kept it. It
    keeps the branch while another tab is on it, in the same folder or in
-   another clone of the repository (git, asked in the folder the tab is
-   in now, says the checkout is on the branch and has a remote whose URL,
-   as git rewrites it, is `<owner/name>` on GitHub), since that tab's next push would recreate
-   it with no pull request, and while `git rev-list --count
+   another clone of the repository (git, asked in the folder the tab's
+   first pane is in now and in the one its shell was in at its last
+   prompt, says the checkout is on the branch and has a remote whose URL,
+   as git rewrites it, is `<owner/name>` on GitHub), since that tab's next
+   push would recreate it with no pull request. Linux and macOS read a
+   pane's folder from its running process; Windows, where `deleteBranch`
+   is `unsupported`, knows only the one its shell last reported at a
+   prompt. It also keeps the branch while `git rev-list --count
    <expectedHead>..<branch>` in the tab's repo is above 0, since those
    commits are in no pull request. It keeps the branch when it is the
    repository's default branch, `main` or `master`.
@@ -1590,14 +1594,16 @@ pitwall cannot say. The answer has exactly one of:
 | --- | --- |
 | `branchDeleted: true` | the remote has no such branch now: this push deleted it, or GitHub did first |
 | `branchKept: "<why>"` | the branch is on the remote, and pitwall did not delete it: `queued` (with `merged: false`), `fork`, `on in other tabs: review`, `commits past the merged head: 2`, `default branch`, `base of open pull requests: #12, #14`, `head of open pull requests: #15`, `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL: ...`, `cancelled`, `unexpected answer from gh`, or git's words |
-| `branchUnknown: "<why>"` | the `git ls-remote` that reads the branch before the push, the push, or the `git ls-remote` after it failed, so pitwall cannot say whether the branch is there; check on GitHub or send the request again |
+| `branchUnknown: "<why>"` | the `git ls-remote` that reads the branch before the push, the push, or the `git ls-remote` after it failed, or the request ended during the first one, so pitwall cannot say whether the branch is there; check on GitHub or send the request again |
 
 The request can be sent again. A pull request already merged at
 `expectedHead` merges nothing; the answer adds `alreadyMerged: true` and
 tries the deletion again. A connection that closes before the merge
 merges nothing (`canceled`, or the error of the step it stopped); one
 that closes during the merge lets it finish; one that closes after it,
-before the push, keeps the branch (`cancelled`); once started, the push
+before the push, keeps the branch (`cancelled`), or answers
+`branchUnknown` when it closes while pitwall first reads the branch from
+the remote; once started, the push
 runs to its 30 s deadline. When the
 repository's config gained a program-valued key while git ran, the
 answer stands and the result carries a `warning`.

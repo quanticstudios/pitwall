@@ -86,8 +86,8 @@ func DeleteRemoteBranchIf(ctx context.Context, root *os.Root, r pinned.Repo, url
 		return RemoteDeletion{}, lerr
 	}
 	stop = errors.Join(stop, tripped(lerr))
-	switch at, _, _ := strings.Cut(strings.TrimSpace(now.String()), "\t"); {
-	case exitCode(lerr) == 2:
+	switch at := refAt(now.String(), ref); {
+	case exitCode(lerr) == 2, lerr == nil && at == "":
 		return RemoteDeletion{Deleted: true}, stop // gone: deleted first by someone else, or this push's answer was lost
 	case lerr != nil:
 		return RemoteDeletion{Unknown: words}, stop
@@ -96,6 +96,18 @@ func DeleteRemoteBranchIf(ctx context.Context, root *os.Root, r pinned.Repo, url
 	default:
 		return RemoteDeletion{Kept: "moved"}, stop
 	}
+}
+
+// refAt is the commit ls-remote's output has for exactly ref, "" for none:
+// its pattern also matches the end of a longer ref, such as
+// refs/heads/archive/refs/heads/fix for refs/heads/fix.
+func refAt(out, ref string) string {
+	for line := range strings.SplitSeq(out, "\n") {
+		if at, name, _ := strings.Cut(line, "\t"); name == ref {
+			return at
+		}
+	}
+	return ""
 }
 
 // porcelainFlag is the status flag of push --porcelain's line for ref,
@@ -179,13 +191,14 @@ func LiveDefault(ctx context.Context, url string) (string, error) {
 // asked from a scratch repo (inScratch).
 func RemoteHasBranch(ctx context.Context, url, branch string) (bool, error) {
 	return inScratch(ctx, func(root *os.Root, r pinned.Repo) (bool, error) {
-		cmd := PinnedGit(ctx, root, r, "ls-remote", "--exit-code", "--", url, "refs/heads/"+branch)
+		ref := "refs/heads/" + branch
+		cmd := PinnedGit(ctx, root, r, "ls-remote", "--exit-code", "--", url, ref)
 		remoteEnv(cmd, url)
-		err := cmd.Run()
+		out, err := cmd.Output()
 		if exitCode(err) == 2 {
 			return false, nil
 		}
-		return err == nil, err
+		return err == nil && refAt(string(out), ref) != "", err
 	})
 }
 

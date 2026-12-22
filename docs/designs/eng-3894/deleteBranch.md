@@ -97,7 +97,10 @@ changes from main.
    failure), runs `git ls-remote --exit-code <url> refs/heads/<branch>`
    the same way and decides by what the remote says now, not by git's
    reason text, which can be translated:
-   - exit 2, no line: the branch is gone. GitHub deleted it first (R10,
+   Only a line for exactly `refs/heads/<branch>` counts: git's pattern
+   also matches the end of a longer ref, such as
+   `refs/heads/archive/refs/heads/fix` for `fix`.
+   - exit 2, or no such line: the branch is gone. GitHub deleted it first (R10,
      Opus db-4), or this push did and its answer was lost. `branchDeleted:
      true`.
    - a line at `expectedHead`: the push was refused for another reason.
@@ -118,14 +121,15 @@ happens to the branch, and exactly one of:
 | --- | --- |
 | `branchDeleted: true` | the remote has no such branch now |
 | `branchKept: "<why>"` | the branch is on the remote and pitwall did not delete it: `queued`, `fork`, `on in other tabs` (with names), `commits past the merged head` (with the count), `default branch`, `base of open pull requests` (with numbers), `head of open pull requests` (with numbers), `could not check for pull requests based on it`, `could not check for pull requests from it`, `moved`, `no single push URL`, `cancelled`, or git's own words |
-| `branchUnknown: "<why>"` | the push or the follow-up `ls-remote` failed, so pitwall cannot say; the person checks on GitHub or repeats the request |
+| `branchUnknown: "<why>"` | the first `ls-remote`, the push or the follow-up `ls-remote` failed, or the request ended during the first, so pitwall cannot say; the person checks on GitHub or repeats the request |
 
 A failure before the merge (`gh pr merge` refused, the head moved) is an
 error, as on main, and nothing is deleted.
 
 Cancellation (Sol db-s3). A cancel before the push starts (the
 connection closes) answers `branchKept: "cancelled"` in the log and runs
-nothing more. Once the push has started it is not killed by the cancel:
+nothing more; one during the first `ls-remote`, before pitwall knows
+whether the remote has the branch, answers `branchUnknown`. Once the push has started it is not killed by the cancel:
 it and its `ls-remote` run to their own 30 s deadline, so the remote's
 state is always known to the daemon and logged, and a cancel never
 leaves a delete half sent. A deadline hit is `branchUnknown`.

@@ -33,14 +33,17 @@ func canonicalRemote(raw string) string {
 	if err != nil || u.Hostname() == "" {
 		return ""
 	}
-	host := strings.ToLower(u.Host)
+	host := strings.ToLower(u.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
 	switch u.Scheme {
 	case "https", "http":
-	case "ssh", "git", "git+ssh":
-		host = strings.ToLower(u.Hostname()) // an ssh port is no web port
-		if strings.Contains(host, ":") {
-			host = "[" + host + "]"
+		// why: the scheme's own port, written out, names the same server.
+		if p := u.Port(); p != "" && p != map[string]string{"https": "443", "http": "80"}[u.Scheme] {
+			host += ":" + p
 		}
+	case "ssh", "git", "git+ssh": // an ssh port is no web port
 	default:
 		return ""
 	}
