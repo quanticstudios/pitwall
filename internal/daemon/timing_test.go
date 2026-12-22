@@ -50,6 +50,7 @@ func TestTimingLogged(t *testing.T) {
 	hookJSON(t, d, `{"session_id":"side","transcript_path":null,"cwd":"/other","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"make"}}`)
 	hookJSON(t, d, head+`"hook_event_name":"Stop","last_assistant_message":"Fixed."}`)
 	hookJSON(t, d, head+`"hook_event_name":"StopFailure","last_assistant_message":"API Error: Rate limit reached"}`)
+	d.refusalJobs.Wait()
 	l.Close(time.Second)
 	el.Close(time.Second)
 
@@ -112,6 +113,7 @@ func TestTimingFirstCursorFailure(t *testing.T) {
 	} {
 		must(t, d.agentEvent(context.Background(), proto.AgentEvent{Pane: "a", Provider: model.ProviderCursor, Payload: []byte(payload)}))
 	}
+	d.refusalJobs.Wait()
 	l.Close(time.Second)
 	el.Close(time.Second)
 	evs, err := timelog.Read(path, time.Time{})

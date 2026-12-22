@@ -423,8 +423,10 @@ type Daemon struct {
 	quiet     map[string]*quietPane // see quiet.go
 	repeats   map[string]repeatRun  // see repeat.go
 	refusals  refusalScan           // see refusals.go; has its own lock
-	park      parking               // see park.go
-	sendMu    sync.Mutex            // one deliver types at a time
+	// refusalJobs are the logRefusals running; shutdown waits for them.
+	refusalJobs sync.WaitGroup
+	park        parking    // see park.go
+	sendMu      sync.Mutex // one deliver types at a time
 	// queueMu serializes writes of Options.Queues: queueSaved is the last
 	// one written, of generation queueWrote; queueGen, guarded by mu,
 	// numbers each look at the queues, so an older one never lands last.
@@ -897,6 +899,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 
 func (d *Daemon) shutdown() {
 	defer d.closeFleetJournal()
+	d.refusalJobs.Wait() // they write to Errors
 	if d.devProxyStop != nil {
 		d.devProxyStop()
 	}
@@ -2847,7 +2850,9 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 			}
 		}
 	}
+	turn := d.turns.Started(p.ID) // this hook may end it
 	d.hookTurn(p, m.Payload, now) // a call may start the turn, as Cursor's first does
+	turn = cmp.Or(d.turns.Started(p.ID), turn)
 	if !agySubagent {
 		if f, ok := agent.ToolFailure(m.Provider, m.Payload); ok {
 			kind := errlog.Tool
@@ -2863,10 +2868,10 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 				Command: f.Command, Output: f.Output, Exit: f.Exit, Cwd: cmp.Or(f.Cwd, d.where(p).Cwd),
 				Quiet: f.Quiet, Probe: f.Probe, Interrupted: f.Interrupted, Hook: f.Hook, Ms: f.Ms})
 			d.logError(p.WorkspaceID, e)
-			if f.Interrupted || f.Probe != "" {
+			if f.Interrupted || f.Quiet {
 				d.dropRepeat(p.ID) // the user stepped in, or a search ran and found nothing
 			} else {
-				d.noteFailure(p.ID, errlog.Signature(e))
+				d.noteFailure(p.ID, errlog.Signature(e), now)
 			}
 		} else if c, ok := agent.ToolCall(m.Payload); ok && c.End {
 			d.dropRepeat(p.ID)
@@ -2876,7 +2881,8 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		}
 	}
 	if t := agent.Transcript(m.Payload); t != "" && agent.ReadsRefusals(m.Provider) && d.o.Errors != nil {
-		go d.logRefusals(p.ID, p.WorkspaceID, m.Provider, t, agent.SubagentTranscript(m.Payload))
+		pane, tab, sub := p.ID, p.WorkspaceID, agent.SubagentTranscript(m.Payload)
+		d.refusalJobs.Go(func() { d.logRefusals(pane, tab, m.Provider, t, sub, turn) })
 	}
 	var turnDir, turnWS string // a tab to checkpoint once d.mu is free
 	var pendingCheckpoint *string

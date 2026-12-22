@@ -67,3 +67,27 @@ func TestSubagentTranscript(t *testing.T) {
 		}
 	}
 }
+
+func TestHookName(t *testing.T) {
+	for in, want := range map[string]string{
+		"python3 /h/gate.py":                                    "gate.py",
+		"python3 /h/gate.py --config /etc/rules.json":           "gate.py",
+		"python3 /h/gate.py 2> /tmp/log":                        "gate.py",
+		"/h/gate.sh 2>&1 | tee /tmp/log":                        "gate.sh",
+		"skill-gate --config /etc/rules.json":                   "skill-gate",
+		"cd /repo && ./gate.sh":                                 "gate.sh",
+		`"$CLAUDE_PROJECT_DIR"/.claude/hooks/gate.sh`:           "gate.sh",
+		`"/Users/u/Application Support/x/gate.sh" -v`:           "gate.sh",
+		`bash -c 'cd /r && /h/gate.sh'`:                         "gate.sh",
+		"MODE=strict /usr/bin/env node --import tsx /h/gate.ts": "gate.ts",
+		"uv run --python 3.12 gate.py":                          "gate.py",
+		`C:\h\gate.exe`:                                         "gate.exe",
+		"PreToolUse hook 2":                                     "",
+		`[ -x "${D:-${HOME}/.c}/h/gate.sh" ] || exit 0; exec "${D:-${HOME}/.c}/h/gate.sh"`: "gate.sh",
+		"python3": "python3",
+	} {
+		if got := hookName(in); got != want {
+			t.Errorf("hookName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

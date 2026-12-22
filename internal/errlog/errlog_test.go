@@ -296,7 +296,7 @@ func TestShellFailureSignatures(t *testing.T) {
 	}{
 		{"rtk proxy rg pattern docs", "", 1, "No matches from rg"},
 		{"pgrep -x worker", "", 1, "No matches from pgrep"},
-		{"rg pattern dir; false", "", 1, "Bash failed with exit 1"},
+		{"rg pattern dir; false", "", 1, "Exit 1 with no output: rg"},
 		{"rg pattern dir", "rg: could not read dir", 1, "rg: could not read dir"},
 		{"pkill -f worker; echo reached", "", 144, "Exit 144 after pkill with full command matching"},
 		{"pkill -f worker", "worker refused shutdown", 144, "worker refused shutdown"},
@@ -330,11 +330,12 @@ func TestRefusalGroups(t *testing.T) {
 	add(5, "", "x", "issue-guard:\n\n- 2 criteria are unchecked")
 	add(6, "", "y", "issue-guard:\n\n- 3 criteria are unchecked")
 	add(7, "", "z", "")
+	add(8, "leaky", "w", "Blocked: the call has TOKEN=hunter2hunter2 in it")
 	// A line from before refusals and probes had fields of their own.
 	l.Add(Event{T: t0, Kind: Command, Command: "grep x f", Exit: 1, Quiet: true})
 	l.Close(time.Second)
 	evs, err := Read(path, time.Time{})
-	if err != nil || len(evs) != 8 {
+	if err != nil || len(evs) != 9 {
 		t.Fatalf("read %v, %v", evs, err)
 	}
 	for i := 1; i < len(evs); i++ {
@@ -355,7 +356,8 @@ func TestRefusalGroups(t *testing.T) {
 		"Refused by a hook: skill-gate: Blocked: use <str> for <str>.":                                    1,
 		"Refused by a hook: issue-guard: - N criteria are unchecked":                                      2,
 		"Refused by a hook: no reason given":                                                              1,
-		"No matches from grep":                                                                            1,
+		"Refused by a hook: leaky: Blocked: the call has TOKEN=[redacted] in it":                          1,
+		"No matches from grep": 1,
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("groups %v\nwant %v", got, want)
@@ -364,7 +366,7 @@ func TestRefusalGroups(t *testing.T) {
 		t.Errorf("reason does not keep its start: %q", r)
 	}
 	for _, e := range evs {
-		if strings.Contains(e.Command, "abcdefghijklmnop1234") {
+		if strings.Contains(e.Command, "abcdefghijklmnop1234") || strings.Contains(e.Output, "hunter2") {
 			t.Errorf("secret kept: %+v", e)
 		}
 		if Trim(e) != e {
@@ -381,9 +383,14 @@ func TestRefusalGroups(t *testing.T) {
 func TestProbeSignature(t *testing.T) {
 	for probe, want := range map[string]string{
 		"grep": "No matches from grep", "git grep": "No matches from git grep", "[": "Exit 1 from a check with [", "which": "Exit 1 from a check with which",
+		"git diff": "Exit 1 from a check with git diff", "lsof": "No matches from lsof",
 	} {
 		if got := Signature(Event{Kind: Command, Command: "make; x", Output: "error: earlier", Exit: 1, Quiet: true, Probe: probe}); got != want {
 			t.Errorf("Signature(probe %s) = %q, want %q", probe, got, want)
 		}
+	}
+	// One that is no probe still groups by its program.
+	if got := Signature(Event{Kind: Command, Tool: "Bash", Command: "make -s lint", Exit: 1}); got != "Exit 1 with no output: make" {
+		t.Errorf("silent failure %q", got)
 	}
 }
