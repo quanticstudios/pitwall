@@ -30,10 +30,11 @@ func writeSkillFile(t *testing.T, root, name, body string) {
 	}
 }
 
-func newCastDaemon(t *testing.T, s *config.Settings, clis map[string]bool, senv skills.Env) (*Daemon, *fakes, string) {
+func newCastDaemon(t *testing.T, s *config.Settings, clis map[string]bool, senv skills.Env, edit ...func(*Options)) (*Daemon, *fakes, string) {
 	t.Helper()
 	repo := t.TempDir()
 	f := &fakes{
+		statsCalls: map[string]int{},
 		saved: model.State{
 			Sessions: []model.Session{{ID: "s1", Name: "work", Order: []string{"g1", "orch"}}},
 			Projects: []model.Project{{ID: "g1", SessionID: "s1", Name: "repo", Root: repo, Kind: model.ProjectGit}},
@@ -65,6 +66,9 @@ func newCastDaemon(t *testing.T, s *config.Settings, clis map[string]bool, senv 
 			return "", "", err
 		}
 		return dir, name, nil
+	}
+	for _, f := range edit {
+		f(&o)
 	}
 	d, err := NewWith(o)
 	if err != nil {

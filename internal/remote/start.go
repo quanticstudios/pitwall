@@ -243,3 +243,32 @@ func tabAction(key, what string, do func(string) error) func(http.ResponseWriter
 		writeJSON200(w, map[string]any{})
 	}
 }
+
+// mergeWhenGreen serves POST /api/merge-when-green.
+func (s *Server) mergeWhenGreen(w http.ResponseWriter, r *http.Request, d Device) {
+	var req struct {
+		Tab string
+		On  *bool
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Tab == "" || req.On == nil {
+		http.Error(w, "name the tab, and on or off", http.StatusBadRequest)
+		return
+	}
+	// why: an agent on this computer can pair a device from its pane, or reach
+	// the page over the tailnet as the user, so neither proves a phone.
+	if *req.On && (d.InPane || d.Tailscale) {
+		log.Printf("remote: %q: merge when green for tab %s refused: not paired from outside pitwall's tabs", d.Name, req.Tab)
+		http.Error(w, "to turn this on, pair this phone from Settings, Phone on the computer, or use the computer", http.StatusForbidden)
+		return
+	}
+	if err := s.MergeWhenGreen(req.Tab, *req.On); err != nil {
+		log.Printf("remote: %q: merge when green %t for tab %s refused: %q", d.Name, *req.On, req.Tab, err)
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	log.Printf("remote: %q: merge when green %t for tab %s", d.Name, *req.On, req.Tab)
+	writeJSON200(w, map[string]any{})
+}

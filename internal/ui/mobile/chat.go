@@ -59,6 +59,7 @@ type chatAPI interface {
 	Stop(ctx context.Context, pane string) error
 	Queue(ctx context.Context, pane, id, action string, index int) error
 	CloseTab(ctx context.Context, tab string) error
+	MergeWhenGreen(ctx context.Context, tab string, on bool) error
 	Restart(ctx context.Context, pane string) error
 	AwayDismiss(ctx context.Context, pane string) error
 	View(ctx context.Context, pane string, on bool) error
@@ -81,6 +82,8 @@ type chatEnv struct {
 	// CanClose and CanRestart are the machine closing a tab and restarting
 	// an exited one, for the header's menu.
 	CanClose, CanRestart bool
+	// CanMergeGreen is the machine serving Merge when green.
+	CanMergeGreen bool
 	// CanScreen, CanKey and CanStop are the machine serving the Screen
 	// view, its keys and Stop; an older daemon serves none.
 	CanScreen, CanKey, CanStop bool

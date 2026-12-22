@@ -614,3 +614,59 @@ func TestUnpair(t *testing.T) {
 		t.Errorf("another device lost its pairing: %d", st)
 	}
 }
+
+// TestTabAutoMerge: the phone gets Merge when green for an open pull request,
+// while it is on, and with why it turned off after the pull request went.
+func TestTabAutoMerge(t *testing.T) {
+	for name, c := range map[string]struct {
+		pr   model.PRState
+		am   model.AutoMerge
+		want *AutoMerge
+	}{
+		"no pull request":       {"", model.AutoMerge{}, nil},
+		"closed":                {model.PRClosed, model.AutoMerge{}, nil},
+		"open":                  {model.PROpen, model.AutoMerge{}, &AutoMerge{CanOn: true}},
+		"on":                    {model.PROpen, model.AutoMerge{On: true, Why: "checks are running"}, &AutoMerge{On: true, CanOn: true, Why: "checks are running"}},
+		"on, pull request gone": {"", model.AutoMerge{On: true}, &AutoMerge{On: true}},
+		"turned off by a close": {model.PRClosed, model.AutoMerge{Why: "the pull request was closed"}, &AutoMerge{Why: "the pull request was closed"}},
+	} {
+		st := model.State{Sessions: []model.Session{{ID: "s"}}, Workspaces: []model.Workspace{{ID: "w", SessionID: "s", Chat: "c", AutoMerge: c.am}},
+			Chats: []model.Chat{{ID: "c"}}, PRs: map[string]model.PR{}}
+		if c.pr != "" {
+			st.PRs["w"] = model.PR{State: c.pr}
+		}
+		if tab, ok := tabOf(st, st.Sessions[0], st.Workspaces[0]); !ok || !reflect.DeepEqual(tab.AutoMerge, c.want) {
+			t.Errorf("%s: %+v, want %+v", name, tab.AutoMerge, c.want)
+		}
+	}
+}
+
+// TestAppJSMergeGreen: the page shows why pitwall turned Merge when green
+// off, with a button that clears it, also without an open pull request.
+func TestAppJSMergeGreen(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	_, h := newServer(t)
+	_, body := call(t, h, "GET", "/app.js", "", "")
+	start, end := strings.Index(body, "function mergeGreen(t)"), strings.Index(body, "$('tmenu').onclick")
+	if start < 0 || end <= start {
+		t.Fatal("no mergeGreen in app.js")
+	}
+	script := `const hello = { mergeWhenGreen: true };
+` + body[start:end] + `
+const acts = (m) => mergeGreenActs(mergeGreen({ autoMerge: m })).map((a) => a.text + '>' + a.on).join();
+for (const [m, want] of [
+  [undefined, ''],
+  [{ on: false, canOn: false }, ''],
+  [{ on: false, canOn: true }, 'Merge when green: off>true'],
+  [{ on: true, canOn: false, why: 'draft' }, 'Merge when green: on>false'],
+  [{ on: false, canOn: false, why: 'closed' }, 'Clear merge alert>false'],
+  [{ on: false, canOn: true, why: 'refused' }, 'Merge when green: off>true,Clear merge alert>false'],
+]) if (acts(m) !== want) throw new Error(JSON.stringify(m) + ': ' + acts(m) + ', want ' + want);
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

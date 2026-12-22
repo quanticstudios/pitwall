@@ -95,3 +95,42 @@ func TestPRScripts(t *testing.T) {
 		t.Errorf("gh called with\n%s\nwant\n%s", calls, want)
 	}
 }
+
+// TestMergeWhenGreenSwitch: the menu, the key and the palette turn Merge
+// when green on and off, off also once the pull request is gone, and it is
+// not offered without an open one.
+func TestMergeWhenGreenSwitch(t *testing.T) {
+	b := NewFakeBackend()
+	b.st.PRs = map[string]model.PR{"w4": {Number: 12, State: model.PROpen, URL: "https://example.invalid/pull/12"}}
+	u := &ui{b: b}
+	st := b.State()
+	u.nav.sync(&st)
+	u.nav.workspace = "w4"
+	last := func() any { s := b.Sent(); return s[len(s)-1] }
+
+	u.sidebarEvent(&st, sidebar.MergeWhenGreen{WorkspaceID: "w4"})
+	if got := last(); got != (proto.MergeWhenGreen{WorkspaceID: "w4", On: true}) {
+		t.Fatalf("the menu sent %+v", got)
+	}
+	if u.nav.globalOp(&st, "merge_when_green"); u.nav.prAct != "merge_when_green" {
+		t.Fatalf("the key asked for %q", u.nav.prAct)
+	}
+	findWorkspace(&st, "w4").AutoMerge = model.AutoMerge{On: true}
+	delete(st.PRs, "w4")
+	if why := u.nav.reviewBlocked(&st, "merge_when_green"); why != "" {
+		t.Fatalf("turning it off is blocked: %s", why)
+	}
+	u.prAction(&st, "w4", "merge_when_green")
+	if got := last(); got != (proto.MergeWhenGreen{WorkspaceID: "w4"}) {
+		t.Fatalf("turning it off sent %+v", got)
+	}
+	findWorkspace(&st, "w4").AutoMerge = model.AutoMerge{}
+	if why := u.nav.reviewBlocked(&st, "merge_when_green"); why != "no PR" {
+		t.Fatalf("without a pull request: %q", why)
+	}
+	findWorkspace(&st, "w4").AutoMerge = model.AutoMerge{Why: "the pull request was closed"}
+	n := len(b.Sent())
+	if u.sidebarEvent(&st, sidebar.ClearMergeGreen{WorkspaceID: "w4"}); len(b.Sent()) != n+1 || last() != (proto.MergeWhenGreen{WorkspaceID: "w4"}) {
+		t.Fatalf("clearing the alert sent %+v", last())
+	}
+}

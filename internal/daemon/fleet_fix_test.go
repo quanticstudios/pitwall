@@ -23,7 +23,7 @@ import (
 // fixDaemon is fleetDaemon with worker "w" on preset Quick in a real
 // folder, asked to "Fix the login redirect." and finished with a report,
 // under task DEMO-1 of the plan of "p".
-func fixDaemon(t *testing.T) (*Daemon, *fakes, *config.Settings) {
+func fixDaemon(t *testing.T, edit ...func(*Options)) (*Daemon, *fakes, *config.Settings) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", hookedDir(t)) // a guarded agent starts only with them
 	s := fleetSettings()
@@ -31,7 +31,7 @@ func fixDaemon(t *testing.T) (*Daemon, *fakes, *config.Settings) {
 		{Name: "Quick", Agent: "claude", Args: []string{"--model", "sonnet"}},
 		{Name: "Deep", Agent: "claude", Args: []string{"--model", "opus"}},
 	}
-	d, f := fleetDaemon(t, time.Now().Add(-time.Hour), &s)
+	d, f := fleetDaemon(t, time.Now().Add(-time.Hour), &s, edit...)
 	d.o.DiffStat = func(context.Context, string) (string, error) { return "login.go +3 -1", nil }
 	d.o.Branch = func(context.Context, string) (string, bool) { return "fix-login", true } // w.Path is no repository
 	must(t, d.setFleetPlan("p", model.FleetPlan{Tasks: []model.FleetTask{{ID: "DEMO-1", Ticket: "DEMO-1", Title: "Fix login", Workspace: "w"}}}))

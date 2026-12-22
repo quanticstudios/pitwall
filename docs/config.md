@@ -87,7 +87,8 @@ away_summary = "on"                     # or "off": a Since you left card's two 
 inbox_dock = "open"                     # or "folded": the chat's inbox dock lists its items, or one line with the counts
 
 [git]
-merge_method = "squash"                 # or "merge", "rebase": Merge PR's gh pr merge flag
+merge_method = "squash"                 # or "merge", "rebase": Merge PR's and Merge when green's gh pr merge flag
+merge_bypass_approval = false           # let Merge when green bypass a missing approval, and nothing else, as an administrator
 archive_on_merge = false                # archive a merged worktree tab without a click
 send_failures_on_fail = false           # send CI failures once per head commit, green after red, and PR merge or close
 send_review_on_request = false          # send requested changes once per review

@@ -222,8 +222,11 @@ func (d *Daemon) remoteServer() *remote.Server {
 		NewOptions:  d.phoneNewOptions,
 		Start:       d.phoneStart,
 		CloseTab:    d.phoneCloseTab,
-		Restart:     d.phoneRestart,
-		Usage:       d.o.Usage,
+		MergeWhenGreen: func(tab string, on bool) error {
+			return d.setMergeWhenGreen(proto.MergeWhenGreen{WorkspaceID: tab, On: on})
+		},
+		Restart: d.phoneRestart,
+		Usage:   d.o.Usage,
 	}
 }
 

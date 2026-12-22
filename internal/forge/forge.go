@@ -66,7 +66,8 @@ func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 }
 
 // gh runs gh with args in dir and returns its stdout, nil when gh found
-// nothing. gh never prompts: it runs without a terminal and with prompts
+// nothing. A failed gh's stdout comes with the error: gh api prints an
+// answer that has errors in it. gh never prompts: it runs without a terminal and with prompts
 // disabled.
 func gh(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	if _, err := exec.LookPath("gh"); err != nil {
@@ -82,7 +83,10 @@ func gh(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		return nil, failed(args, stderr.Bytes(), err)
+		if err = failed(args, stderr.Bytes(), err); err == nil {
+			return nil, nil
+		}
+		return out, err
 	}
 	return out, nil
 }

@@ -1525,6 +1525,22 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			}
 			continue
 		}
+		if g, ok := m.(proto.MergeWhenGreen); ok {
+			why := ""
+			if g.On {
+				why = d.notUser(hello.Kind, socketPeer(raw))
+			}
+			if why != "" {
+				log.Printf("client %s: merge when green for tab %s refused: %s", cid, g.WorkspaceID, why)
+				err = errors.New("merge when green: " + why)
+			} else {
+				err = d.setMergeWhenGreen(g)
+			}
+			if err != nil {
+				c.queue(proto.Error{Message: err.Error()})
+			}
+			continue
+		}
 		if _, ok := m.(proto.RespawnAs); ok && hello.Kind != "gui" {
 			c.queue(proto.Error{Message: "Respawn as needs a GUI connection"})
 			continue

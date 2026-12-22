@@ -774,7 +774,7 @@ function renderChatState() {
   pick.hidden = !(t && (lists.model.length || lists.effort.length || lists.mode.length));
   pick.textContent = lists.model.length ? prettyModel(model) || 'Model' : lists.effort.length ? t.effort || 'Effort' : modeNames[t && t.mode] || 'Mode';
   $('scrbtn').hidden = !(t && !t.chat && hello.screen);
-  $('tmenu').hidden = !(t && (hello.close || hello.restart && t.exited));
+  $('tmenu').hidden = !(t && (hello.close || hello.restart && t.exited || mergeGreen(t)));
   const running = !!t && (t.state === 'working' || t.state === 'connecting');
   work.hidden = !running;
   if (running) {
@@ -1889,7 +1889,24 @@ $('stop').onclick = () => {
     .finally(() => { b.disabled = false; });
 };
 
-// ---- The tab's actions: Restart an exited tab, Close tab after a second tap.
+// ---- The tab's actions: Restart an exited tab, Merge when green on and off,
+// Clear merge alert, Close tab after a second tap.
+
+// mergeGreen is t's Merge when green, or null when the sheet has neither the
+// switch nor why pitwall turned it off.
+function mergeGreen(t) {
+  const m = t.autoMerge;
+  return hello.mergeWhenGreen && m && (m.on || m.canOn || m.why) ? m : null;
+}
+
+// mergeGreenActs are the sheet's buttons for m: the text, what a tap sends,
+// and whether it shows pressed. Off also clears why pitwall turned it off.
+function mergeGreenActs(m) {
+  const acts = [];
+  if (m && (m.on || m.canOn)) acts.push({ text: 'Merge when green: ' + (m.on ? 'on' : 'off'), on: !m.on, pressed: m.on });
+  if (m && !m.on && m.why) acts.push({ text: 'Clear merge alert', on: false });
+  return acts;
+}
 
 $('tmenu').onclick = () => {
   const t = tabOf(pane);
@@ -1899,6 +1916,19 @@ $('tmenu').onclick = () => {
     const r = el('button', 'btn', 'Restart');
     r.onclick = () => { closeTabSheet(); restartTab(t); };
     acts.push(r);
+  }
+  const green = mergeGreen(t);
+  for (const act of mergeGreenActs(green)) {
+    const g = el('button', 'btn', act.text);
+    if (act.pressed !== undefined) g.setAttribute('aria-pressed', String(act.pressed));
+    g.onclick = () => {
+      g.disabled = true;
+      api('/api/merge-when-green', { tab: t.id, on: act.on }).then(closeTabSheet).catch((e) => {
+        g.disabled = false;
+        if (e.message !== 'unpaired') { $('tnote').hidden = false; $('tnote').className = 'note bad'; $('tnote').textContent = e.message; }
+      });
+    };
+    acts.push(g);
   }
   if (hello.close) {
     const c = el('button', 'btn', 'Close tab');
@@ -1922,7 +1952,9 @@ $('tmenu').onclick = () => {
     acts.push(c);
   }
   $('tacts').replaceChildren(...acts);
-  $('tnote').hidden = true;
+  $('tnote').hidden = !(green && green.why);
+  $('tnote').className = 'note';
+  if (green && green.why) $('tnote').textContent = 'Merge when green ' + (green.on ? 'waits: ' : 'turned off: ') + green.why;
   tsheet.hidden = false;
   $('tclose').focus();
 };

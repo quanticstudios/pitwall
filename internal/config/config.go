@@ -163,6 +163,7 @@ type Keys struct {
 	CreatePR         Binding `toml:"create_pr" group:"Review" doc:"Create pull request: gh pr create --fill in a new tab in the tab's folder, after git push -u origin HEAD when the branch has no upstream"`
 	OpenPR           Binding `toml:"open_pr" group:"Review" doc:"Open PR: the tab's pull request in your browser"`
 	MergePR          Binding `toml:"merge_pr" group:"Review" doc:"Merge PR: gh pr merge in a new tab, by [git] merge_method, after you confirm, and again when checks failed"`
+	MergeWhenGreen   Binding `toml:"merge_when_green" group:"Review" doc:"Merge when green: turn on or off merging the tab's pull request once every check on its last commit passed, by [git] merge_method"`
 	RerunChecks      Binding `toml:"rerun_checks" group:"Review" doc:"Re-run failed checks: gh run rerun --failed on the branch's latest failed run, in a new tab"`
 	SendFailures     Binding `toml:"send_failures" group:"Review" doc:"Send failures to agent: the failed checks of the tab's pull request, with the end of each GitHub Actions job's log, as a prompt to its agent"`
 	SendReview       Binding `toml:"send_review" group:"Review" doc:"Send review comments to agent: the unresolved review threads and change requests of the tab's pull request, as a prompt to its agent"`
@@ -451,6 +452,8 @@ type Settings struct {
 	MergeMethod string
 	// KeepTurns is how many file checkpoints to retain per tab, 0 for all.
 	KeepTurns int
+	// MergeBypassApproval lets Merge when green bypass a missing approval.
+	MergeBypassApproval bool
 	// ArchiveOnMerge archives a merged worktree tab without a click.
 	ArchiveOnMerge bool
 	// AutoSendFailures sends a branch's failed checks to its agent.

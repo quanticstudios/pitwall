@@ -1255,7 +1255,7 @@ func (n *nav) globalOp(st *model.State, act string) any {
 		n.diff = true
 	case "diff_pager", "create_pr", "stage_terminal":
 		return n.review(st, ws, act)
-	case "open_pr", "merge_pr", "rerun_checks", "send_failures", "send_review", "second_opinion", "council":
+	case "open_pr", "merge_pr", "merge_when_green", "rerun_checks", "send_failures", "send_review", "second_opinion", "council":
 		n.prAct = act
 	case "move_to_worktree", "hand_off", "fresh_thread":
 		n.handoff = act

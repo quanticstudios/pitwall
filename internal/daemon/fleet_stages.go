@@ -118,6 +118,26 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 		return nil
 	}
 	w := d.workspace(p.WorkspaceID)
+	parsedStatus, line, _ := parseReport(reply)
+	if status == "" {
+		status = parsedStatus
+	}
+	if w != nil && w.Lane.Agent == "reviewer" {
+		// Ahead of the returns below: a FIX counts without DONE, and so does
+		// the verdict of a reviewer asked again after its chain ended.
+		// why: p can be an agent split beside the reviewer. Any FIX in the tab
+		// holds the merge, but only the pane pitwall started as the reviewer
+		// may release it.
+		own := slices.ContainsFunc(w.Lane.Stages, func(s model.StageStep) bool { return s.Agent == "reviewer" && s.Pane == p.ID })
+		switch fleet.ParseReviewVerdict(reply) {
+		case "FIX":
+			d.holdMerge(w)
+		case "SHIP":
+			if own && status == model.ReportDone && w.Lane.PendingAdvance == nil && !d.stageAdvancing[w.ID] {
+				d.releaseMerge(w)
+			}
+		}
+	}
 	if w == nil || len(w.Lane.Stages) == 0 || w.Lane.StageIndex < 0 || w.Lane.StageIndex >= len(w.Lane.Stages) {
 		return nil
 	}
@@ -126,10 +146,6 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	}
 	if d.agentPane(*w) != p.ID {
 		return nil
-	}
-	parsedStatus, line, _ := parseReport(reply)
-	if status == "" {
-		status = parsedStatus
 	}
 	if status != model.ReportDone {
 		return nil
@@ -147,7 +163,6 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	}
 	if !isFix && targetIdx >= len(w.Lane.Stages) {
 		stages := slices.Clone(w.Lane.Stages)
-		stages[fromIdx].Pane = cmp.Or(stages[fromIdx].Pane, p.ID)
 		stages[fromIdx].FinishedAt = now
 		w.Lane.Stages = stages
 		w.Lane.StageIndex = len(stages)

@@ -150,7 +150,7 @@ func (n *nav) fileDiff(st *model.State, id, path string) any {
 }
 
 // reviewBlocked is why the palette's view_diff, diff_pager,
-// stage_terminal, create_pr, open_pr, merge_pr, rerun_checks,
+// stage_terminal, create_pr, open_pr, merge_pr, merge_when_green, rerun_checks,
 // send_failures, send_review or second_opinion cannot run on the open tab,
 // "" when it can or for any other action.
 func (n *nav) reviewBlocked(st *model.State, act string) string {

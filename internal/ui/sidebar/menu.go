@@ -136,6 +136,12 @@ func (s *Sidebar) menu(gtx layout.Context, v *view, ws model.Workspace, anchor i
 			entries = append(entries, e)
 		}
 	}
+	if s.MergeGreen && ws.AutoMerge.On && !(git && v.st.PRs[ws.ID].State == model.PROpen) {
+		entries = append(entries, s.mergeGreenEntry(v, ws)) // it can always be turned off
+	}
+	if s.MergeGreen && mergeGreenAlert(ws.AutoMerge) {
+		entries = append(entries, menuEntry{c: &s.menuItem[actClearGreen], icon: icCircleAlert, text: "Clear merge alert"})
+	}
 	if e, ok := s.councilEntry(ws, !git); ok {
 		entries = append(entries, e)
 	}

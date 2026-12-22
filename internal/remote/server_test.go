@@ -39,6 +39,7 @@ func TestSameOriginAllEndpoints(t *testing.T) {
 	s.NewOptions = func(string) NewOptions { return NewOptions{} }
 	s.Start = func(NewTab) (string, string, error) { return "", "", nil }
 	s.CloseTab = func(string) error { return nil }
+	s.MergeWhenGreen = func(string, bool) error { return nil }
 	s.Restart = func(string) error { return nil }
 	h := s.Handler()
 	token := pairDevice(t, s, h, "phone")
@@ -72,6 +73,7 @@ func TestSameOriginAllEndpoints(t *testing.T) {
 		{"POST", "/api/new", `{"dir":"/","agent":"terminal"}`, false},
 		{"POST", "/api/close", `{"tab":"w"}`, false},
 		{"POST", "/api/restart", `{"pane":"p"}`, false},
+		{"POST", "/api/merge-when-green", `{"tab":"w","on":true}`, false},
 	}
 	for _, rt := range routes {
 		r := httptest.NewRequest(rt.method, rt.path, strings.NewReader(rt.body))

@@ -3,9 +3,11 @@ package remote
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -137,6 +139,65 @@ func TestNewTabEndpoint(t *testing.T) {
 func equalNewTab(a, b NewTab) bool {
 	return a.Session == b.Session && a.Dir == b.Dir && a.Agent == b.Agent && a.Worktree == b.Worktree && a.Branch == b.Branch &&
 		a.Brief == b.Brief && a.Lane == b.Lane && a.Preset == b.Preset && slices.Equal(a.Cmd, b.Cmd)
+}
+
+// TestMergeWhenGreenEndpoint: only a paired phone turns the switch, and a
+// request that does not say on or off turns nothing.
+func TestMergeWhenGreenEndpoint(t *testing.T) {
+	t.Setenv("PITWALL_PANE", "")
+	s, _ := newServer(t)
+	var did []string
+	s.MergeWhenGreen = func(tab string, on bool) error {
+		if tab == "no-pr" {
+			return errors.New("no open pull request")
+		}
+		did = append(did, tab+" "+strconv.FormatBool(on))
+		return nil
+	}
+	h := s.Handler()
+	token := pairDevice(t, s, h, "phone")
+	for _, c := range []struct {
+		token, body string
+		want        int
+	}{
+		{token, `{"tab":"w1","on":true}`, 200}, {token, `{"tab":"w1","on":false}`, 200}, {token, `{"tab":"no-pr","on":true}`, 409},
+		{token, `{"tab":"w1"}`, 400}, {token, `{"on":true}`, 400}, {"", `{"tab":"w1","on":true}`, 401},
+	} {
+		if st, _ := call(t, h, "POST", "/api/merge-when-green", c.token, c.body); st != c.want {
+			t.Errorf("%s: %d, want %d", c.body, st, c.want)
+		}
+	}
+	if want := []string{"w1 true", "w1 false"}; !slices.Equal(did, want) {
+		t.Errorf("did %q, want %q", did, want)
+	}
+}
+
+// TestMergeWhenGreenFromPane: a device an agent could have made, paired from
+// inside a tab or known by its Tailscale login alone, cannot turn the switch
+// on, and can turn it off.
+func TestMergeWhenGreenFromPane(t *testing.T) {
+	s, _ := newServer(t)
+	var did []string
+	s.MergeWhenGreen = func(tab string, on bool) error { did = append(did, strconv.FormatBool(on)); return nil }
+	h := s.Handler()
+	t.Setenv("PITWALL_PANE", "p1")
+	token := pairDevice(t, s, h, "agent")
+	if st, body := call(t, h, "POST", "/api/merge-when-green", token, `{"tab":"w1","on":true}`); st != 403 || !strings.Contains(body, "Settings, Phone") {
+		t.Errorf("paired from a pane: %d %s", st, body)
+	}
+	if st, _ := call(t, h, "POST", "/api/merge-when-green", token, `{"tab":"w1","on":false}`); st != 200 {
+		t.Errorf("turning it off: %d", st)
+	}
+	s.Authorize = func(*http.Request) (Device, int, string) {
+		return Device{ID: "ts-1", Name: "me", Tailscale: true}, 0, ""
+	}
+	h = s.Handler()
+	if st, _ := call(t, h, "POST", "/api/merge-when-green", "", `{"tab":"w1","on":true}`); st != 403 {
+		t.Errorf("a tailnet login alone: %d", st)
+	}
+	if want := []string{"false"}; !slices.Equal(did, want) {
+		t.Errorf("did %q, want %q", did, want)
+	}
 }
 
 func TestCloseAndRestartEndpoints(t *testing.T) {
