@@ -569,6 +569,8 @@ tests before it.
 - `score` runs the check recorded at the start on the base and on each
   branch in turn. It refuses while a worktree has uncommitted files. Score
   when no worker is busy: load on the machine is noise.
+- Each side gets 7 runs, and a win takes at least 5. Pass `--runs 10` when
+  the check's own numbers vary much from run to run.
 - `winner` is `""` when no branch clearly beats the base or the best ones
   tie. That is a normal result with exit 0. Report it; don't rerun until
   one wins.

@@ -20,8 +20,9 @@ import (
 
 // Run runs check with sh in dir and returns its score: the last line of
 // its stdout that is a number and nothing else. A nonzero exit, limit
-// passing, a process left running or no such line is an error that says
-// so; once ctx ends the error is ctx's.
+// passing, a process that still holds the output open or no such line is
+// an error that says so; once ctx ends the error is ctx's. Whatever check
+// left running is stopped before Run returns.
 func Run(ctx context.Context, dir, check string, limit time.Duration) (float64, error) {
 	timed, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -43,6 +44,7 @@ func Run(ctx context.Context, dir, check string, limit time.Duration) (float64, 
 		return 0, err
 	}
 	err = cmd.Wait()
+	childproc.StopRest(cmd) // or it would run beside the next measurement
 	release()
 	stdout.end()
 	stderr.end()
@@ -62,8 +64,8 @@ func Run(ctx context.Context, dir, check string, limit time.Duration) (float64, 
 		}
 		return 0, errors.New(msg)
 	case errors.Is(err, exec.ErrWaitDelay):
-		// why: it would run beside the next measurement, and may yet print.
-		return 0, errors.New("a process it started is still running and holds its output open")
+		// why: it was stopped, and might have printed the score.
+		return 0, errors.New("a process it started was still running and held its output open")
 	case err != nil:
 		return 0, err
 	case score == nil:
@@ -107,14 +109,24 @@ func (l *lines) end() {
 	l.buf = l.buf[:0]
 }
 
+var (
+	slashes = regexp.MustCompile(`/(\.?/)+`)
+	// before is what may stand before a file in a check: the start of a
+	// word, or a folder only the shell knows, as in "$PWD"/, ${DIR}/ and
+	// $(pwd)/, then any ./ and ../.
+	before = `(^|[^\w./-]|(\$\w+|[)}` + "`" + `])["']?/)(\.\.?/)*`
+)
+
 // Names reports whether check names file, a path from the repository's
-// top with forward slashes: the path itself, or its end after a cd.
+// top with forward slashes: the path itself, or its end after a cd or a
+// folder only the shell knows.
 //
 // shortcut: files that make, npm or a script reads are not seen; run the
 // check once under a file tracer when that matters.
 func Names(check, file string) bool {
+	check = slashes.ReplaceAllString(check, "/")
 	for ok := true; ok; _, file, ok = strings.Cut(file, "/") {
-		if regexp.MustCompile(`(^|[^\w./-])(\.\.?/)*` + regexp.QuoteMeta(file) + `($|[^\w./-])`).MatchString(check) {
+		if regexp.MustCompile(before + regexp.QuoteMeta(file) + `($|[^\w./-])`).MatchString(check) {
 			return true
 		}
 	}

@@ -9,3 +9,5 @@ func ownGroup(*exec.Cmd) {}
 func start(cmd *exec.Cmd) (func(), error) {
 	return func() {}, cmd.Start()
 }
+
+func stopRest(*exec.Cmd) {}

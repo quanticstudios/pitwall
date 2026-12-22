@@ -26,7 +26,7 @@ import (
 )
 
 const raceUsage = `usage:
-  pitwall race start <name> --check "<command>" (--lower|--higher) [--runs 5]
+  pitwall race start <name> --check "<command>" (--lower|--higher) [--runs 7]
                      [--from <ref>] [--preset <name>|--as <agent>]
                      -- "<shared brief>" "<direction 1>" "<direction 2>" ["<3>" ["<4>"]]
                           start a worker per direction on branches <name>-1,
@@ -38,7 +38,8 @@ const raceUsage = `usage:
                           engineer's preset by name
   pitwall race score <name> [--runs N] [--timeout 10m] [--json]
                           run the recorded check on the base and every branch in
-                          turn, N times each, and say whether a branch won
+                          turn, N times each, and say whether a branch won. A
+                          win takes 5 runs or more; use 10 for a noisy check
   pitwall race ls [--json]
                           list this repository's races
   No number, no race: use one worker for a task a command can't measure.`
@@ -46,8 +47,8 @@ const raceUsage = `usage:
 const maxRacers = 4
 
 func runRace(args []string, out, errOut io.Writer) int {
-	signals := []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
-	ctx, stop := signal.NotifyContext(context.Background(), signals...)
+	// SIGPIPE: | head closes the output, and dying there would skip the cleanup.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	defer stop()
 	if err := raceCommand(ctx, args, out, errOut); err != nil {
 		fmt.Fprintln(errOut, "pitwall:", err)
@@ -81,7 +82,7 @@ func raceCommand(ctx context.Context, args []string, out, errOut io.Writer) erro
 		flags.StringVar(&r.Check, "check", "", "")
 		flags.BoolVar(&r.Lower, "lower", false, "")
 		flags.BoolVar(&higher, "higher", false, "")
-		flags.IntVar(&r.Runs, "runs", 5, "")
+		flags.IntVar(&r.Runs, "runs", 7, "")
 		flags.StringVar(&from, "from", "", "")
 		flags.StringVar(&preset, "preset", "", "")
 		flags.StringVar(&as, "as", "", "")
@@ -349,6 +350,10 @@ func findRacers(ctx context.Context, r race.Race, res *raceResult) error {
 			continue
 		}
 		s.dir, s.Commit = trees[i].Path, trees[i].Head
+		if _, err := os.Stat(s.dir); errors.Is(err, os.ErrNotExist) { // git lists it until a prune
+			s.Why = "its worktree folder is gone"
+			continue
+		}
 		files, err := gitstat.Status(ctx, s.dir)
 		if err != nil {
 			return err
@@ -368,7 +373,7 @@ func findRacers(ctx context.Context, r race.Race, res *raceResult) error {
 		}
 	}
 	if len(dirty) > 0 {
-		return fmt.Errorf("uncommitted files in %s: a race scores commits, so commit or remove them first", strings.Join(dirty, "; "))
+		return fmt.Errorf("uncommitted files in %s: a race scores commits, so commit or remove them first. If no worker did, the check itself may have written them: have it clean up, or let git ignore them", strings.Join(dirty, "; "))
 	}
 	return nil
 }

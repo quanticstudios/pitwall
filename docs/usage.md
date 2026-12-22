@@ -3051,7 +3051,8 @@ score is the last line of its stdout that is a number and nothing else,
 such as `1532`, `0.84` or `1.2e6`. `12 ms` and `NaN` don't count, and
 stderr is ignored. pitwall records the command at the start and always runs
 that copy. It compares each branch with the base commit and flags a branch
-that changed a file the command names. It can't see files that `make`,
+that changed a file the command names, also through `$PWD/` or another
+folder only the shell knows. It can't see files that `make`,
 `npm` or a script reads, so name the script that measures.
 
 **The runs.** `score` runs one check at a time, the base first in every
@@ -3063,8 +3064,10 @@ install or build what it needs. Each branch runs in its own worktree at its
 last commit, and `score` refuses to start while one has uncommitted files,
 including files a check left behind that git doesn't ignore. A branch that
 gets a commit or an edit while it is scored is disqualified. Each run gets
-10 minutes; `--timeout` changes that. A check must stop what it starts,
-since a process left running would disturb the next run. On Windows it
+10 minutes; `--timeout` changes that. When a run ends, pitwall kills what
+the check left running, so it can't disturb the next one. On Linux and
+macOS that misses a process that moved to a session of its own, as
+`setsid` does, so let the check stop those itself. On Windows the check
 needs `sh` on the PATH, which Git for Windows has. Score when the machine
 is quiet.
 
@@ -3076,15 +3079,27 @@ is quiet.
 
 When several branches beat the base, the same rule compares them. One that
 beats all the others wins, and otherwise the best ones tie. Each side needs
-at least 3 runs, since fewer don't show how much the check varies. Raise
-`--runs` when a small gain matters or the spread is wide. No clear winner
-is a normal result and exits 0.
+at least 5 runs, since fewer don't show how much the check varies; the
+default is 7. No clear winner is a normal result and exits 0.
+
+Noise can still win now and then. These are the odds that at least one
+branch that changed nothing beats the base, simulated with normally
+distributed noise:
+
+| Runs        | 1 branch | 2 branches | 4 branches |
+| ----------- | -------- | ---------- | ---------- |
+| 5           | 3.7%     | 6.6%       | 10.8%      |
+| 7 (default) | 1.1%     | 2.1%       | 4.0%       |
+| 10          | 0.2%     | 0.3%       | 0.8%       |
+
+Use `--runs 10` for a noisy check, or when a small gain matters. Scoring
+again until something wins brings the odds back up.
 
 A branch whose check exits nonzero, times out, prints no number or leaves a
-process running, or that has no worktree, is disqualified, with the reason. If the base fails, there is no result.
-pitwall never merges, deletes or closes anything here: it prints the
-`git diff` that shows the winner's change, and the rest is up to you. The
-race is recorded under `races` in pitwall's state folder, so `score` works
+process holding its output open, or whose worktree is gone, is disqualified,
+with the reason. If the base fails, there is no result. pitwall never
+merges, deletes or closes anything here: it prints the `git diff` that
+shows the winner's change, and the rest is up to you. The race is recorded under `races` in pitwall's state folder, so `score` works
 after the tabs close, as long as the worktrees are still there.
 
 #### Named agents

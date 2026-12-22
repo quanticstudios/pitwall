@@ -59,7 +59,7 @@ func raceRepo(t *testing.T, check string, base map[string]string, branches ...ma
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := race.Race{Name: "fast", Root: repo, Check: check, Lower: true, Runs: 3, Base: sha, Started: time.Now()}
+	r := race.Race{Name: "fast", Root: repo, Check: check, Lower: true, Runs: race.MinRuns, Base: sha, Started: time.Now()}
 	for i, files := range branches {
 		name := raceBranch("fast", i)
 		out, err := exec.Command("git", "-C", repo, "worktree", "add", "-b", name, filepath.Join(repo, ".worktrees", name), sha).CombinedOutput()
@@ -129,17 +129,17 @@ func TestRaceScore(t *testing.T) {
 		}
 	}
 	round := []string{"base", "fast-1", "fast-2", "fast-3"}
-	if !slices.Equal(order, slices.Concat(round, round, round)) {
+	if !slices.Equal(order, slices.Repeat(round, race.MinRuns)) {
 		t.Errorf("order %q", order)
 	}
 	noBaseTree(t, repo, 3)
 
-	out, _, err = raceOutput(context.Background(), "score", "fast", "--runs", "4", "--json")
+	out, _, err = raceOutput(context.Background(), "score", "fast", "--runs", "6", "--json")
 	var res raceResult
 	if err != nil || json.Unmarshal([]byte(out), &res) != nil {
 		t.Fatalf("--json: %v %s", err, out)
 	}
-	if b := res.Branches[1]; res.Winner != "fast-2" || res.Better != "lower" || len(res.Base.Scores) != 4 || b.Verdict != race.Winner ||
+	if b := res.Branches[1]; res.Winner != "fast-2" || res.Better != "lower" || len(res.Base.Scores) != 6 || b.Verdict != race.Winner ||
 		*b.Median != 50 || *b.ChangePercent != -50 || !slices.Equal(b.ChangedCheck, []string{"bench.sh"}) || res.Look == "" {
 		t.Errorf("--json: %s", out)
 	}
@@ -180,6 +180,8 @@ func TestRaceScoreRefuses(t *testing.T) {
 	}
 	if _, stderr, err := raceOutput(context.Background(), "score", "fast"); err == nil || !strings.Contains(err.Error(), "fast-2") || !strings.Contains(err.Error(), "draft") || strings.Contains(stderr, "run 1") {
 		t.Errorf("uncommitted changes: %v, %s", err, stderr)
+	} else if !strings.Contains(err.Error(), "the check itself may have written them") {
+		t.Errorf("no word on the check's own files: %v", err)
 	}
 	if _, _, err := raceOutput(context.Background(), "score", "slow"); err == nil || !strings.Contains(err.Error(), "no race") {
 		t.Errorf("unknown race: %v", err)
@@ -255,6 +257,58 @@ func TestRaceEditedWhileScored(t *testing.T) {
 		t.Errorf("edited while scored:\n%s", out)
 	}
 	noBaseTree(t, repo, len(trees))
+}
+
+// A commit made while the branch is scored disqualifies it: its runs
+// measured two versions.
+func TestRaceCommitWhileScored(t *testing.T) {
+	commit := "git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m more"
+	repo, trees := raceRepo(t, `cat score; if [ -f moves ]; then `+commit+`; fi`,
+		map[string]string{"score": "100\n"}, map[string]string{"moves": "", "score": "10\n"}, map[string]string{"score": "50\n"})
+	out, stderr, err := raceOutput(context.Background(), "score", "fast")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if !strings.Contains(out, "fast-1: it got a new commit while it was scored") || !strings.Contains(out, "Winner: fast-2") {
+		t.Errorf("committed while scored:\n%s", out)
+	}
+	noBaseTree(t, repo, len(trees))
+}
+
+// A worktree folder deleted by hand, which git still lists, puts that
+// branch out and no other.
+func TestRaceDeletedFolder(t *testing.T) {
+	_, trees := raceRepo(t, `cat score`, map[string]string{"score": "100\n"}, map[string]string{"score": "10\n"}, map[string]string{"score": "50\n"})
+	if err := os.RemoveAll(trees[0]); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, err := raceOutput(context.Background(), "score", "fast")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	if !strings.Contains(out, "fast-1: its worktree folder is gone") || !strings.Contains(out, "Winner: fast-2") {
+		t.Errorf("deleted folder:\n%s", out)
+	}
+}
+
+// Two scores never run at once on a machine.
+func TestRaceScoreLock(t *testing.T) {
+	repo, trees := raceRepo(t, `cat score`, map[string]string{"score": "1\n"}, nil, nil)
+	lock, err := os.OpenFile(filepath.Join(config.StateDir(), "races", "score.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := tryLock(lock); err != nil || !ok {
+		t.Fatalf("lock: %v %v", ok, err)
+	}
+	if _, stderr, err := raceOutput(context.Background(), "score", "fast"); err == nil || !strings.Contains(err.Error(), "another race is being scored") || stderr != "" {
+		t.Errorf("scored beside another score: %v %s", err, stderr)
+	}
+	noBaseTree(t, repo, len(trees))
+	lock.Close()
+	if _, _, err := raceOutput(context.Background(), "score", "fast"); err != nil {
+		t.Errorf("once the other ended: %v", err)
+	}
 }
 
 func TestRaceUsage(t *testing.T) {

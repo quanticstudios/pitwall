@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -82,4 +84,24 @@ contract = "`+filepath.Join(filepath.Dir(cfg), "contract.md")+`"
 	if _, _, err := raceOutput(ctx, "start", "fast", "--check", "true", "--lower", "--", "a", "b", "c"); err == nil || !strings.Contains(err.Error(), "fast-1 exists") {
 		t.Errorf("second start: %v", err)
 	}
+}
+
+// race score 2>&1 | head: writing to the closed pipe raises SIGPIPE, and
+// the base's worktree is still removed.
+func TestRaceClosedPipe(t *testing.T) {
+	repo, trees := raceRepo(t, `cat score`, map[string]string{"score": "1\n"}, nil, nil)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	cmd := exec.Command(os.Args[0], "race", "score", "fast")
+	cmd.Env = append(os.Environ(), "PITWALL_TEST_MAIN=1")
+	cmd.Stdout, cmd.Stderr = w, w
+	var exit *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Errorf("race score into a closed pipe: %v, want exit 1", err)
+	}
+	noBaseTree(t, repo, len(trees))
 }

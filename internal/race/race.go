@@ -21,8 +21,10 @@ const (
 )
 
 // MinRuns is how many runs each side needs before one can beat the other:
-// fewer do not show how much the check varies.
-const MinRuns = 3
+// fewer do not show how much the check varies. At 3, one of two branches
+// that change nothing beat the base in 18% of simulated races, at 5 in 7%
+// and at the default 7 in 2%.
+const MinRuns = 5
 
 // Decide is the winner rule. Medians are compared, and a beats b only when
 //

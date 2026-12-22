@@ -22,10 +22,10 @@ func TestDecide(t *testing.T) {
 		{"two wins too close to tell apart", true, base, [][]float64{{80, 81, 79, 80, 82}, {80, 82, 79, 81, 83}}, []Verdict{Tie, Tie}},
 		{"two wins, one clearly better", true, base, [][]float64{{80, 81, 79, 80, 82}, {50, 51, 49, 50, 52}}, []Verdict{Behind, Winner}},
 		{"a third behind a tie", true, base, [][]float64{{50, 51, 49, 50, 52}, {80, 81, 79, 80, 82}, {50, 52, 49, 51, 53}}, []Verdict{Tie, Behind, Tie}},
-		{"deterministic check", true, []float64{10, 10, 10}, [][]float64{{9, 9, 9}, {10, 10, 10}}, []Verdict{Winner, NoGain}},
-		{"two runs show no spread", true, []float64{10, 10}, [][]float64{{1, 1}}, []Verdict{TooFew}},
+		{"deterministic check", true, []float64{10, 10, 10, 10, 10}, [][]float64{{9, 9, 9, 9, 9}, {10, 10, 10, 10, 10}}, []Verdict{Winner, NoGain}},
+		{"four runs are too few", true, []float64{10, 10, 10, 10}, [][]float64{{1, 1, 1, 1}}, []Verdict{TooFew}},
 		{"a disqualified branch blocks no one", true, base, [][]float64{nil, {80, 81, 79, 80, 82}}, []Verdict{Disqualified, Winner}},
-		{"negative scores", false, []float64{-10, -10, -10}, [][]float64{{-5, -5, -5}}, []Verdict{Winner}},
+		{"negative scores", false, []float64{-10, -10, -10, -10, -10}, [][]float64{{-5, -5, -5, -5, -5}}, []Verdict{Winner}},
 	} {
 		if got := Decide(tc.lower, tc.base, tc.branches); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
