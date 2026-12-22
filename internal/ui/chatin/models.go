@@ -12,13 +12,16 @@ import (
 	"github.com/quanticstudios/pitwall/internal/session"
 )
 
-// modelAliases names Claude Code's moving family aliases.
+// modelAliases names Claude Code's moving family aliases, and a model whose
+// id has no version.
 var modelAliases = map[string]string{
 	"default": "Default",
 	"fable":   "Fable 5.2",
 	"opus":    "Opus 5.6",
 	"sonnet":  "Sonnet 5.6",
 	"haiku":   "Haiku 5.5",
+
+	"gemini-helium": "Gemini Helium",
 }
 
 var modelVersion = regexp.MustCompile(`^([a-z]+)-([0-9]+)(?:[.-]([0-9]+))?(?:-([a-z0-9-]+))?$`)
@@ -104,7 +107,7 @@ var modes = []string{ModeDefault, ModeAccept, ModePlan}
 // options): model families without the effort suffix `agy models` adds.
 // shortcut: a fixed list of agy's models; read them from agy if they change often.
 var (
-	agyModels  = []string{"gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash", "claude-opus-5-5", "claude-sonnet-5-5"}
+	agyModels  = []string{"gemini-4-neon", "gemini-4-carbon", "gemini-4-argon", "gemini-helium", "gemini-3.8-flash", "claude-opus-5-5", "claude-sonnet-5-5"}
 	agyEfforts = remote.AgyEfforts
 	agyModes   = remote.AgyModes
 )

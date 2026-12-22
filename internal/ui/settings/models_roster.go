@@ -38,7 +38,7 @@ func LoadModelsView(s config.Settings, repoRoot string, skillEnv skills.Env) *Mo
 	providers := []ModelProvider{
 		{Family: "claude", Label: "Claude Code", Desc: "Opus, Fable, Sonnet and Haiku, through your Claude plan.", Use: !slices.Contains(s.Models.ProvidersOff, "claude")},
 		{Family: "gpt", Label: "Codex", Desc: "Sol, Astra and Luna, through your ChatGPT plan.", Use: !slices.Contains(s.Models.ProvidersOff, "gpt")},
-		{Family: "gemini", Label: "Antigravity", Desc: "Neon, Carbon and Hydrogen, through your Google plan.", Use: !slices.Contains(s.Models.ProvidersOff, "gemini")},
+		{Family: "gemini", Label: "Antigravity", Desc: "Neon, Carbon and Helium, through your Google plan.", Use: !slices.Contains(s.Models.ProvidersOff, "gemini")},
 	}
 
 	scores := roster.ComputeScores(boards, nil, s.Models.Overrides)
@@ -333,8 +333,8 @@ func modelShortLabel(m roster.Model) string {
 		return "Neon"
 	case "carbon":
 		return "Carbon"
-	case "hydrogen":
-		return "Hydrogen"
+	case "helium":
+		return "Helium"
 	default:
 		return m.Label
 	}

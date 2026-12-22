@@ -42,6 +42,7 @@ takes `--dry-run`.
 - Chats: the folder trust card shows again for Claude Code 2.1.355, which renamed the prompt from "Accessing workspace:" to "Trust this folder?". The sidebar row had the buttons, but the chat and the phone showed no card.
 
 - Phone: a council seat's prompt answers from Needs you without the desktop. agy's folder trust shows Trust and Don't trust, a question shows its options and a permission prompt pitwall can read shows Deny and Allow. A prompt that still needs the desktop says to start pitwall there, where it waits in its tab. (ENG-4002)
+- Named agents: Gemini Helium replaces Gemini 4 Hydrogen in the roster, the Antigravity model chip and Settings. It scores 7.5 for intelligence, 6.5 for UI taste, 8.5 for writing and 9 for cost. The mechanic now needs an intelligence of at least 3, so a change in cost scores cannot hand it to Luna.
 
 ## v0.6.6
 

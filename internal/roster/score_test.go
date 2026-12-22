@@ -10,16 +10,16 @@ import (
 // ComputeScores reproduce every model and axis score from the tuning design.
 func TestComputeScoresShippedDefaults(t *testing.T) {
 	want := map[string]map[Axis]float64{
-		"opus":     {AxisIntel: 10, AxisUITaste: 5, AxisWriting: 5, AxisCost: 7},
-		"fable":    {AxisIntel: 9.5, AxisUITaste: 8, AxisWriting: 6, AxisCost: 1},
-		"sonnet":   {AxisIntel: 9, AxisUITaste: 5, AxisWriting: 4, AxisCost: 8},
-		"haiku":    {AxisIntel: 3.5, AxisUITaste: 2.5, AxisWriting: 2, AxisCost: 10},
-		"sol":      {AxisIntel: 8, AxisUITaste: 7, AxisWriting: 7.5, AxisCost: 9},
-		"astra":    {AxisIntel: 9.5, AxisUITaste: 10, AxisWriting: 10, AxisCost: 3.5},
-		"luna":     {AxisIntel: 1, AxisUITaste: 5, AxisWriting: 2, AxisCost: 10},
-		"neon":     {AxisIntel: 9.5, AxisUITaste: 7, AxisWriting: 9.5, AxisCost: 7.5},
-		"carbon":   {AxisIntel: 8.5, AxisUITaste: 7, AxisWriting: 7, AxisCost: 6.5},
-		"hydrogen": {AxisIntel: 8, AxisUITaste: 5, AxisWriting: 7, AxisCost: 8.5},
+		"opus":   {AxisIntel: 10, AxisUITaste: 5, AxisWriting: 5, AxisCost: 7},
+		"fable":  {AxisIntel: 9.5, AxisUITaste: 8, AxisWriting: 6, AxisCost: 1},
+		"sonnet": {AxisIntel: 9, AxisUITaste: 5, AxisWriting: 4, AxisCost: 8},
+		"haiku":  {AxisIntel: 3.5, AxisUITaste: 2.5, AxisWriting: 2, AxisCost: 9.5},
+		"sol":    {AxisIntel: 8, AxisUITaste: 7, AxisWriting: 7.5, AxisCost: 9},
+		"astra":  {AxisIntel: 9.5, AxisUITaste: 10, AxisWriting: 10, AxisCost: 3.5},
+		"luna":   {AxisIntel: 1, AxisUITaste: 5, AxisWriting: 2, AxisCost: 10},
+		"neon":   {AxisIntel: 9.5, AxisUITaste: 7, AxisWriting: 9.5, AxisCost: 7.5},
+		"carbon": {AxisIntel: 8.5, AxisUITaste: 7, AxisWriting: 7, AxisCost: 6.5},
+		"helium": {AxisIntel: 7.5, AxisUITaste: 6.5, AxisWriting: 8.5, AxisCost: 9},
 	}
 
 	got := ComputeScores(Boards(), nil, nil)

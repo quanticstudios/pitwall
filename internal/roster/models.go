@@ -57,7 +57,7 @@ var shippedModels = []Model{
 	{ID: "luna", Label: "GPT-6 Luna", Family: "gpt"},
 	{ID: "neon", Label: "Gemini 4 Neon", Family: "gemini"},
 	{ID: "carbon", Label: "Gemini 4 Carbon", Family: "gemini", Thinker: true},
-	{ID: "hydrogen", Label: "Gemini 4 Hydrogen", Family: "gemini"},
+	{ID: "helium", Label: "Gemini Helium", Family: "gemini"},
 }
 
 // Plays reports whether m may be cast for a: thinkers play thinker roles,

@@ -810,6 +810,7 @@ const modelAliases = {
   opus: 'Opus 5.6',
   sonnet: 'Sonnet 5.6',
   haiku: 'Haiku 5.5',
+  'gemini-helium': 'Gemini Helium',
 };
 
 function shortModel(m) { return (m || '').replace(/^claude-/i, ''); }

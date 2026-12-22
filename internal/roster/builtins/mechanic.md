@@ -4,6 +4,7 @@ title: Mechanic
 color: "#8FA626"
 glyph: wrench
 ranks_by: {intel: 0, ui_taste: 0, writing: 0, cost: 3}
+min_intel: 3
 effort: medium
 lane: small
 hands_off_to: reviewer
