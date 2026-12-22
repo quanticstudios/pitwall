@@ -401,7 +401,10 @@ const Version = 18
 // Level 153 added model.Chat.HandoffRecap.
 //
 // Level 154 added TriggerAutomation and model.Workspace.Automation.
-const Level = 154
+//
+// Level 155 added model.InboxItem.Answer, which only the phone's copy of a
+// tab's inbox sets; a window reads it as false.
+const Level = 155
 
 // AutomationLevel added TriggerAutomation.
 const AutomationLevel = 154

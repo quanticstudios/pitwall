@@ -39,6 +39,10 @@ type InboxItem struct {
 	// as the pane's screen offers them; none means answer it in its tab.
 	Answers []string `json:"answers,omitempty"`
 	Form    string   `json:"form,omitempty"` // the form's id
+	// Answer says Allow and Deny answer an approval on a pane other than
+	// its tab's own, such as a council seat's: the phone's copy only, set
+	// once the daemon read that pane's prompt.
+	Answer bool `json:"answer,omitempty"`
 }
 
 // Inbox is everything that waits on the user across a daemon's tabs, the

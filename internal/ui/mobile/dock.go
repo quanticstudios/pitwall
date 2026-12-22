@@ -61,8 +61,20 @@ func (r dockRow) matches() bool {
 	return !r.t.Exited && r.it.PaneID != "" && r.it.PaneID == r.t.Pane && r.it.At == r.t.At
 }
 
+// seat reports whether r waits on a pane other than its tab's own, such
+// as a council seat's, which the tab's chat does not show.
+func (r dockRow) seat() bool {
+	return !r.t.Exited && r.it.PaneID != "" && r.it.PaneID != r.t.Pane
+}
+
+// seatApproval reports whether Allow and Deny answer r's seat approval:
+// the daemon read the seat's prompt (InboxItem.Answer).
+func seatApproval(r dockRow) bool {
+	return r.seat() && r.it.Kind == model.InboxApproval && r.it.Answer
+}
+
 func (r dockRow) desktop() bool {
-	return r.it.Kind == model.InboxForm || r.it.Kind.ForYou() && !r.matches()
+	return r.it.Kind == model.InboxForm || r.it.Kind.ForYou() && !r.matches() && !seatApproval(r) && dockOptions(r) == nil
 }
 
 func (a *App) openRequest(r dockRow) {
@@ -119,8 +131,17 @@ func (a *App) dockRows() (rows []dockRow) {
 }
 
 // dockOptions are the question's options the phone answers from the
-// tab's screen: one choice, not a multi-select or a typed answer.
+// tab's screen: one choice, not a multi-select or a typed answer. A seat's
+// are the answers its screen offers (proto.Press), such as agy's Trust
+// and Don't trust.
 func dockOptions(r dockRow) []agent.QuestionOption {
+	if r.seat() && (r.it.Kind == model.InboxQuestion || r.it.Kind == model.InboxPlan) && len(r.it.Answers) <= maxDockOptions {
+		var out []agent.QuestionOption
+		for _, l := range r.it.Answers {
+			out = append(out, agent.QuestionOption{Label: l})
+		}
+		return out
+	}
 	if q := r.t.Question; r.matches() && r.it.Kind == model.InboxQuestion && q != nil && !q.Multi && len(q.Options) > 0 && len(q.Options) <= maxDockOptions {
 		return q.Options
 	}
@@ -130,7 +151,8 @@ func dockOptions(r dockRow) []agent.QuestionOption {
 // dockAnswer sends option i of r's question, or Allow or Deny with i -1
 // or -2, as the chat's cards and the list's rows do.
 func (a *App) dockAnswer(r dockRow, i int) {
-	if l := a.links[r.m.ID]; l == nil || !l.online || !r.matches() {
+	seat := dockOptions(r) != nil && r.seat() || seatApproval(r)
+	if l := a.links[r.m.ID]; l == nil || !l.online || !r.matches() && !seat {
 		return
 	}
 	_, current, ok := a.fleet.Tab(phone.NS(r.m.ID, r.t.ID))
@@ -141,13 +163,10 @@ func (a *App) dockAnswer(r dockRow, i int) {
 		if i >= len(dockOptions(r)) {
 			return
 		}
-	} else {
-		if r.it.Kind != model.InboxApproval || !r.t.Answer || r.t.State != string(model.StatePendingApproval) {
-			return
-		}
-		if i != -2 && (i != -1 || r.t.AllowBlocked != "") {
-			return
-		}
+	} else if i != -2 && i != -1 {
+		return
+	} else if !seatApproval(r) && (r.it.Kind != model.InboxApproval || !r.t.Answer || r.t.State != string(model.StatePendingApproval) || i == -1 && r.t.AllowBlocked != "") {
+		return
 	}
 	d := &a.dock
 	if d.busy == nil {
@@ -159,7 +178,10 @@ func (a *App) dockAnswer(r dockRow, i int) {
 	}
 	d.busy[key], a.list.note = true, ""
 	call := func(ctx context.Context, c *phone.Client) error { return c.Answer(ctx, r.it.PaneID, r.it.At, i == -1) }
-	if i >= 0 {
+	if i >= 0 && r.seat() {
+		label := r.it.Answers[i]
+		call = func(ctx context.Context, c *phone.Client) error { return c.Press(ctx, r.it.PaneID, r.it.At, label) }
+	} else if i >= 0 {
 		q := r.t.Question
 		call = func(ctx context.Context, c *phone.Client) error { return c.Question(ctx, r.it.PaneID, q.ID, i, "") }
 	}
@@ -345,13 +367,13 @@ func (a *App) inboxCard(gtx C, r dockRow) D {
 		}
 	}
 	switch opts := dockOptions(r); {
-	case r.it.Kind == model.InboxApproval && r.matches() && r.t.Answer && r.t.State == string(model.StatePendingApproval):
+	case r.it.Kind == model.InboxApproval && r.matches() && r.t.Answer && r.t.State == string(model.StatePendingApproval) || seatApproval(r):
 		deny, allow := &b.deny, &b.allow
 		if deny.Clicked(gtx) && live {
 			a.dockAnswer(r, -2)
 		}
 		if allow.Clicked(gtx) && live {
-			if r.t.AllowBlocked != "" {
+			if r.t.AllowBlocked != "" && !seatApproval(r) {
 				openTab()
 			} else {
 				a.dockAnswer(r, -1)

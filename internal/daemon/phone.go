@@ -64,6 +64,35 @@ func (d *Daemon) trustRequests(pane string) []remote.Request {
 	return remote.Requests(s, logs.Redact)
 }
 
+// seatCheck is an approval in a tab's inbox on a pane other than the
+// tab's own, such as a council seat's, whose screen says whether the phone
+// may answer it with Allow and Deny.
+type seatCheck struct {
+	tab, item int
+	p         Pane
+	a         model.Activity
+	asked     string
+}
+
+// seatChecksLocked are the checks for tab i's inbox, whose own pane is
+// pane. Callers hold d.mu.
+func (d *Daemon) seatChecksLocked(i int, pane string, inbox []model.InboxItem) []seatCheck {
+	var out []seatCheck
+	for j, it := range inbox {
+		if it.Kind != model.InboxApproval || it.PaneID == "" || it.PaneID == pane {
+			continue
+		}
+		p, ai := d.panes[it.PaneID], d.activityIndex(it.PaneID)
+		if p == nil || ai < 0 || d.inputs[it.PaneID] == nil {
+			continue
+		}
+		if a := d.st.Activities[ai]; a.UpdatedAt.UnixNano() == it.At && remote.Answerable(a) {
+			out = append(out, seatCheck{i, j, p, a, d.askedOf(a)})
+		}
+	}
+	return out
+}
+
 // phoneTabs is every tab the phone lists, with each chat's pending requests
 // read from its loop once d.mu is free.
 func (d *Daemon) phoneTabs() []remote.Tab {
@@ -82,6 +111,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 	panes := make([]Pane, len(tabs))
 	pcs := make([]*paneChat, len(tabs))
 	asked := make([]string, len(tabs))
+	var seats []seatCheck
 	var wchecks []workerCheck
 	for i, t := range tabs {
 		if t.Chat {
@@ -106,6 +136,7 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 		}
 		tabs[i].Dropped = slices.Clone(d.phoneDropped[t.Pane])
 		tabs[i].Inbox = phoneInbox(d.st.Inbox, t.ID)
+		seats = append(seats, d.seatChecksLocked(i, t.Pane, tabs[i].Inbox)...)
 		ws, chks := d.phoneWorkersLocked(&st, settings, i, t.ID)
 		tabs[i].Workers = ws
 		wchecks = append(wchecks, chks...)
@@ -123,6 +154,10 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 		}
 	}
 	finishPhoneWorkers(tabs, wchecks)
+	for _, c := range seats {
+		g := c.p.Snapshot()
+		tabs[c.tab].Inbox[c.item].Answer = agent.AnswersYes(c.a.Provider, g) && confirmApproval(c.a, c.asked, g) == nil
+	}
 	for i, p := range panes {
 		if p != nil {
 			g := p.Snapshot()
