@@ -9,11 +9,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,7 +65,7 @@ type retroProposal struct {
 	Kind    string   `json:"kind"` // code, rule, note or drop
 	Text    string   `json:"text"`
 	Tickets []string `json:"tickets"`
-	Command string   `json:"command,omitempty"` // adds a note, for the user to run
+	Command string   `json:"command,omitempty"` // adds a note, for the user to run; none when no quoting is safe
 }
 
 // fleetNote is one of ENG-4023's notes, as pitwall fleet notes ls --json
@@ -101,10 +101,6 @@ type retroWorker struct {
 
 	started time.Time
 }
-
-// retroReadError is a report that could not be asked for, as when the
-// daemon went away; any other read error says there is no report.
-type retroReadError struct{ error }
 
 // collectRetro gathers the workers of owner's plan that started at or after
 // since, or whose start is unknown, and the tickets no tab here took.
@@ -165,7 +161,7 @@ func collectRetro(st model.State, owner string, since time.Time, events []timelo
 		}
 		if pane == "" {
 			w.ReportGone = "its tab is no longer in pitwall's history"
-		} else if text, err := read(pane); errors.As(err, new(retroReadError)) {
+		} else if text, err := read(pane); err != nil && !errors.As(err, new(readRefused)) {
 			return nil, nil, fmt.Errorf("read %s's report: %w", ticket, err)
 		} else if w.Report = retroText(text); w.Report == "" {
 			w.ReportGone = "the agent finished no turn since pitwall started or since its last prompt"
@@ -222,16 +218,6 @@ func retroText(s string) string {
 // retroLine is retroText on one line.
 func retroLine(s string) string { return strings.Join(strings.Fields(retroText(s)), " ") }
 
-// readRetroReport asks the daemon for the reply it kept for pane.
-func readRetroReport(conn *cliConn, pane string) (string, error) {
-	text, err := readPane(conn, proto.Read{Pane: pane})
-	var ne net.Error
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &ne) {
-		return "", retroReadError{err}
-	}
-	return text, err
-}
-
 // fleetRetro is pitwall fleet retro. The facts come first and print even
 // when the agent then fails, which is no error of the command.
 func fleetRetro(args []string, out io.Writer) error {
@@ -281,7 +267,7 @@ func fleetRetro(args []string, out io.Writer) error {
 		events, _ = timelog.Read(filepath.Join(config.StateDir(), "timing.jsonl"), time.Time{}) // why: it only fills in a missing model
 	}
 	r := retroReport{Orchestrator: owner}
-	if r.Workers, r.Queued, err = collectRetro(st, owner, from, events, func(pane string) (string, error) { return readRetroReport(conn, pane) }); err != nil {
+	if r.Workers, r.Queued, err = collectRetro(st, owner, from, events, func(pane string) (string, error) { return readPane(conn, proto.Read{Pane: pane}) }); err != nil {
 		return err
 	}
 	notes := fleetNotes()
@@ -529,12 +515,30 @@ func parseRetro(reply string, workers []retroWorker) (kept []retroProposal, drop
 			continue
 		}
 		if p.Kind == "note" {
-			p.Command = "pitwall fleet notes add " + shellQuote(p.Text)
+			p.Command = noteCommand(p.Text, runtime.GOOS == "windows")
 		}
 		kept = append(kept, p)
 	}
 	return kept, dropped, nil
 }
+
+// noteCommand is the command that adds text as a note, safe to paste in the
+// user's shell, or "" when text has a character that one of the shells they
+// may use reads as code whatever the quotes: a backslash in fish, and on
+// Windows the operators of cmd.exe, which knows no single quotes.
+func noteCommand(text string, windows bool) string {
+	unsafe, quoted := `\`, shellQuote(text)
+	if windows {
+		// why: PowerShell ends a string at the curly quotes too.
+		unsafe, quoted = `"&|<>^%`, "'"+windowsQuotes.ReplaceAllString(text, "$0$0")+"'"
+	}
+	if strings.ContainsAny(text, unsafe) {
+		return ""
+	}
+	return "pitwall fleet notes add " + quoted
+}
+
+var windowsQuotes = regexp.MustCompile("['\u2018\u2019\u201a\u201b]")
 
 // cutRetro is a word of the reply short enough to show in a reason.
 func cutRetro(s string) string {
@@ -603,6 +607,8 @@ func printRetroProposals(out io.Writer, r retroReport) {
 		fmt.Fprintf(out, "  %d. [%s] %s (%s)\n", i+1, p.Kind, p.Text, strings.Join(p.Tickets, ", "))
 		if p.Command != "" {
 			fmt.Fprintf(out, "     %s\n", p.Command)
+		} else if p.Kind == "note" {
+			fmt.Fprintln(out, "     No command: a shell could read part of this text as code.")
 		}
 	}
 	for _, why := range r.DroppedProposals {

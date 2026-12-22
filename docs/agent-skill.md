@@ -366,8 +366,10 @@ workers, each as `@<pane-id>` in place of a tab number. After a tab closes, read
 `pitwall read @<pane-id>`, from `ls --json` before it closed. Tab numbers
 can change. Replies remain until daemon restart or until the closed tab
 leaves the history, which keeps at most 200 tabs for 30 days. Closed panes
-have no `read --screen`. When no final-message hook supplied a reply,
-cleanup keeps bounded, redacted screen text instead.
+have no `read --screen`. When the reply is gone, `read` says so and exits 1,
+and `wait --done-line` prints `no-done-line`. Only for an agent without a
+final-message hook (Cursor CLI, Amp, Aider) does cleanup keep bounded,
+redacted screen text instead.
 
 Don't type `/exit` or another slash command into a worker with `prompt`
 or `send`. pitwall pastes the text, and an agent may not run a pasted command.

@@ -447,6 +447,8 @@ func fakeFleet(t *testing.T, states []any, replies []string, screen string) *[]p
 				case proto.Read:
 					r := proto.ReadResult{Pane: m.Pane}
 					switch {
+					case m.Screen && screen == "": // the tab closed
+						r.Err = "no pane " + m.Pane
 					case m.Screen:
 						r.Text = screen
 					case len(replies) == 0 || replies[0] == "":
@@ -544,6 +546,23 @@ func TestCLIWaitClosedWorkers(t *testing.T) {
 	}
 	if len(st.State.Workspaces) != 2 || len(st.State.Panes) != 2 {
 		t.Fatal("retained workers leaked into the live state")
+	}
+}
+
+// A closed worker whose reply is gone has no done line, and it does not
+// fail the wait.
+func TestCLIWaitClosedWorkerReplyGone(t *testing.T) {
+	st := fleetState(model.StateCompleted, model.StateCompleted)
+	w1, p1 := st.State.Workspaces[2], st.State.Panes[2]
+	w1.Tabs = nil
+	st.State.Closed = []model.ClosedTab{{ID: "c1", Tab: w1, Pane: p1, FinishedWorker: true, ClosedAt: time.Now()}}
+	st.State.Workspaces, st.State.Panes = st.State.Workspaces[:2], st.State.Panes[:2]
+	st.State.Activities = nil
+	sent := fakeFleet(t, []any{st}, nil, "")
+	t.Setenv("PITWALL_PANE", "po")
+	code, out, stderr := cliOutput("wait", "--children", "--done-line", "--until", "done", "--timeout", "2s")
+	if code != 0 || out != "@pw1 w1 no-done-line\n" || len(*sent) != 0 {
+		t.Fatalf("code %d out %q stderr %q, sent %+v", code, out, stderr, *sent)
 	}
 }
 

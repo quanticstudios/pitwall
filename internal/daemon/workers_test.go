@@ -309,18 +309,71 @@ func TestCloseDoneWorkersNewTurn(t *testing.T) {
 	}
 }
 
-func TestCloseDoneWorkersScreenFallback(t *testing.T) {
-	d, f := doneWorkerDaemon(t)
-	d.mu.Lock()
-	delete(d.replies, "a")
-	d.st.Closed = nil
-	d.mu.Unlock()
-	setScreen(f.pane(0), []string{"screen result", "DONE"})
-	if err := d.closeDoneWorkers("parent"); err != nil {
-		t.Fatal(err)
+// A restart loses the replies. A tab that closes after it keeps its screen's
+// text only for an agent whose hooks carry no final message; for the others
+// the screen is no report, so read says the reply is gone.
+func TestCloseDoneWorkersAfterRestart(t *testing.T) {
+	for prov, screen := range map[model.Provider]bool{
+		model.ProviderClaude: false, model.ProviderCodex: false, model.ProviderAntigravity: false,
+		model.ProviderAider: true, model.ProviderAmp: true, model.ProviderCursor: true,
+	} {
+		t.Run(string(prov), func(t *testing.T) {
+			d, f := doneWorkerDaemon(t)
+			d.mu.Lock()
+			for i := range d.st.Panes {
+				d.st.Panes[i].Provider = prov
+			}
+			for i := range d.st.Activities {
+				d.st.Activities[i].Provider = prov
+			}
+			d.mu.Unlock()
+			d.save()
+			started := len(f.panes)
+			d, err := NewWith(f.options())
+			if err != nil {
+				t.Fatal(err)
+			}
+			setScreen(f.pane(started), []string{"Welcome back", "DONE"})
+			d.mu.Lock()
+			d.st.Activities = nil
+			for _, id := range []string{"a", "b"} { // a restart starts Aider anew, without its last turn
+				d.st.Activities = append(d.st.Activities, model.Activity{PaneID: id, WorkspaceID: "w", Provider: prov, State: model.StateCompleted})
+			}
+			d.mu.Unlock()
+			if err := d.closeDoneWorkers("parent"); err != nil {
+				t.Fatal(err)
+			}
+			if closed := snapshot(d).Closed; len(closed) != 1 || !closed[0].FinishedWorker || closed[0].Pane.ID != "a" {
+				t.Fatalf("closed: %+v", closed)
+			}
+			r := d.read(proto.Read{Pane: "a"})
+			if screen && (r.Err != "" || r.Text != "Welcome back\nDONE") {
+				t.Errorf("screen text: %+v", r)
+			}
+			if !screen && (r.Text != "" || !strings.Contains(r.Err, "reply is gone")) {
+				t.Errorf("read %+v, want the reply gone", r)
+			}
+			if r := d.read(proto.Read{Pane: "nope"}); r.Err != "no pane nope" {
+				t.Errorf("a pane pitwall never had: %+v", r)
+			}
+		})
 	}
-	if r := d.read(proto.Read{Pane: "a"}); r.Err != "" || r.Text != "screen result\nDONE" {
-		t.Fatalf("screen fallback: %+v", r)
+}
+
+// A stage that hands off without a reply follows the same rule.
+func TestStageReplyNeverScreen(t *testing.T) {
+	for prov, want := range map[model.Provider]string{model.ProviderClaude: "", model.ProviderAider: "on screen"} {
+		d, f := talkDaemon(t)
+		setScreen(f.pane(0), []string{"on screen"})
+		d.mu.Lock()
+		d.setProvider("a", prov)
+		d.st.Workspaces[0].Lane.Stages = []model.StageStep{{Agent: "engineer", Pane: "a"}}
+		d.keepStageReply("w", "a", "")
+		delete(d.panes, "a")
+		d.mu.Unlock()
+		if r := d.read(proto.Read{Pane: "a"}); r.Text != want || (want == "") != strings.Contains(r.Err, "reply is gone") {
+			t.Errorf("%s: %+v, want %q", prov, r, want)
+		}
 	}
 }
 

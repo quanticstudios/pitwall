@@ -2,9 +2,10 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
+	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -62,7 +63,7 @@ func TestRetroCollect(t *testing.T) {
 		case "p2":
 			return "HEAD" + strings.Repeat("x", 3*retroReportRunes) + "TAIL", nil
 		}
-		return "", errors.New("no pane " + pane)
+		return "", readRefused("no pane " + pane)
 	}
 	events := []timelog.Event{
 		{T: start.Add(time.Minute), Task: "DEMO-3", Tab: "w3", ModelName: "neon-high"},
@@ -108,7 +109,7 @@ func TestRetroCollect(t *testing.T) {
 	if _, _, err := collectRetro(retroState(start), "w2", time.Time{}, nil, read); err == nil || !strings.Contains(err.Error(), "no fleet plan") {
 		t.Errorf("a tab without a plan: %v", err)
 	}
-	broken := func(string) (string, error) { return "", retroReadError{errors.New("EOF")} }
+	broken := func(string) (string, error) { return "", io.EOF }
 	if _, _, err := collectRetro(retroState(start), "w0", time.Time{}, nil, broken); err == nil {
 		t.Error("a lost daemon must fail the collection, not read as reports that are gone")
 	}
@@ -151,10 +152,10 @@ func TestRetroReply(t *testing.T) {
 	}
 }
 
-// TestRetroNoteCommand runs the printed command through a shell: the note
-// arrives as one word and nothing in it runs.
+// TestRetroNoteCommand pastes the printed command into every shell found
+// here: the note arrives as one word and nothing in it runs.
 func TestRetroNoteCommand(t *testing.T) {
-	text := `-n $(touch pwned) "q" 'it'"'"'s' ` + "`touch pwned`" + ` ; touch pwned \ !! | ${HOME}` + "\n&& touch pwned\x1b[2J"
+	text := `-n $(touch pwned) "q" 'it'"'"'s' ` + "`touch pwned`" + ` ; touch pwned !! | ${HOME}` + "\n&& touch pwned\x1b[2J"
 	b, err := json.Marshal(map[string]any{"proposals": []any{map[string]any{"kind": "note", "text": text, "tickets": []string{"DEMO-1"}}}})
 	if err != nil {
 		t.Fatal(err)
@@ -163,24 +164,55 @@ func TestRetroNoteCommand(t *testing.T) {
 	if err != nil || len(got) != 1 {
 		t.Fatalf("%+v, %q, %v", got, dropped, err)
 	}
-	args, ok := strings.CutPrefix(got[0].Command, "pitwall fleet notes add ")
-	if !ok || strings.ContainsAny(got[0].Command, "\n\x1b") {
-		t.Fatalf("command %q", got[0].Command)
+	note := got[0].Text
+	if strings.HasPrefix(note, "-") || strings.ContainsAny(note, "\n\x1b") || got[0].Command != noteCommand(note, runtime.GOOS == "windows") {
+		t.Fatalf("note %q, command %q", note, got[0].Command)
 	}
-	sh, err := exec.LookPath("sh")
-	if err != nil {
-		t.Skip("no sh to parse the command with")
+	const add = "pitwall fleet notes add "
+	args, ok := strings.CutPrefix(noteCommand(note, false), add)
+	if !ok {
+		t.Fatalf("command %q", noteCommand(note, false))
 	}
-	dir := t.TempDir()
-	cmd := exec.Command(sh)
-	cmd.Stdin = strings.NewReader(`printf '%s|' ` + args + "\n")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil || string(out) != got[0].Text+"|" || strings.HasPrefix(got[0].Text, "-") {
-		t.Errorf("the shell read %q for %q, %v", out, got[0].Text, err)
+	for _, name := range []string{"sh", "bash", "zsh", "fish"} {
+		sh, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		dir := t.TempDir()
+		cmd := exec.Command(sh)
+		cmd.Stdin = strings.NewReader(`printf '%s|' ` + args + "\n")
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil || string(out) != note+"|" {
+			t.Errorf("%s read %q for %q, %v", name, out, note, err)
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 0 {
+			t.Errorf("%s: the note ran a command: %v", name, left)
+		}
 	}
-	if left, _ := os.ReadDir(dir); len(left) != 0 {
-		t.Errorf("the note ran a command: %v", left)
+
+	for _, tc := range []struct {
+		windows    bool
+		text, want string
+	}{
+		{false, "don't", add + `'don'\''t'`},
+		{false, `x\'; touch pwned; '`, ""}, // fish reads \' inside single quotes as a quote
+		{false, `ends in \`, ""},
+		{true, "don't", add + "'don''t'"},
+		{true, "x'; calc; '", add + "'x''; calc; '''"},
+		{true, "x\u2018\u2019\u201a\u201b; calc", add + "'x\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b; calc'"}, // PowerShell ends a string at any of them
+		{true, `C:\Users is slow`, add + `'C:\Users is slow'`},
+		{true, "x & calc", ""}, // cmd.exe has no single quotes
+		{true, `say "x"`, ""},
+	} {
+		if got := noteCommand(tc.text, tc.windows); got != tc.want {
+			t.Errorf("windows %v, %q: %q, want %q", tc.windows, tc.text, got, tc.want)
+		}
+	}
+	var out strings.Builder
+	printRetroProposals(&out, retroReport{Proposals: []retroProposal{{Kind: "note", Text: `a\b`, Tickets: []string{"DEMO-1"}}}})
+	if s := out.String(); !strings.Contains(s, `[note] a\b (DEMO-1)`) || !strings.Contains(s, "No command") || strings.Contains(s, "notes add") {
+		t.Errorf("a note without a command prints %q", s)
 	}
 }
 

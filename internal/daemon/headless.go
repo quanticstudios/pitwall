@@ -11,8 +11,8 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
-// HeadlessAsk is one question for an agent that gets no tools: it reads the
-// prompt and nothing else.
+// HeadlessAsk is one question for an agent that gets no shell. Claude Code
+// gets no tools at all; for Codex see codexNoShell.
 type HeadlessAsk struct {
 	Provider      model.Provider
 	Program       string // the agent's executable, "" for the provider's own
@@ -23,8 +23,11 @@ type HeadlessAsk struct {
 	Wait          time.Duration
 }
 
-// codexNoShell is what keeps codex exec from running commands and from the
-// user's MCP servers, on top of the read-only sandbox.
+// codexNoShell turns off codex exec's shell, web search, app, plugin,
+// browser, computer and image generation tools and the user's config with
+// its MCP servers, on top of the read-only sandbox. Codex keeps a few tools,
+// such as apply_patch and view_image; in our test it could neither read nor
+// write a file with them.
 var codexNoShell = []string{"--ignore-user-config", "--ignore-rules", "--disable", "shell_tool", "--disable", "unified_exec",
 	"--disable", "apps", "--disable", "plugins", "--disable", "multi_agent", "--disable", "browser_use", "--disable", "computer_use",
 	"--disable", "image_generation", "-c", `web_search="disabled"`}

@@ -3084,7 +3084,9 @@ preset, the distinct commits whose checks failed, respawns, review rounds,
 time to the first pull request, how the pull request ended and the final
 report. A worker whose tab closed is listed too. pitwall keeps reports in
 memory, so after a daemon restart, or when a tab closed before its worker
-was done, the line reads **report gone** with the reason. Tickets that no
+was done, the line reads **report gone** with the reason. Only for an agent
+without a hook that reports its final message (Cursor CLI, Amp, Aider) does
+the report hold the text its screen had when the tab closed. Tickets that no
 tab on this machine took, such as those of workers on another host, are
 named without facts. Below the workers it lists the fleet notes that a
 report brought up again although the worker had them. That check compares
@@ -3096,7 +3098,9 @@ changes, each with the tickets that showed it:
 - **code**: a change to the repository that removes the cause.
 - **rule**: a line for the brief every worker gets.
 - **note**: a fact worth knowing beforehand, with the
-  `pitwall fleet notes add` command that records it.
+  `pitwall fleet notes add` command that records it, quoted for your shell.
+  Text that no quoting makes safe, such as a backslash on Linux and macOS,
+  comes without a command.
 - **drop**: a note, rule or step that cost time and helped nobody.
 
 pitwall drops a proposal that names a ticket outside the run and says so.
@@ -3107,9 +3111,12 @@ The agent is the orchestrator's own, on its cheapest model, billed to its
 plan. `--preset` picks another one. It gets the facts and final reports,
 never a transcript, with secrets redacted and each report cut to 4,000
 characters. It runs in an empty folder. Claude Code runs with no tools.
-Codex runs in its read-only sandbox with its shell tools off and without
-your `config.toml`. pitwall cannot take the shell from other agents, so with an
-Antigravity orchestrator name a Claude Code or Codex preset.
+Codex runs in its read-only sandbox, without your `config.toml` and its MCP
+servers, and with its shell, web search, app, plugin, browser, computer and
+image generation tools off. It keeps a few others, such as `apply_patch` and
+`view_image`; in our test it could not read or write a file with them.
+pitwall cannot take the shell from other agents, so with an Antigravity
+orchestrator name a Claude Code or Codex preset.
 
 #### Named agents
 
