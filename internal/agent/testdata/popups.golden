@@ -453,6 +453,16 @@ title: Accessing workspace:
 body: /home/tester/.cache/popup-probe/scratch
   > No, exit  [move ⏎]
     Yes, I trust this folder  [move ⏎]
+== claude-trust-folder-2-1-355.txt
+title: Trust this folder?
+body: /home/tester/.cache/popup-probe/scratch
+  > No, exit  [move ⏎]
+    Yes, I trust this folder  [move ⏎]
+== claude-trust-folder-home-2-1-355.txt
+title: Trust this folder?
+body: /home/tester/.cache/popup-probe/home
+  > No, exit  [move ⏎]
+    Yes, I trust this folder  [move ⏎]
 == claude-trust-folder.txt
 title: Accessing workspace:
 body: /home/tester/.cache/popup-probe/scratch
