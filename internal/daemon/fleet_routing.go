@@ -57,9 +57,10 @@ func (d *Daemon) refreshFleetLimits(ctx context.Context, s config.Settings) {
 	d.mu.Unlock()
 }
 
-// workspaceBrief reads the contract outside the daemon lock. An empty
-// result means that the client supplied a command or requested a shell.
-func workspaceBrief(s config.Settings, m proto.NewWorkspace) (string, error) {
+// workspaceBrief reads the contract, and the notes of the repository at
+// root, outside the daemon lock. An empty result means that the client
+// supplied a command or requested a shell.
+func (d *Daemon) workspaceBrief(s config.Settings, m proto.NewWorkspace, root string) (string, error) {
 	if m.LaneBrief == "" && m.DriverOverride == "" && m.DriverReason == "" && m.Routing == "" && !m.Guard {
 		return "", nil
 	}
@@ -78,7 +79,16 @@ func workspaceBrief(s config.Settings, m proto.NewWorkspace) (string, error) {
 		}
 		s.Fleet.Contract = m.LaneContract
 	}
-	return s.Fleet.Brief(m.LaneBrief)
+	if fleet.HasNotes(m.LaneBrief) {
+		return s.Fleet.Brief(m.LaneBrief)
+	}
+	return d.promptWithNotes(root, func(notes string) (string, error) {
+		text, err := fleet.WithNotes(s.Fleet, notes, m.LaneBrief)
+		if err != nil {
+			return "", err
+		}
+		return s.Fleet.Brief(text)
+	})
 }
 
 // routeWorkspace selects and builds the command immediately before launch.

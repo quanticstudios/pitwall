@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -169,18 +170,40 @@ func (d *Daemon) keepWorkerResult(c *model.ClosedTab, panes []model.Pane) {
 	for _, p := range panes {
 		reply, ok := d.replies[p.ID]
 		if !ok {
-			if h := d.panes[p.ID]; h != nil {
-				// Screen-read agents have no final-message hook. Keep the same
-				// bounded, redacted text that read --screen could read before closing.
-				d.keepReply(p.ID, screenText(h.Snapshot()))
-				reply, ok = d.replies[p.ID]
-			}
+			reply, ok = d.keepScreenReply(p.ID)
 		}
 		if ok {
 			replies[p.ID] = reply
 		}
 	}
 	d.workerReplies[c.ID] = replies
+}
+
+// keepScreenReply keeps pane's screen as its reply when its agent has no
+// final-message hook: the same bounded, redacted text that read --screen
+// could read before closing. The screen of any other agent is no report, as
+// after a restart, which loses the reply: that one is gone. Callers hold d.mu.
+func (d *Daemon) keepScreenReply(pane string) (string, bool) {
+	h := d.panes[pane]
+	reports := slices.ContainsFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == pane && agent.ReportsFinal(p.Provider) })
+	if i := d.activityIndex(pane); i >= 0 {
+		reports = reports || agent.ReportsFinal(d.st.Activities[i].Provider)
+	}
+	if h == nil || reports {
+		return "", false
+	}
+	d.keepReply(pane, screenText(h.Snapshot()))
+	return d.replies[pane], true
+}
+
+// replyGone reports whether pane, which is not open, was a closed tab's or
+// an earlier stage's, so it may have had a reply. Callers hold d.mu.
+func (d *Daemon) replyGone(pane string) bool {
+	stage := func(w model.Workspace) bool {
+		return slices.ContainsFunc(w.Lane.Stages, func(s model.StageStep) bool { return s.Pane == pane })
+	}
+	return slices.ContainsFunc(d.st.Workspaces, stage) ||
+		slices.ContainsFunc(d.st.Closed, func(c model.ClosedTab) bool { return c.Pane.ID == pane || stage(c.Tab) })
 }
 
 // keepStageReply preserves a handed-off stage pane's last reply under its live
@@ -192,9 +215,8 @@ func (d *Daemon) keepStageReply(wsID, paneID, fallback string) {
 		if fallback != "" {
 			d.keepReply(paneID, fallback)
 			reply, ok = d.replies[paneID]
-		} else if h := d.panes[paneID]; h != nil {
-			d.keepReply(paneID, screenText(h.Snapshot()))
-			reply, ok = d.replies[paneID]
+		} else {
+			reply, ok = d.keepScreenReply(paneID)
 		}
 	}
 	if !ok {

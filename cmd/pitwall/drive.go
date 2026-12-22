@@ -429,7 +429,7 @@ func waitChildren(watch *watcher, state model.State, session, until string, done
 					lines = append(lines, head+" done"+stages)
 				case line != "":
 					blocked = append(blocked, head+" "+line)
-				case ok:
+				case ok || !open: // nobody can nudge a closed one
 					reached++
 					lines = append(lines, head+" no-done-line"+stages)
 				default:
@@ -579,6 +579,9 @@ func readDoneLine(conn *cliConn, pane string) (string, error) {
 		}
 	} else {
 		screen, err := readPane(conn, proto.Read{Pane: pane, Screen: true})
+		if errors.As(err, new(readRefused)) {
+			return "", nil // the tab closed, and its reply is gone
+		}
 		if err != nil {
 			return "", err
 		}

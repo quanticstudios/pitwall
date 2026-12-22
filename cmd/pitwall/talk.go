@@ -442,6 +442,12 @@ func readFormattedJSON(pane, sessionName string, scrollback bool, lines int, for
 	return err
 }
 
+// readRefused is the daemon's answer that it has no such text, unlike an
+// error of the connection.
+type readRefused string
+
+func (e readRefused) Error() string { return string(e) }
+
 // readPane asks the daemon for r and waits for its ReadResult.
 func readPane(conn *cliConn, r proto.Read) (string, error) {
 	if err := conn.socket.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
@@ -460,7 +466,7 @@ func readPane(conn *cliConn, r proto.Read) (string, error) {
 			return "", errors.New(m.Message)
 		case proto.ReadResult:
 			if m.Err != "" {
-				return "", errors.New(m.Err)
+				return "", readRefused(m.Err)
 			}
 			return m.Text, nil
 		}

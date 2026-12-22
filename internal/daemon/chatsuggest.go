@@ -69,6 +69,7 @@ type suggestRun struct {
 	busy    func() bool   // the agent works again, or the chat closed
 	turn    func() string // the chat's newest finished turn now
 	guarded bool
+	wait    time.Duration // how long the run may take, 0 for suggestWait
 }
 
 // chatSuggest answers m with the next message the user may send, from a
@@ -164,7 +165,8 @@ type suggestCmd struct {
 // runSuggest runs cmd in run's folder and environment and returns the
 // answer it printed. It stops the process when run.busy turns true.
 func runSuggest(ctx context.Context, run suggestRun, cmd suggestCmd) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, suggestWait)
+	wait := cmp.Or(run.wait, suggestWait)
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	c := exec.CommandContext(ctx, cmd.name, cmd.args...)
 	c.Dir = run.dir
@@ -198,7 +200,7 @@ wait:
 	case stopped:
 		return "", errSuggestStopped
 	case ctx.Err() == context.DeadlineExceeded:
-		return "", errors.New("the agent took longer than " + suggestWait.String())
+		return "", errors.New("the agent took longer than " + wait.String())
 	case err != nil:
 		return "", errors.New(cmp.Or(lastLine(stderr.String()), err.Error()))
 	}

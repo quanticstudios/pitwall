@@ -2952,6 +2952,62 @@ open pull request, fleet mode or not. `pitwall wait --until done` and
 `wait --children --until done` keep waiting until the pull request merges
 or closes; `--until idle` returns at once.
 
+#### Fleet notes and claims
+
+`pitwall fleet notes` keeps a repository's known quirks, such as a flaky
+test or a tool that needs a flag, so each worker does not find them again:
+
+```sh
+pitwall fleet notes add "TestSlow fails under load; rerun it alone"
+pitwall fleet notes            # number, date and text; --json for a list
+pitwall fleet notes rm 2       # the other notes keep their numbers
+pitwall fleet notes clear
+```
+
+The first prompt of every lane worker, named agent, later stage and
+respawned worker carries the notes, after the contract and before the role
+brief and the task. A lane brief that starts with a skill, such as
+`/tdd fix the login`, keeps it first when there is no contract, so the agent
+still expands it. The block starts by saying that these are known quirks,
+not permission to ignore a failure, and that new ones go in the worker's
+final report. Without notes, prompts have no such block. A repository holds
+40 notes of one line, up to 300 characters each; control characters are
+dropped. On Windows, notes that would make the command line too long give
+way to a line that tells the worker to run `pitwall fleet notes`.
+
+Only you and the orchestrator write notes. In a tab that another tab
+started, `add`, `rm` and `clear` are refused and the worker is told to
+report the quirk in its final message. This stops accidents; it is not a
+security boundary.
+
+`pitwall fleet claim` hands out numbers that parallel branches must not
+share, such as a protocol level or a migration number. Each number goes to
+one caller, however many ask at once, and workers may claim:
+
+```sh
+pitwall fleet claim level --from 157 --ticket FEAT-12   # prints 157
+pitwall fleet claim level                               # prints 158
+pitwall fleet claim ls
+pitwall fleet claim release level 158                   # the next caller gets it
+```
+
+`--from` sets the first number of a new counter, which is 1 without it, and
+raises an existing counter that is below it, for when the main branch moved
+on. A ticket that asks again gets its number back, even one below `--from`;
+release it first to get a new one. If the file with the counters is damaged,
+the command fails and names it; pitwall never starts the numbers over.
+
+Notes and claims belong to the repository, so all its worktrees share them.
+They are files under `fleet/` in pitwall's state folder, outside git, and
+each machine has its own. A lane worker started on another host gets this
+machine's notes in its prompt, in place of that host's. If it is respawned
+there, the new agent gets that host's notes instead. A number it claims
+there comes from that host's counter, so claim it here and put it in the
+brief. An agent whose sandbox keeps pitwall's state folder read-only, such
+as Codex in `workspace-write`, can list notes and claims but cannot claim.
+Moving the repository to another folder starts it with no notes and no
+claims.
+
 #### Fleet plans
 
 An orchestrator agent can write its plan down, so pitwall can show tasks
@@ -3012,6 +3068,58 @@ stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
 worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
 
+#### Fleet retro
+
+When a run is over, `pitwall fleet retro` shows what it repeated. Run it in
+the orchestrator's pane, or name the tab with `--tab`:
+
+```sh
+pitwall fleet retro                      # facts, then proposals
+pitwall fleet retro --no-agent           # facts alone, no model call
+pitwall fleet retro --since 6h --preset Opus --out retro.txt
+```
+
+For each worker of the plan it prints the ticket, title, role, model,
+preset, the distinct commits whose checks failed, respawns, review rounds,
+time to the first pull request, how the pull request ended and the final
+report. A worker whose tab closed is listed too. pitwall keeps reports in
+memory, so after a daemon restart, or when a tab closed before its worker
+was done, the line reads **report gone** with the reason. Only for an agent
+without a hook that reports its final message (Cursor CLI, Amp, Aider) does
+the report hold the text its screen had when the tab closed. Tickets that no
+tab on this machine took, such as those of workers on another host, are
+named without facts. Below the workers it lists the
+[fleet notes](#fleet-notes-and-claims) of the orchestrator's repository that
+a report brought up again although they were there when the worker started. A
+note from a pitwall that saved only its date counts from the next day on. The
+check compares words, so read it as a hint.
+
+Then one headless agent reads those facts and proposes at most five
+changes, each with the tickets that showed it:
+
+- **code**: a change to the repository that removes the cause.
+- **rule**: a line for the brief every worker gets.
+- **note**: a fact worth knowing beforehand, with the
+  `pitwall fleet notes add` command that records it, quoted for your shell.
+  Text that no quoting makes safe, such as a backslash on Linux and macOS,
+  comes without a command.
+- **drop**: a note, rule or step that cost time and helped nobody.
+
+pitwall drops a proposal that names a ticket outside the run and says so.
+It applies nothing: no notes, skills, briefs or memory change until you or
+the orchestrator change them.
+
+The agent is the orchestrator's own, on its cheapest model, billed to its
+plan. `--preset` picks another one. It gets the facts and final reports,
+never a transcript, with secrets redacted and each report cut to 4,000
+characters. It runs in an empty folder. Claude Code runs with no tools.
+Codex runs in its read-only sandbox, without your `config.toml` and its MCP
+servers, and with its shell, web search, app, plugin, browser, computer and
+image generation tools off. It keeps a few others, such as `apply_patch` and
+`view_image`; in our test it could not read or write a file with them.
+pitwall cannot take the shell from other agents, so with an Antigravity
+orchestrator name a Claude Code or Codex preset.
+
 #### Named agents
 
 Named agents let a fleet cast workers by role instead of naming a preset on every
@@ -3039,8 +3147,9 @@ loaded skills and cast reason (`pinned`, `cast`, `auto`, `other-family`,
 sidebar hover card.
 
 The first prompt always puts parts in this order: skills first (so `agy` expands
-them at the start), then the `[fleet] contract`, then the agent file's body,
-then the task after `--`. Skills come from `[agents] skills` plus the agent's
+them at the start), then the `[fleet] contract`, then the repository's
+[fleet notes](#fleet-notes-and-claims), then the agent file's body, then the
+task after `--`. Skills come from `[agents] skills` plus the agent's
 own skills. Claude Code slashes the first skill and pastes the `SKILL.md` body
 of the rest, Codex pastes every `SKILL.md`, and `agy` slashes every skill.
 Before starting, pitwall blocks if a user-picked skill is missing for the chosen

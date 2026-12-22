@@ -290,7 +290,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		skillsLoaded, skillWarnings = pa.skills, pa.warnings
 	} else {
 		var err error
-		brief, err = s.Fleet.Brief(text)
+		brief, err = d.promptWithNotes(cmp.Or(workDir, e.dir), func(notes string) (string, error) { return s.Fleet.Brief(notes + text) })
 		if err != nil {
 			return err
 		}

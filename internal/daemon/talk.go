@@ -1363,8 +1363,11 @@ func (d *Daemon) read(m proto.Read) proto.ReadResult {
 			}
 		}
 	}
+	gone := p == nil && !ok && !m.Screen && d.replyGone(m.Pane)
 	d.mu.Unlock()
 	switch {
+	case gone:
+		r.Err = "the reply is gone: pitwall restarted after the agent's last turn, or the tab closed before the agent finished one"
 	case p == nil && (!ok || m.Screen):
 		r.Err = fmt.Sprintf("no pane %s", m.Pane)
 	case m.Screen:

@@ -125,6 +125,10 @@ func HooksFor(p model.Provider) bool {
 	return false
 }
 
+// ReportsFinal reports whether agent p's hooks carry the final message of a
+// turn (see LastMessage). Cursor's stop hook has none.
+func ReportsFinal(p model.Provider) bool { return HooksFor(p) && p != model.ProviderCursor }
+
 // Command is the program agent p runs as.
 func Command(p model.Provider) string {
 	switch p {
