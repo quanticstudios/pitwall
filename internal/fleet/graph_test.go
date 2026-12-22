@@ -758,6 +758,25 @@ func TestLaneIdleKinds(t *testing.T) {
 	}
 }
 
+// TestLocalLaneReadsDone: a local-only worker with commits and no pull request
+// is plain done, never unpushed, silent or stalled, whatever its last line.
+func TestLocalLaneReadsDone(t *testing.T) {
+	for _, status := range []model.ReportStatus{model.ReportDone, model.ReportProgress, ""} {
+		f := newFx()
+		f.tab("o", "", "/r", "main")
+		f.tab("w", "o", "/r", "eng-1-local")
+		f.st.Workspaces[1].Lane = model.Lane{Name: "small", Local: true}
+		f.act("w", model.StateCompleted)
+		f.st.Activities[0].ReportStatus = status
+		f.st.Stats["w"] = model.BranchStats{Ahead: 2, DefaultBranch: "main"}
+		now := t0.Add(time.Hour)
+		l := Build(Input{State: f.st, Now: now}).Lanes()[0]
+		if !l.Local || l.State != model.LaneDone || l.Idle != "" || l.Silent || l.Attention != AttentionNone || l.Stalled(now) {
+			t.Errorf("status %q: local=%v state=%q idle=%q silent=%v attention=%v stalled=%v", status, l.Local, l.State, l.Idle, l.Silent, l.Attention, l.Stalled(now))
+		}
+	}
+}
+
 func TestLaneSilentRuleCrossAndClear(t *testing.T) {
 	f := newFx()
 	f.tab("o", "", "/r", "main")

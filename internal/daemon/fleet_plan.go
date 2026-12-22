@@ -211,6 +211,11 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 		if l := d.taskLane(t.Workspace); l != nil && t.Outcome == nil {
 			t.Outcome, l.Outcome = l.Outcome, nil
 		}
+		// why: a start's --local must outlive its tab, and a plan can mark
+		// work already running; an open worker never goes back to pushing.
+		if w := d.workspace(t.Workspace); w != nil && w.Lane.Local != t.Local {
+			t.Local, w.Lane.Local = true, true
+		}
 	}
 	m := maps.Clone(d.st.Fleet)
 	if m == nil {
@@ -222,8 +227,19 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 	return nil
 }
 
-// fleetTaskStart fills in m's plan owner and, when it has none, its tab id
-// from its Task, and checks the task can start. replay is true when the
+// localTask reports whether a plan's local-only task belongs to tab ws.
+// Callers hold d.mu.
+func (d *Daemon) localTask(ws string) bool {
+	for _, p := range d.st.Fleet {
+		if slices.ContainsFunc(p.Tasks, func(t model.FleetTask) bool { return t.Local && t.Workspace == ws }) {
+			return true
+		}
+	}
+	return false
+}
+
+// fleetTaskStart fills in m's plan owner, Local for a local-only task and,
+// when it has none, its tab id from its Task, and checks the task can start. replay is true when the
 // binding resolves to an open tab. Callers hold d.mu.
 func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) {
 	if m.ParentTab == "" {
@@ -232,6 +248,9 @@ func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) 
 		}
 	}
 	p := d.st.Fleet[m.ParentTab]
+	if t := p.Task(m.Task); t != nil {
+		m.Local = m.Local || t.Local
+	}
 	if t := p.Task(m.Task); t != nil && t.Workspace != "" {
 		open := d.workspace(t.Workspace) != nil
 		if !open && d.recordedTabStart(t.Workspace) {

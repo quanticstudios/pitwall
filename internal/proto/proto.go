@@ -408,7 +408,14 @@ const Version = 18
 // Level 156 added model.FleetOutcome.Fixes, Rejected and Task (ENG-4024):
 // a task's review rounds, the approaches they ruled out and its first
 // prompt. An older peer shows none.
-const Level = 156
+//
+// Level 157 added NewWorkspace.Local, model.Lane.Local and
+// model.FleetTask.Local (LocalLevel).
+const Level = 157
+
+// LocalLevel added local-only workers. An older daemon would drop the flag
+// and tell the worker to push, so clients refuse to send it one.
+const LocalLevel = 157
 
 // AutomationLevel added TriggerAutomation.
 const AutomationLevel = 154
@@ -793,6 +800,9 @@ func Since(msg any) int {
 	case RemoteWorkers, Reparent:
 		return RemoteWorkerLevel
 	case NewWorkspace:
+		if m.Local {
+			return LocalLevel
+		}
 		if m.Agent != "" {
 			return NamedAgentsLevel
 		}
@@ -1103,6 +1113,9 @@ type NewWorkspace struct {
 	// LanePrograms maps a preset's agent command to the executable on the caller's PATH.
 	LaneContract string
 	LanePrograms map[string]string
+	// Local is model.Lane.Local. It needs Agent or Lane, whose prompt the
+	// daemon writes.
+	Local bool
 }
 
 type RenameWorkspace struct {

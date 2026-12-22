@@ -149,6 +149,7 @@ type Lane struct {
 	StageChain   string           // e.g. "designer ✓ → frontend ● → reviewer → qa"
 	Spec         string           // design spec path from an earlier stage, if any
 	Lane         string           // small, normal or big
+	Local        bool             `json:",omitempty"` // no push or pull request is coming
 	Start        time.Time
 	Timebox      time.Duration
 	Elapsed      time.Duration // to now, or to its last phase change once done
@@ -425,7 +426,7 @@ func worker(in Input, w model.Workspace, owner string, t *model.FleetTask) *Lane
 		Skills: slices.Clone(w.Lane.Skills), StageIndex: w.Lane.StageIndex,
 		CurrentStage: w.Lane.CurrentStage(),
 		StageChain:   w.Lane.StageChain(), Spec: w.Lane.SpecPath(), Lane: w.Lane.Name,
-		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox,
+		State: st.WorkerLaneState(w), Timebox: w.Lane.Timebox, Local: w.Lane.Local,
 	}
 	outcome := w.Lane.Outcome
 	if t != nil {
@@ -547,7 +548,7 @@ func queued(in Input, plan model.FleetPlan, owner string, t model.FleetTask) *La
 	}
 	l := &Lane{
 		ID: owner + "/" + t.ID, Owner: owner, Task: t.ID, Ticket: t.Ticket, Title: title, TitleFrom: titleFrom,
-		Onto: t.Onto, Queued: true, Lane: t.Lane,
+		Onto: t.Onto, Queued: true, Lane: t.Lane, Local: t.Local,
 		StateSince: t.QueuedAt,
 	}
 	if !l.StateSince.IsZero() && !now.IsZero() {
@@ -932,6 +933,9 @@ func laneIdle(st model.State, w model.Workspace, l *Lane, stats model.BranchStat
 	line := ""
 	if hasRep {
 		line = strings.TrimSpace(rep.Line)
+	}
+	if st.LocalDone(w, *act) {
+		return "", line
 	}
 	if act.ReportStatus == model.ReportDone {
 		if !stats.Pushed && stats.Ahead > 0 && l.Stage < StagePushed {

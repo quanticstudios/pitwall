@@ -1934,6 +1934,9 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 			return err
 		}
 	}
+	if m.Local && m.Agent == "" && m.Lane == "" && len(m.Cmd) > 0 {
+		return errors.New("a local-only worker starts with --as or --lane, so pitwall can write its prompt")
+	}
 	unlock, err := d.lockTabStart(ctx, m.ID)
 	if err != nil {
 		return err
@@ -2155,7 +2158,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 				nw.Lane = model.Lane{
 					Name: m.Lane, Agent: m.Agent, Driver: m.Driver, Model: sp.Model, Effort: sp.Effort,
 					Start: now, OrigStart: now, AttemptStart: now,
-					Timebox: m.Timebox, Nudge: m.Nudge, Route: route,
+					Timebox: m.Timebox, Nudge: m.Nudge, Route: route, Local: m.Local,
 				}
 				if namedAgent != nil {
 					nw.Lane.Effort = cmp.Or(sp.Effort, namedAgent.agent.Effort)

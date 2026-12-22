@@ -11,6 +11,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
@@ -34,6 +35,10 @@ func (d *Daemon) fleetOn() (config.Settings, bool) {
 	s := d.o.Fleet()
 	return s, s.Fleet.On
 }
+
+// localNudge replaces [fleet] nudge, which asks for a pull request, for a
+// local-only worker.
+const localNudge = "You are past this task's timebox. Commit what works on the branch, don't push or open a pull request, and list what is left."
 
 // note is a message to type at a pane's prompt once d.mu is free.
 type note struct {
@@ -74,7 +79,8 @@ func (d *Daemon) workerName(w model.Workspace, pane string) string {
 // checkFleet nudges each lane worker past its lane's timebox with no pull
 // request open or merged, once, and past twice the timebox tells its
 // parent tab, once. A worker that brought its lane's timebox from another
-// machine is checked with it whether fleet mode is on here or not.
+// machine is checked with it whether fleet mode is on here or not. A
+// local-only worker has no pull request to wait for, so finishing stops both.
 func (d *Daemon) checkFleet(now time.Time) {
 	s, on := d.fleetOn()
 	var notes []note
@@ -96,6 +102,13 @@ func (d *Daemon) checkFleet(now time.Time) {
 		if pr, ok := d.st.PRs[w.ID]; ok && pr.State != model.PRClosed {
 			continue
 		}
+		missing := "with no pull request open"
+		if l.Local {
+			if d.st.WorkerLaneState(*w) == model.LaneDone {
+				continue
+			}
+			nudge, missing = localNudge, "and has not finished"
+		}
 		age := now.Sub(start)
 		worker := d.agentPane(*w)
 		if age >= tb && !l.Nudged {
@@ -110,8 +123,8 @@ func (d *Daemon) checkFleet(now time.Time) {
 			d.changed()
 			if p := d.workspace(w.Parent); p != nil {
 				if to := d.agentPane(*p); to != "" {
-					notes = append(notes, note{to, fmt.Sprintf("pitwall: worker %s on the %s lane is past twice its %s timebox with no pull request open.",
-						d.workerName(*w, worker), w.Lane.Name, fmt.Sprintf("%gm", tb.Minutes())), model.FleetNudge})
+					notes = append(notes, note{to, fmt.Sprintf("pitwall: worker %s on the %s lane is past twice its %s timebox %s.",
+						d.workerName(*w, worker), w.Lane.Name, fmt.Sprintf("%gm", tb.Minutes()), missing), model.FleetNudge})
 				}
 			}
 		}
@@ -246,10 +259,11 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	guarded, secrets := slices.ContainsFunc(was.Env, guard.EnvOn), slices.ContainsFunc(was.Env, guard.SecretsOn)
 	var agentName, workDir, repoRoot, task string
 	targetStageIdx := -1
-	var hasNextStage bool
+	var hasNextStage, local bool
 	if w != nil {
 		task = d.originalTask(*w, was, contract)
 		secrets = secrets || s.GuardSecrets && w.Parent != ""
+		local = w.Lane.Local || d.localTask(w.ID) // a plan can mark a task whose tab closed
 		agentName = w.Lane.Agent
 		stageIdx := w.Lane.StageIndex
 		if !e.asked {
@@ -283,15 +297,19 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		cctx, cancel := context.WithTimeout(ctx, autoSendTimeout)
 		if checks, err := d.o.Failures(cctx, e.dir); err == nil && len(checks) > 0 {
 			failures = forge.FailuresPrompt(e.pr.Number, checks)
+			if local {
+				failures = forge.ForLocal(failures)
+			}
 		}
 		cancel()
 	}
-	text := respawnBrief(e.pr, stat, failures, screen, !hasNextStage)
+	push := !hasNextStage && !local
+	text := respawnBrief(e.pr, stat, failures, screen, push)
 	if e.asked {
-		text = askedBrief(stat, screen, !hasNextStage)
+		text = askedBrief(stat, screen, push)
 	}
 	if e.fix != nil {
-		text = e.fix.brief(task, stat, !hasNextStage, 100)
+		text = e.fix.brief(task, stat, push, 100)
 	}
 	var brief string
 	var cmd, env []string
@@ -318,7 +336,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			contract:     contract,
 			hasNextStage: hasNextStage,
 		}
-		nw := proto.NewWorkspace{LaneBrief: text, Guard: guarded || s.GuardWorkers, Env: profEnv}
+		nw := proto.NewWorkspace{LaneBrief: text, Guard: guarded || s.GuardWorkers, Env: profEnv, Local: local}
 		if secrets {
 			nw.Env = guard.WithSecrets(nw.Env)
 		}
@@ -329,7 +347,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		skillsLoaded, skillWarnings = pa.skills, pa.warnings
 	} else {
 		var err error
-		brief, err = d.promptWithNotes(cmp.Or(workDir, e.dir), func(notes string) (string, error) { return s.Fleet.Brief(notes + text) })
+		brief, err = d.promptWithNotes(cmp.Or(workDir, e.dir), func(notes string) (string, error) {
+			return s.Fleet.Brief(notes + control.LocalBrief(text, local))
+		})
 		if err != nil {
 			return err
 		}
@@ -344,7 +364,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	}
 
 	if over := windowsArgv(cmd) - argvLimit; e.fix != nil && argvLimit > 0 && over > 0 {
-		short := e.fix.fit(task, stat, !hasNextStage, windowsArgv([]string{text})-over)
+		short := e.fix.fit(task, stat, push, windowsArgv([]string{text})-over)
 		if short == "" {
 			return fmt.Errorf("the prompt is too long for a Windows command line by %d characters, even with its parts cut: shorten the fleet contract or the role's brief and skills", over)
 		}
@@ -485,7 +505,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			RouteReason: reason,
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
 			Timebox: timebox, Nudge: nudge, Escalated: escalated, EscalatedAt: escalatedAt,
-			Stages: stages, StageIndex: stageIdx, SignOff: signOff,
+			Stages: stages, StageIndex: stageIdx, SignOff: signOff, Local: l.Local || local,
 		}
 		if e.fix != nil {
 			out := d.fleetOutcome(*w)
@@ -616,7 +636,7 @@ func (d *Daemon) askStatus(ctx context.Context, m proto.AskStatus) error {
 }
 
 // shipVerb is how a respawn brief ends: push, or only commit when a later
-// stage follows and pushes.
+// stage follows and pushes, or when the work is local-only.
 func shipVerb(push bool) string {
 	if push {
 		return "push"
@@ -633,7 +653,8 @@ const (
 )
 
 // askedBrief is the brief of the agent the user put in place of another.
-// push is false for a stage that a later stage follows, which only commits.
+// push is false for a stage that a later stage follows, which only commits,
+// and for local-only work.
 func askedBrief(stat, screen string, push bool) string {
 	var b strings.Builder
 	b.WriteString(askedOpening + " Read what is done, finish the task and " + shipVerb(push) + ".\n")
@@ -647,7 +668,7 @@ func askedBrief(stat, screen string, push bool) string {
 }
 
 // respawnBrief is the brief of the agent that takes over a branch whose
-// checks kept failing. push is false for a stage that a later stage follows.
+// checks kept failing. push is as for askedBrief.
 func respawnBrief(pr model.PR, stat, failures, screen string, push bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, ciOpening+" pull request #%d failed again after that agent got its failures twice. Fix the branch and %s.\n", pr.Number, shipVerb(push))

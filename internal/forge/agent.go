@@ -243,6 +243,16 @@ func FailuresPrompt(number int, checks []FailedCheck) string {
 // tail ends every message to the agent.
 const tail = "\nFix these and push."
 
+// ForLocal is one of this package's prompts for a local-only worker, which
+// commits its fix and leaves the push to someone else.
+func ForLocal(prompt string) string {
+	body, ok := strings.CutSuffix(prompt, tail)
+	if !ok {
+		return prompt
+	}
+	return body + "\nFix these and commit on the branch. Don't push: this task is local-only."
+}
+
 // capped is body and tail in at most MaxPrompt bytes, body cut at its end
 // with a note when it has to be.
 func capped(body string) string {

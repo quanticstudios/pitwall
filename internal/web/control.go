@@ -731,6 +731,7 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 		Preset     string   `json:"preset"`
 		Model      string   `json:"model"`
 		Guard      bool     `json:"guard"`
+		Local      bool     `json:"local"`
 		ParentPane string   `json:"parentPane"`
 		StartID    string   `json:"startId"`
 		Down       bool     `json:"down"`
@@ -776,7 +777,7 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 	switch typ {
 	case "worktreeNew":
 		msg := proto.NewWorkspace{
-			Name: r.Name, ParentPane: r.ParentPane, Lane: r.Lane, Agent: r.Agent, Task: r.Task,
+			Name: r.Name, ParentPane: r.ParentPane, Lane: r.Lane, Agent: r.Agent, Task: r.Task, Local: r.Local,
 			DriverOverride: r.Driver, DriverReason: r.Reason, Routing: r.Routing,
 			FleetMeta: model.FleetMeta{Ticket: r.Ticket, Title: r.Title, Stack: r.Stack},
 		}
@@ -943,7 +944,7 @@ var driveFields = map[string][]string{
 	"tabNew":      {"pane", "session"},
 	"tabClose":    {"pane", "session"},
 	"setStatus":   {"pane", "session", "text", "state", "app", "progress", "message"},
-	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "agent", "cmd", "guard", "driver", "reason", "routing", "ticket", "title", "stack", "task"},
+	"worktreeNew": {"repo", "name", "session", "parentPane", "from", "branch", "pr", "preset", "lane", "agent", "cmd", "guard", "local", "driver", "reason", "routing", "ticket", "title", "stack", "task"},
 	"queueAdd":    {"session", "dir", "cmd", "preset", "model", "at", "every", "worktree"},
 	"queueList":   {"session"},
 	"queueDrop":   {"session", "task"},

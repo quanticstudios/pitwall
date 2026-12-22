@@ -27,6 +27,7 @@ type autoSend struct {
 	pr             model.PR
 	act            string
 	reviews        []string
+	local          bool // model.Lane.Local: fix and commit, someone else pushes
 }
 
 // autoSends chooses at most one send per branch. A pane holds at most one
@@ -43,7 +44,7 @@ func (d *Daemon) autoSends(answered map[string]bool, keys map[string]string, fai
 			slices.ContainsFunc(out, func(a autoSend) bool { return a.key == k }) {
 			continue
 		}
-		a := autoSend{key: k, dir: d.st.LivePath(w), pr: pr}
+		a := autoSend{key: k, dir: d.st.LivePath(w), pr: pr, local: w.Lane.Local}
 		sent := d.prs.sent[k]
 		if failures && pr.CI() == model.CheckFail && pr.Head != "" && !slices.Contains(sent, pr.Head) &&
 			!(fleetCap && w.Lane.Name != "" && len(sent) >= autoSendMax) {
@@ -134,6 +135,9 @@ func (d *Daemon) sendAgent(ctx context.Context, a autoSend) {
 	if a.act == "send_review" {
 		what = "review comments"
 		kind = model.FleetSend
+	}
+	if a.local {
+		text = forge.ForLocal(text)
 	}
 	m := proto.Send{Pane: a.pane, Text: text}
 	if _, err := d.enqueueFleetSend(m, "Sent "+what+" to ", true, 0, nil, false, model.FleetPitwall, kind, ""); err != nil {

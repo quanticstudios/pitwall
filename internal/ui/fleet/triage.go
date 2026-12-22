@@ -343,6 +343,8 @@ func StateLine(l *graph.Lane, r Row, g graph.Graph, delta time.Duration) (string
 		return "background shell " + mins, "its turn ended with a shell still running"
 	case stalled(l, delta):
 		return "stalled " + mins, box
+	case l.State == model.LaneDone && l.Local:
+		return "done, local only", box
 	case l.State == model.LaneDone:
 		return "done, no PR yet", box
 	case l.State == model.LaneIdle:

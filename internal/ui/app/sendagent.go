@@ -62,12 +62,15 @@ func (u *ui) startSend(st *model.State, ws *model.Workspace, act string) {
 	if invalidate == nil {
 		invalidate = func() {}
 	}
-	dir, number := st.LivePath(*ws), st.PRs[ws.ID].Number
+	dir, number, local := st.LivePath(*ws), st.PRs[ws.ID].Number, ws.Lane.Local
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), sendTimeout)
 		defer cancel()
 		res := agentSend{ws: ws.ID, act: act}
 		res.text, res.err = forge.SendPrompt(ctx, dir, number, act, fetchFailures, fetchReviews)
+		if local {
+			res.text = forge.ForLocal(res.text)
+		}
 		s.mu.Lock()
 		delete(s.busy, key)
 		s.done = append(s.done, res)

@@ -2961,7 +2961,8 @@ still with no such pull request, the tab that started it gets a line from
 pitwall. A closed pull request does not count. Each happens once per
 attempt: a respawned worker starts a new timebox, with its own nudge and
 line. A daemon restart keeps track of what was sent, and `timebox = 0`
-turns both off for that lane.
+turns both off for that lane. A [local-only](#local-only-work) worker gets
+a nudge that doesn't ask for a pull request, and nothing once it is done.
 
 With `send_failures_on_fail` or its older name `auto_send_failures` under
 `[git]` on and `escalate` not `off`, pitwall sends a lane worker's failed
@@ -3131,6 +3132,9 @@ checks that each named task exists and that the waits form no cycle, and
 the map shows what a queued task waits for. pitwall does not hold the
 launch back: the orchestrator decides when to start the next task.
 
+A row with `"local": true` is [local-only](#local-only-work): its worker is
+told not to push or open a pull request.
+
 A row can name a `stack`, a branch several tasks land on through one group
 pull request. While the orchestrator's tab is open, pitwall reuses the
 pull request lookup of a tab on the stack's branch in the same repository,
@@ -3140,6 +3144,35 @@ else by branch, in the orchestrator's repository. Closing the orchestrator
 stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
 worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
+
+#### Local-only work
+
+Use `--local` for work that stays on its branch, such as a stack you push
+yourself:
+
+```sh
+pitwall worktree new feat-12 --as engineer --local -- "Fix the login redirect."
+```
+
+The worker's first prompt says to commit on the branch and not to push or
+open a pull request, even where another instruction says to. Each later
+stage and each respawn gets the same line, also after a daemon restart.
+Your brief and your `[fleet] contract` still go in as you wrote them.
+
+`--local` needs `--as` or `--lane`, since pitwall doesn't write the prompt of
+a command you pass yourself. A plan row with `"local": true` does the same
+for the worker started with its `--ticket`. Setting it on a running task
+covers that worker's later stages and respawns, not the prompt it already
+has. Once a task's worker is local-only it stays so while its tab is open,
+even if a later `fleet set` leaves the field out.
+
+A local-only worker that ends its turn with commits, or with `DONE`, reads
+as done. The fleet view shows **done, local only** and doesn't list it as
+unpushed, silent or missing a pull request. In a chain, each stage before
+the last still needs `DONE` to hand off.
+
+`--local` changes the prompt and how the finished worker reads. It blocks
+nothing. Add `--guard` to deny pushes and merges.
 
 #### Fix rounds
 
@@ -3410,7 +3443,7 @@ Each stage's first prompt tells it whether a later stage follows: stages with a
 next stage are told to commit on the branch without pushing or opening a pull
 request, while the last stage (or a named-agent worker with no next stage) is
 told to push the branch and open the pull request unless its brief says
-otherwise. When a stage hands off, pitwall keeps the replaced pane's last reply
+otherwise. With [`--local`](#local-only-work) no stage is told to push. When a stage hands off, pitwall keeps the replaced pane's last reply
 for `pitwall read @<pane-id>` until the daemon restarts or closed-tab history
 evicts it, and `pitwall wait --children` lists each finished stage's pane id on
 the worker's line (for example `(engineer @<id>, reviewer @<id>)`) so an

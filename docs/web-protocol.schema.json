@@ -5961,6 +5961,10 @@
           "type": "boolean",
           "description": "Run the agent under the guard, as --guard. Refused when the agent's hooks cannot deny."
         },
+        "local": {
+          "type": "boolean",
+          "description": "Tell the worker, its later stages and respawns to commit on the branch and not to push or open a pull request, as --local. Requires agent or lane."
+        },
         "driver": {
           "type": "string",
           "description": "A preset name. Requires lane and reason."
@@ -6539,6 +6543,9 @@
         },
         "QueuedAt": {
           "type": "string"
+        },
+        "Local": {
+          "type": "boolean"
         },
         "WaitsFor": {
           "type": "array",
