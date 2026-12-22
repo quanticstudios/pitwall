@@ -34,6 +34,7 @@ type mergeGate struct {
 	asked   int       // fresh checks for this polled answer
 	next    time.Time // zero: not before the polled answer changes
 	busy    bool      // a fresh check or merge runs
+	merging bool      // gh pr merge runs, past every check
 }
 
 // setMergeWhenGreen turns tab m.WorkspaceID's switch on or off. The caller
@@ -66,7 +67,7 @@ func (d *Daemon) setMergeWhenGreen(m proto.MergeWhenGreen) error {
 		return errors.New("merge when green: GitHub has not said where the pull request merges; try again in a minute")
 	}
 	log.Printf("tab %s: merge when green on for #%d into %s", w.ID, pr.Number, pr.Base)
-	w.AutoMerge = model.AutoMerge{On: true, Repo: urlRepo(pr.URL), Number: pr.Number, Branch: w.Branch, Base: pr.Base, Why: "waiting for the next check"}
+	w.AutoMerge = model.AutoMerge{On: true, Repo: urlRepo(pr.URL), Number: pr.Number, Branch: w.Branch, Base: pr.Base, Why: waitsNext}
 	if g := d.prs.gates[w.ID]; g != nil {
 		g.asked = 0
 	}
@@ -187,6 +188,9 @@ func (d *Daemon) mergeGreens(ctx context.Context, now time.Time) {
 			if ready && d.githubPaused(now) {
 				w.AutoMerge.Why, ready = rateLimited, false
 			}
+			if why := mergeHold(*w); why != "" && w.AutoMerge.On {
+				w.AutoMerge.Why, ready, g.asked = why, false, 0
+			}
 		}
 		if ready {
 			if g.updated != seen.updated || g.method != s.MergeMethod || g.bypass != s.MergeBypassApproval || !reflect.DeepEqual(g.pr, *seen.pr) {
@@ -207,6 +211,43 @@ func (d *Daemon) mergeGreens(ctx context.Context, now time.Time) {
 		}
 	}
 	if changed {
+		d.changed()
+	}
+}
+
+const (
+	sentBack  = "a review sent this back; waits for a review to pass"
+	waitsNext = "waiting for the next check"
+)
+
+// mergeHold is why nothing may merge from tab w now, whatever its last
+// commit: a review sent the work back, or a stage still runs. "" when it may.
+func mergeHold(w model.Workspace) string {
+	switch {
+	case w.AutoMerge.Hold:
+		return sentBack
+	case w.Lane.StageIndex < len(w.Lane.Stages):
+		return "waits for the " + w.Lane.CurrentStage() + " stage to finish"
+	}
+	return ""
+}
+
+// holdMerge stops tab w's Merge when green, if it is on, after a review sent
+// the work back, and releaseMerge lets it go on after one passed. Callers
+// hold d.mu.
+func (d *Daemon) holdMerge(w *model.Workspace) {
+	if w.AutoMerge.On {
+		w.AutoMerge.Hold, w.AutoMerge.Why = true, sentBack
+		d.changed()
+	}
+}
+
+func (d *Daemon) releaseMerge(w *model.Workspace) {
+	if w.AutoMerge.Hold {
+		w.AutoMerge.Hold, w.AutoMerge.Why = false, waitsNext
+		if g := d.prs.gates[w.ID]; g != nil {
+			g.asked = 0
+		}
 		d.changed()
 	}
 }
@@ -237,7 +278,7 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 	defer func() {
 		d.mu.Lock()
 		if g := d.prs.gates[id]; g != nil {
-			g.busy = false
+			g.busy, g.merging = false, false
 		}
 		d.mu.Unlock()
 	}()
@@ -296,8 +337,8 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 		d.mu.Unlock()
 		return
 	}
-	// Off, closed, moved or handing over since the check began: no merge.
-	if ctx.Err() != nil || d.closing || d.frozen || w == nil || w.AutoMerge != am || w.Branch != am.Branch {
+	// Off, closed, moved, held or handing over since the check began: no merge.
+	if ctx.Err() != nil || d.closing || d.frozen || w == nil || w.AutoMerge != am || w.Branch != am.Branch || mergeHold(*w) != "" {
 		d.mu.Unlock()
 		return
 	}
@@ -316,14 +357,22 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 	// not try the same commit again.
 	saveErr := d.saveState(false)
 	d.mu.Lock()
-	// Asked again: the user may have turned it off, or closed the tab, meanwhile.
+	// Asked again: the user may have turned it off or closed the tab, or a fix
+	// round may have started, meanwhile.
 	w = d.workspace(id)
-	merge := saveErr == nil && !d.closing && !d.frozen && w != nil && w.AutoMerge == tried && w.Branch == am.Branch
-	switch {
-	case saveErr != nil:
+	merge := saveErr == nil && !d.closing && !d.frozen && w != nil && w.AutoMerge == tried && w.Branch == am.Branch && mergeHold(*w) == ""
+	if saveErr != nil {
 		settle(tried, model.AutoMerge{Why: "pitwall could not save its state, so it did not merge"})
-	case !merge:
-		settle(tried, am) // nothing was tried
+	}
+	if g := d.prs.gates[id]; g != nil {
+		g.merging = merge
+	}
+	if !merge && w != nil && w.AutoMerge.Tried == tried.Tried { // nothing was tried, but a hold set meanwhile stays
+		w.AutoMerge.Tried = am.Tried
+		if w.AutoMerge.Why == tried.Why {
+			w.AutoMerge.Why = am.Why
+		}
+		d.changed()
 	}
 	d.mu.Unlock()
 	if !merge {

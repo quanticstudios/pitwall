@@ -894,6 +894,8 @@ It merges when all of this holds for the last commit:
   requested changes.
 - Review threads are resolved, when the base branch requires that.
 - GitHub says the base branch's rules allow the merge.
+- No review in the tab sent the work back since, and no stage of its chain
+  still has to run.
 
 When pitwall cannot read one of these, it waits. It waits too for a base
 branch with a merge queue, and for a pull request with more than 100
@@ -919,10 +921,23 @@ Turning it on again is a new try. It also turns off when the pull request
 closes, its base branch changes, or the tab moves to another branch.
 **Clear merge alert** in the same menu removes the mark and the reason.
 
-A respawn or a [fix round](#fix-rounds) in an open tab leaves the switch as
-it is. It does not pause it either: if the checks pass before the new agent
-pushes, the old commit is merged, so turn it off first when that commit must
-not land. A fix round that opens a closed tab again leaves it off, and the
+Nothing merges after a review sent the work back. The start of a
+[fix round](#fix-rounds) with `pitwall fleet fix`, or a `FIX` verdict from a
+reviewer [stage](#stages) in the tab, holds the switch: it stays on, and the
+tab says "a review sent this back; waits for a review to pass". A new push does
+not end the hold, and neither does a daemon restart or a review without a
+readable verdict. Two things do: a reviewer stage in the same tab that ends with
+`SHIP` and `DONE`, or you turning the switch off and on again. A worker without
+a reviewer stage needs the second. A review counts only while the switch is on,
+so turning it on later starts without a hold. `pitwall fleet fix` is refused
+while pitwall is merging that pull request.
+
+In a chain of stages the switch also waits until the last one has ended with
+`DONE`. If a stage is stuck, turning the switch off and on does not help: merge
+the pull request by hand.
+
+A respawn or a fix round in an open tab leaves the switch on or off, as it
+was. A fix round that opens a closed tab again leaves it off, and the
 row says so when it was on. A [local-only](#local-only-work) worker has no
 pull request, so its switch cannot be turned on until someone opens one for
 its branch.

@@ -84,6 +84,11 @@ type AutoMerge struct {
 	// them. A commit is saved here before its merge runs, so none is tried
 	// twice.
 	Tried string
+	// Hold is set once a review sent the work back, and nothing merges while
+	// it is: pitwall fleet fix started a round, or a reviewer stage said FIX.
+	// A push does not clear it, only a reviewer stage's SHIP, or the user
+	// turning the switch off and on.
+	Hold bool
 	// Why is what it waits for while On, and while off why pitwall turned it
 	// off, "" when the user did or the pull request merged.
 	Why string

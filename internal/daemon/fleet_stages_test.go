@@ -58,9 +58,9 @@ func stageSettings() config.Settings {
 	}
 }
 
-func newStageDaemon(t *testing.T, s *config.Settings, clis map[string]bool, senv skills.Env) (*Daemon, *fakes, string) {
+func newStageDaemon(t *testing.T, s *config.Settings, clis map[string]bool, senv skills.Env, edit ...func(*Options)) (*Daemon, *fakes, string) {
 	t.Helper()
-	d, f, repo := newCastDaemon(t, s, clis, senv)
+	d, f, repo := newCastDaemon(t, s, clis, senv, edit...)
 	d.o.Derive = agent.Derive
 	d.o.SessionID = agent.SessionID
 	return d, f, repo
@@ -547,13 +547,13 @@ func TestStageReviewerFamilyMatchesFrontendAuthor(t *testing.T) {
 	}
 }
 
-func newDaemonFromSavedState(t *testing.T, statePath string, s *config.Settings, clis map[string]bool, senv skills.Env) *Daemon {
+func newDaemonFromSavedState(t *testing.T, statePath string, s *config.Settings, clis map[string]bool, senv skills.Env, edit ...func(*Options)) *Daemon {
 	t.Helper()
 	st, err := store.Open(statePath)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
-	f := &fakes{saved: st}
+	f := &fakes{saved: st, statsCalls: map[string]int{}}
 	o := f.options()
 	o.Derive = agent.Derive
 	o.SessionID = agent.SessionID
@@ -575,6 +575,9 @@ func newDaemonFromSavedState(t *testing.T, statePath string, s *config.Settings,
 			return "", "", err
 		}
 		return dir, name, nil
+	}
+	for _, f := range edit {
+		f(&o)
 	}
 	d, err := NewWith(o)
 	if err != nil {

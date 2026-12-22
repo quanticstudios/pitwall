@@ -118,6 +118,22 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 		return nil
 	}
 	w := d.workspace(p.WorkspaceID)
+	parsedStatus, line, _ := parseReport(reply)
+	if status == "" {
+		status = parsedStatus
+	}
+	if w != nil && w.Lane.Agent == "reviewer" && d.agentPane(*w) == p.ID {
+		// Ahead of the returns below: a FIX counts without DONE, and so does
+		// the verdict of a reviewer asked again after its chain ended.
+		switch fleet.ParseReviewVerdict(reply) {
+		case "FIX":
+			d.holdMerge(w)
+		case "SHIP":
+			if status == model.ReportDone && w.Lane.PendingAdvance == nil && !d.stageAdvancing[w.ID] {
+				d.releaseMerge(w)
+			}
+		}
+	}
 	if w == nil || len(w.Lane.Stages) == 0 || w.Lane.StageIndex < 0 || w.Lane.StageIndex >= len(w.Lane.Stages) {
 		return nil
 	}
@@ -126,10 +142,6 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 	}
 	if d.agentPane(*w) != p.ID {
 		return nil
-	}
-	parsedStatus, line, _ := parseReport(reply)
-	if status == "" {
-		status = parsedStatus
 	}
 	if status != model.ReportDone {
 		return nil

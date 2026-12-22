@@ -20,7 +20,7 @@ import (
 // fleetDaemon has a parent tab "p" with pane "pa" and its worker "w",
 // pane "wa", on the small lane since start, both with Claude Code at its
 // prompt. s is what Options.Fleet returns.
-func fleetDaemon(t *testing.T, start time.Time, s *config.Settings) (*Daemon, *fakes) {
+func fleetDaemon(t *testing.T, start time.Time, s *config.Settings, edit ...func(*Options)) (*Daemon, *fakes) {
 	t.Helper()
 	tab := func(id, pane string) []model.Tab {
 		return []model.Tab{{ID: id + "t", Layout: &layout.Node{Pane: pane}}}
@@ -38,6 +38,9 @@ func fleetDaemon(t *testing.T, start time.Time, s *config.Settings) (*Daemon, *f
 	o := f.options()
 	o.Derive = agent.Derive
 	o.Fleet = func() config.Settings { return *s }
+	for _, f := range edit {
+		f(&o)
+	}
 	d, err := NewWith(o)
 	if err != nil {
 		t.Fatal(err)

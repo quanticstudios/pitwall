@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -56,6 +57,9 @@ type greenHub struct {
 	onMerge  func()
 	branch   string
 	calls    []string
+	tab      string
+	onRead   func() // before the fresh check answers; behind sets these two
+	onSave   func()
 }
 
 func newGreenHub(t *testing.T, config string) *greenHub {
@@ -64,7 +68,7 @@ func newGreenHub(t *testing.T, config string) *greenHub {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	must(t, os.MkdirAll(filepath.Join(dir, "pitwall"), 0o755))
 	must(t, os.WriteFile(filepath.Join(dir, "pitwall", "config.toml"), []byte(config), 0o600))
-	h := &greenHub{t: t, f: &fakes{statsCalls: map[string]int{}}, now: time.Now(), branch: "fix", can: "pull_requests_only", pr: &model.PR{
+	h := &greenHub{t: t, tab: "w", f: &fakes{statsCalls: map[string]int{}}, now: time.Now(), branch: "fix", can: "pull_requests_only", pr: &model.PR{
 		Number: 9, State: model.PROpen, Head: "aaaaaaaaaa", Base: "main", URL: "https://github.com/o/r/pull/9", Review: model.ReviewApproved,
 		Checks: []model.Check{{Name: "ci", State: model.CheckPass}}}}
 	h.d = newDaemon(t, h.options())
@@ -124,12 +128,12 @@ func (h *greenHub) tick(after time.Duration) model.AutoMerge {
 func (h *greenHub) auto() model.AutoMerge {
 	h.d.mu.Lock()
 	defer h.d.mu.Unlock()
-	return h.d.workspace("w").AutoMerge
+	return h.d.workspace(h.tab).AutoMerge
 }
 
 func (h *greenHub) set(on bool) {
 	h.t.Helper()
-	if err := h.d.setMergeWhenGreen(proto.MergeWhenGreen{WorkspaceID: "w", On: on}); err != nil {
+	if err := h.d.setMergeWhenGreen(proto.MergeWhenGreen{WorkspaceID: h.tab, On: on}); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -812,14 +816,16 @@ func TestMergeWhenGreenReopened(t *testing.T) {
 }
 
 // TestMergeWhenGreenFixRound: a fix round never turns the switch on. It keeps
-// it in an open tab, and in a closed one says that it is off.
+// it, held, in an open tab, and in a closed one says that it is off.
 func TestMergeWhenGreenFixRound(t *testing.T) {
 	on := model.AutoMerge{On: true, Repo: "o/r", Number: 9, Branch: "fix-login", Base: "main", Tried: "aaaaaaaaaa"}
+	held := on
+	held.Hold, held.Why = true, sentBack
 	for _, c := range []struct {
 		closed    bool
 		was, want model.AutoMerge
 	}{
-		{false, on, on},
+		{false, on, held},
 		{false, model.AutoMerge{}, model.AutoMerge{}},
 		{true, on, model.AutoMerge{Why: "the tab was closed"}},
 		{true, model.AutoMerge{}, model.AutoMerge{}},
@@ -836,6 +842,215 @@ func TestMergeWhenGreenFixRound(t *testing.T) {
 		if got := st.Workspace(tab).AutoMerge; got != c.want {
 			t.Errorf("closed %v, was %+v: %+v, want %+v", c.closed, c.was, got, c.want)
 		}
+	}
+}
+
+// behind is an edit that puts a daemon behind h's fake GitHub from its start.
+func (h *greenHub) behind(o *Options) {
+	g := h.options()
+	save := o.Save
+	o.PR, o.Branch = g.PR, g.Branch
+	o.GH = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] != "pr" && h.onRead != nil {
+			h.onRead()
+		}
+		return g.GH(ctx, dir, args...)
+	}
+	o.Save = func(s model.State) error {
+		if h.onSave != nil {
+			h.onSave()
+		}
+		return save(s)
+	}
+}
+
+// wantWhy ticks past the poll twice, and wants the switch on and no gh call.
+func (h *greenHub) wantWhy(when, why string) {
+	h.t.Helper()
+	for range 2 {
+		if am := h.tick(next); !am.On || am.Why != why {
+			h.t.Fatalf("%s: %+v, want %q", when, am, why)
+		}
+	}
+	h.want()
+}
+
+// fixHub is a hub whose tab is fixDaemon's worker.
+func fixHub(t *testing.T) *greenHub {
+	h := newGreenHub(t, "")
+	h.branch = "fix-login"
+	h.d, _, _ = fixDaemon(t, h.behind)
+	return h
+}
+
+// TestMergeWhenGreenHeld: once a fix round started, nothing merges, not even a
+// new commit, also after a restart. Turning the switch off and on ends that.
+func TestMergeWhenGreenHeld(t *testing.T) {
+	h := fixHub(t)
+	h.pr.Checks[0].State = model.CheckPending
+	h.tick(0)
+	h.set(true)
+	fix(t, h.d, web.FleetFix{Target: "DEMO-1", Review: "r"})
+	if am := h.auto(); !am.Hold || am.Why != sentBack {
+		t.Fatalf("as the round starts: %+v", am)
+	}
+	h.pr.Checks = []model.Check{{Name: "ci", State: model.CheckPass}}
+	h.wantWhy("before the push", sentBack)
+	h.pr.Head = "bbbbbbbbbb"
+	h.wantWhy("after the push", sentBack)
+
+	path := filepath.Join(t.TempDir(), "state.json")
+	must(t, store.Save(path, snapshot(h.d)))
+	o := h.options()
+	o.Load = func() (model.State, error) { return store.Load(path) }
+	h.d = newDaemon(t, o)
+	h.wantWhy("after a restart", sentBack)
+	h.set(true) // on already, so not a new start
+	h.wantWhy("turned on while on", sentBack)
+	h.set(false)
+	h.set(true)
+	if am := h.tick(next); am != (model.AutoMerge{}) {
+		t.Fatalf("turned off and on: %+v", am)
+	}
+	h.want("read", strings.ReplaceAll(mergeA, "aaaaaaaaaa", "bbbbbbbbbb"))
+}
+
+// TestMergeWhenGreenFixMeanwhile: a fix round that starts during the fresh
+// check, or while the daemon saves before the merge, stops it, and the commit
+// does not count as tried. Once gh merges, the round is refused.
+func TestMergeWhenGreenFixMeanwhile(t *testing.T) {
+	for _, at := range []string{"check", "save", "merge"} {
+		t.Run(at, func(t *testing.T) {
+			h := fixHub(t)
+			h.tick(0)
+			h.set(true)
+			var fixErr error
+			started := false
+			start := func() {
+				if !started {
+					started = true
+					_, _, fixErr = h.d.fixFleet(context.Background(), web.FleetFix{Target: "DEMO-1", Review: "r"})
+				}
+			}
+			switch at {
+			case "check":
+				h.onRead = start
+				h.onSave = func() { t.Error("saved the commit as tried") }
+			case "save":
+				h.onSave = start
+			case "merge":
+				h.onMerge = start
+			}
+			h.tick(time.Second)
+			h.onSave = nil
+			if !started {
+				t.Fatal("the fix round never ran")
+			}
+			if at == "merge" {
+				if fixErr == nil || !strings.Contains(fixErr.Error(), "is merging") {
+					t.Fatalf("a round during the merge: %v", fixErr)
+				}
+				h.want("read", mergeA)
+				return
+			}
+			must(t, fixErr)
+			h.want("read")
+			if am := h.auto(); !am.On || !am.Hold || am.Tried != "" || am.Why != sentBack {
+				t.Fatalf("after the stopped merge: %+v", am)
+			}
+			h.wantWhy("the next ticks", sentBack)
+		})
+	}
+}
+
+// stageHub is a hub whose tab is a worker started as role. The returned
+// function ends its running stage's turn with reply, and waits for stage.
+func stageHub(t *testing.T, role string) (h *greenHub, turn func(reply string, stage int), restart func()) {
+	t.Helper()
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	clis := map[string]bool{"claude": true, "codex": true, "agy": true}
+	h = newGreenHub(t, "")
+	h.tab, h.branch = "00000000000000aa", "chain"
+	d, _, repo := newStageDaemon(t, &s, clis, senv, h.behind)
+	h.d = d
+	must(t, d.newWorkspace(t.Context(), proto.NewWorkspace{ID: h.tab, Root: repo, ParentPane: "po", Name: "chain", Agent: role, LaneBrief: "Add cache."}))
+	turn = func(reply string, stage int) {
+		t.Helper()
+		w, _ := workspaceByName(snapshot(h.d), "chain")
+		prov := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+		sendStopHook(t, h.d, h.d.agentPane(w), prov, reply)
+		waitWorkspaceStage(t, h.d, "chain", stage)
+	}
+	restart = func() {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "state.json")
+		must(t, store.Save(path, snapshot(h.d)))
+		h.d = newDaemonFromSavedState(t, path, &s, clis, senv, h.behind)
+	}
+	h.tick(0)
+	h.set(true)
+	return h, turn, restart
+}
+
+// TestMergeWhenGreenStages: the switch waits for each stage of a chain, and
+// after a reviewer's FIX for its SHIP, whatever gets pushed in between.
+func TestMergeWhenGreenStages(t *testing.T) {
+	h, turn, restart := stageHub(t, "engineer")
+	h.wantWhy("the first stage", "waits for the engineer stage to finish")
+	turn("Added cache.\nDONE", 1)
+	h.wantWhy("the review", "waits for the reviewer stage to finish")
+	turn("FIX: 1 finding\n- cache.go:42: missing mutex\nDONE", 0)
+	h.wantWhy("after FIX", sentBack)
+	h.pr.Head = "bbbbbbbbbb"
+	h.wantWhy("after a push", sentBack)
+
+	first := h.d
+	restart()
+	h.wantWhy("after a restart", sentBack)
+	h.set(false)
+	h.set(true)
+	h.wantWhy("off and on in a running chain", "waits for the engineer stage to finish")
+	h.d = first
+
+	turn("Added mutex. SHIP it.\nDONE", 1)
+	h.wantWhy("the second review", sentBack)
+	turn("SHIP: looks right.\nDONE", 2)
+	if am := h.tick(next); am != (model.AutoMerge{}) {
+		t.Fatalf("after SHIP: %+v", am)
+	}
+	h.want("read", strings.ReplaceAll(mergeA, "aaaaaaaaaa", "bbbbbbbbbb"))
+}
+
+// TestMergeWhenGreenNoVerdict: a reviewer that ends without a readable
+// verdict finishes its chain and clears no hold. Asked again, its SHIP does.
+func TestMergeWhenGreenNoVerdict(t *testing.T) {
+	h, turn, _ := stageHub(t, "engineer")
+	turn("Added cache.\nDONE", 1)
+	turn("FIX: 1 finding\nDONE", 0)
+	turn("Added mutex.\nDONE", 1)
+	turn("Looks fine to me, I would SHIP this.\nDONE", 2)
+	h.wantWhy("no verdict", sentBack)
+	turn("SHIP", 2)
+	h.wantWhy("SHIP in a turn that did not end with DONE", sentBack)
+	turn("SHIP\nDONE", 2)
+	if am := h.tick(next); am != (model.AutoMerge{}) {
+		t.Fatalf("after SHIP: %+v", am)
+	}
+	h.want("read", mergeA)
+}
+
+// TestMergeWhenGreenReviewerAlone: a FIX with no author stage to go back to
+// ends the chain and holds the merge, and one without DONE holds it too.
+func TestMergeWhenGreenReviewerAlone(t *testing.T) {
+	for reply, stage := range map[string]int{"FIX: 1 finding\nDONE": 1, "FIX: 1 finding": 0} {
+		h, turn, _ := stageHub(t, "reviewer")
+		turn(reply, stage)
+		if am := h.auto(); !am.Hold {
+			t.Errorf("%q: %+v", reply, am)
+		}
+		h.pr.Head = "bbbbbbbbbb"
+		h.wantWhy(reply, sentBack)
 	}
 }
 

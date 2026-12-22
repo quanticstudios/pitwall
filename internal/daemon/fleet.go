@@ -383,6 +383,10 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	}
 
 	d.mu.Lock()
+	if g := d.prs.gates[e.ws]; e.fix != nil && g != nil && g.merging {
+		d.mu.Unlock()
+		return chatError{"busy", "Merge when green is merging the worker's pull request right now: look at how that ends first"}
+	}
 	ti := 0
 	if closed != nil {
 		if e.ws, err = d.placeClosed(*closed, at); err != nil {
@@ -511,6 +515,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			d.storeFleetOutcome(w, out)
 			d.fleetAttempt(w, nil, now) // a review round, not a CI respawn
 			e.fix.tab, e.fix.pane = w.ID, id
+			d.holdMerge(w)
 		} else {
 			d.fleetAttempt(w, &l, now)
 		}
