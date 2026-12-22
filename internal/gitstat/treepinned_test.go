@@ -2,11 +2,13 @@ package gitstat
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -329,8 +331,9 @@ func TestReadTreeStatePinnedRawSame(t *testing.T) {
 	}
 }
 
-// TestStillAtGrown: a file appended to, or rewritten in place, after its
-// stat is not still at that stat, though it is the same file.
+// TestStillAtGrown: a file appended to, rewritten in place with its size
+// and mtime put back, or given a new mtime, after it was opened is not
+// still at its stat, though it is the same file.
 func TestStillAtGrown(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "a.txt")
@@ -340,20 +343,38 @@ func TestStillAtGrown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	st, _ := root.Lstat("a.txt")
-	if !stillAt(root, "a.txt", st) {
+	open := func() (*os.File, fs.FileInfo, time.Time) {
+		f, err := root.Open("a.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		st, _ := f.Stat()
+		return f, st, changeTime(f, st)
+	}
+	f, st, before := open()
+	if !stillAt(root, "a.txt", f, st, before) {
 		t.Fatal("an untouched file moved")
 	}
-	f, _ := os.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString("two\n")
-	f.Close()
-	if stillAt(root, "a.txt", st) {
+	w, _ := os.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0)
+	w.WriteString("two\n")
+	w.Close()
+	if stillAt(root, "a.txt", f, st, before) {
 		t.Fatal("a grown file is still at its old stat")
 	}
-	st, _ = root.Lstat("a.txt")
+	f, st, before = open()
+	time.Sleep(10 * time.Millisecond) // a ctime apart from before's
+	w, _ = os.OpenFile(name, os.O_WRONLY, 0)
+	w.WriteString("ONE\n")
+	w.Close()
+	os.Chtimes(name, st.ModTime(), st.ModTime())
+	if stillAt(root, "a.txt", f, st, before) {
+		t.Fatal("a file rewritten with its size and mtime put back is still at its old stat")
+	}
+	f, st, before = open()
 	later := time.Now().Add(time.Hour)
 	os.Chtimes(name, later, later)
-	if stillAt(root, "a.txt", st) {
+	if stillAt(root, "a.txt", f, st, before) {
 		t.Fatal("a file with a new mtime is still at its old stat")
 	}
 }
@@ -407,5 +428,66 @@ func TestReadTreeStatePinnedGitlinks(t *testing.T) {
 	}
 	if got := readPinned(t, root); !slices.Equal(got, want) {
 		t.Fatalf("changed %q, want %q", got, want)
+	}
+}
+
+// TestReadTreeStatePinnedParentSwapped: a tracked folder moved aside and
+// replaced by a link to it just before the reader opens it reads as
+// changed, as git status reads it after the swap, never as the clean file
+// the link reaches.
+func TestReadTreeStatePinnedParentSwapped(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	os.Mkdir(filepath.Join(root, "dir"), 0o755)
+	a := filepath.Join(root, "dir", "a.txt")
+	os.WriteFile(a, []byte("a\n"), 0o644)
+	old := time.Now().Add(-time.Hour) // not racy: the stat shortcut applies
+	os.Chtimes(a, old, old)
+	mustPlain(t, root, "add", ".")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	if got := readPinned(t, root); len(got) != 0 {
+		t.Fatalf("a clean tree reads as %q", got)
+	}
+	var swapped error
+	once := sync.Once{}
+	beforeOpenDir = func(part string) {
+		if part != "dir" {
+			return
+		}
+		once.Do(func() {
+			swapped = os.Rename(filepath.Join(root, "dir"), filepath.Join(root, "moved"))
+			if swapped == nil {
+				swapped = os.Symlink("moved", filepath.Join(root, "dir"))
+			}
+		})
+	}
+	t.Cleanup(func() { beforeOpenDir = func(string) {} })
+	got := readPinned(t, root)
+	if swapped != nil {
+		t.Skip(swapped)
+	}
+	if !slices.Contains(got, "dir/a.txt") {
+		t.Fatalf("changed %q, want dir/a.txt", got)
+	}
+}
+
+// TestStillAtUnknownCtime: a file whose ctime the reader could not read
+// is not still at its stat: the reader cannot prove it unchanged.
+func TestStillAtUnknownCtime(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	f, err := root.Open("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	if stillAt(root, "a.txt", f, st, time.Time{}) {
+		t.Fatal("an unknown ctime reads as unchanged")
 	}
 }

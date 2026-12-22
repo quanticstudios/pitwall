@@ -1,11 +1,13 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package gitstat
 
 import (
 	"io/fs"
+	"os"
 	"time"
 )
 
-// changeTime is unknown here: every file is hashed.
-func changeTime(fs.FileInfo) (time.Time, bool) { return time.Time{}, false }
+// changeTime is unknown here, zero: every file is hashed, and none read
+// is proved unchanged, so each counts as changed.
+func changeTime(*os.File, fs.FileInfo) time.Time { return time.Time{} }
