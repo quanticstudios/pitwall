@@ -22,6 +22,9 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## Unreleased
+- Web: `mergePR` with `deleteBranch: true` deletes the merged branch from the base repository on Linux, by a push that deletes it only while it is still at the merged commit, so a push made after the merge is never lost. It keeps the branch of a queued merge, a fork, the default branch and a branch other open pull requests are based on or come from, and answers `branchDeleted`, `branchKept` or `branchUnknown`. Servers that serve it list `deleteBranch` in `welcome.capabilities`. (ENG-3971)
+
 ## v0.6.6
 
 - Approval cards show every option the agent's prompt offers, with the URL or file it asks about: Antigravity's six URL choices, its Persist to settings.json rows, Claude's and Codex's extra rows and ACP's options. Number keys 1 to 9 and clicks pick them.
@@ -39,7 +42,6 @@ takes `--dry-run`.
 - Start guarded worktree workers on a schedule, from a local webhook, when PR checks fail or when a tab finishes. See `pitwall automations ls` and [configuration](docs/config.md#automations). (ENG-3987)
 - `pitwall codemode` lets an MCP client call several stdio tools from one sandboxed JavaScript function.
 - The fs commands refuse an account folder or the home folder on the walk's first look at it, so one that moves before the open is refused instead of answered `not-found`. A request whose account folder moves while the guard opens it uses the folder's last known ID instead of failing with `conflict`. The daemon stops only after a chat archived a moment before has its folder in the archive. (ENG-4000)
-- Web: `mergePR` with `deleteBranch: true` deletes the merged branch from the base repository on Linux, by a push that deletes it only while it is still at the merged commit, so a push made after the merge is never lost. It keeps the branch of a queued merge, a fork, the default branch and a branch other open pull requests are based on or come from, and answers `branchDeleted`, `branchKept` or `branchUnknown`. Servers that serve it list `deleteBranch` in `welcome.capabilities`. (ENG-3971)
 
 ## v0.6.5
 
