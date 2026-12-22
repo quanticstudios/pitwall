@@ -86,36 +86,29 @@ func (d *Daemon) paneStreamOf(id string, sink web.Sink, o sinkOpts) (*paneStream
 // text through logs.Redact. The sink reads its own base (web.Sink).
 func (d *Daemon) paneSubscribe(id string, sink web.Sink, redact bool) error {
 	d.mu.Lock()
-	s, ok := d.paneStreamOf(id, sink, sinkOpts{redact: redact})
-	d.mu.Unlock()
-	if !ok {
+	defer d.mu.Unlock()
+	if _, ok := d.paneStreamOf(id, sink, sinkOpts{redact: redact}); !ok {
 		return chatError{"not-found", "no chat " + id}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d.started(s, -1)
 	return nil
 }
 
-// started has s publish from seq, or from the pane chat's seq now when
-// seq is negative, unless it already publishes: a subscriber's base is at
-// that seq or after. Callers hold s.mu.
+// started has s publish from seq, a window's base, unless it already
+// publishes. The subscribers from before the window may have read their
+// base before seq, so they are sent seq, as at a first refresh; the window
+// is still pending and is not. Callers hold s.mu.
 func (d *Daemon) started(s *paneStream, seq int64) {
 	if s.pc != nil {
 		return
 	}
 	d.mu.Lock()
-	pc := d.paneChats[s.id]
+	s.pc = d.paneChats[s.id]
 	d.mu.Unlock()
-	if pc == nil {
-		return // made by the first refresh, which starts it
+	if s.pc == nil {
+		return // the agent left the pane; the next one's first refresh starts it
 	}
-	pc.mu.Lock()
-	s.pc, s.published = pc, pc.seq
-	pc.mu.Unlock()
-	if seq >= 0 {
-		s.published = seq
-	}
+	s.published = seq
+	s.fanOut(proto.ChatDeltas{Chat: s.id, Seq: seq})
 }
 
 // paneUnsubscribe drops sink from pane chat id's subscribers, and the
@@ -242,16 +235,14 @@ func (d *Daemon) paneRefresh(s *paneStream) ([]string, bool) {
 }
 
 // collect is what s's subscribers lack of pc: the deltas since the last
-// publish, or none with a later Seq, which has them read a snapshot again
-// (a new session in the pane, or deltas no longer kept); nil for nothing.
+// publish, or none with a later Seq, which has them read again (the first
+// refresh, a new session in the pane, or deltas no longer kept); nil for
+// nothing.
 // Callers hold s.mu and pc.mu.
 func (s *paneStream) collect(pc *paneChat) *proto.ChatDeltas {
 	if s.pc != pc {
-		was := s.pc
+		// why: at the first refresh too, as a subscriber may have read its base before it; one already at Seq skips this.
 		s.pc, s.published = pc, pc.seq
-		if was == nil {
-			return nil
-		}
 		return &proto.ChatDeltas{Chat: s.id, Seq: pc.seq}
 	}
 	if pc.seq == s.published {

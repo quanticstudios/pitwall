@@ -17,6 +17,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/progstatus"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 // recSink is a subscriber that keeps what it is pushed.
@@ -239,6 +240,119 @@ func TestPaneStreamResync(t *testing.T) {
 			break
 		}
 	}
+}
+
+// idleStream is remoteDaemon's Claude pane with a transcript and a stream
+// that has no streamLoop: the test runs each refresh itself.
+func idleStream(t *testing.T) (*Daemon, string, *paneStream) {
+	t.Helper()
+	d, _, _ := remoteDaemon(t)
+	path := streamPane(t, d)
+	s := &paneStream{id: "a", wake: make(chan struct{}, 1), stop: make(chan struct{}), sinks: map[web.Sink]sinkOpts{}}
+	d.mu.Lock()
+	d.paneStreams = map[string]*paneStream{"a": s}
+	d.mu.Unlock()
+	return d, path, s
+}
+
+// join subscribes a new sink to pane a as a browser does, and returns it
+// with the seq of the base it then reads.
+func join(t *testing.T, d *Daemon) (*recSink, int64) {
+	t.Helper()
+	sink := newRecSink()
+	if err := d.paneSubscribe("a", sink, false); err != nil {
+		t.Fatal(err)
+	}
+	return sink, mustRead(t, chatHub{d}, "a", 0).Seq
+}
+
+// told fails t unless a push to r goes past seq, its subscriber's base.
+func (r *recSink) told(t *testing.T, who string, seq int64) {
+	t.Helper()
+	for len(r.pushes) > 0 {
+		if m := <-r.pushes; m.Seq+int64(len(m.Deltas)) > seq {
+			return
+		}
+	}
+	t.Errorf("%s: no push past its base's seq %d", who, seq)
+}
+
+// TestPaneStreamFirstRefresh: what the transcript gains between a
+// subscriber's own base and the stream's first refresh reaches the
+// subscriber, whoever else read the pane chat or subscribed meanwhile.
+func TestPaneStreamFirstRefresh(t *testing.T) {
+	refresh := func(t *testing.T, d *Daemon, s *paneStream) {
+		t.Helper()
+		if _, ok := d.paneRefresh(s); !ok {
+			t.Fatal("the pane is gone")
+		}
+	}
+	// window subscribes a window and returns what it is queued.
+	window := func(d *Daemon) func() []proto.ChatDeltas {
+		c := &client{wake: make(chan struct{}, 1)}
+		d.chatSubscribe(context.Background(), c, proto.ChatSubscribe{Chat: "a"})
+		return func() (out []proto.ChatDeltas) {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			for _, m := range c.msgs {
+				if r, ok := m.(proto.ChatDeltas); ok {
+					out = append(out, r)
+				}
+			}
+			return out
+		}
+	}
+	t.Run("alone", func(t *testing.T) {
+		d, path, s := idleStream(t)
+		sink, seq := join(t, d)
+		appendLine(t, path, claudeLine("p2", "second"))
+		refresh(t, d, s)
+		sink.told(t, "the subscriber", seq)
+	})
+	t.Run("a window joins after the write", func(t *testing.T) {
+		d, path, s := idleStream(t)
+		sink, seq := join(t, d)
+		appendLine(t, path, claudeLine("p2", "second"))
+		got := window(d)
+		refresh(t, d, s)
+		sink.told(t, "the subscriber", seq)
+		if m := got(); len(m) != 1 || m[0].Snapshot == nil {
+			t.Errorf("the window got %d messages, want its base alone", len(m))
+		}
+	})
+	t.Run("a second subscriber joins after the write", func(t *testing.T) {
+		d, path, s := idleStream(t)
+		sink, seq := join(t, d)
+		appendLine(t, path, claudeLine("p2", "second"))
+		mustRead(t, chatHub{d}, "a", 0) // any read takes the write in before the second subscribes
+		join(t, d)
+		refresh(t, d, s)
+		sink.told(t, "the first subscriber", seq)
+	})
+	t.Run("a window was first", func(t *testing.T) {
+		d, path, s := idleStream(t)
+		got := window(d)
+		sink, seq := join(t, d)
+		appendLine(t, path, claudeLine("p2", "second"))
+		refresh(t, d, s)
+		sink.told(t, "the subscriber", seq)
+		m := got()
+		if len(m) != 2 || m[1].Seq != m[0].Seq || len(m[1].Deltas) == 0 {
+			t.Errorf("the window got %d messages, want its base and the deltas after it", len(m))
+		}
+	})
+	t.Run("a second subscriber joins a stream that publishes", func(t *testing.T) {
+		d, path, s := idleStream(t)
+		first, _ := join(t, d)
+		refresh(t, d, s)
+		seq1 := mustRead(t, chatHub{d}, "a", 0).Seq
+		appendLine(t, path, claudeLine("p2", "second"))
+		second, seq2 := join(t, d) // its read takes the write in
+		appendLine(t, path, claudeLine("p3", "third"))
+		refresh(t, d, s)
+		first.told(t, "the first subscriber", seq1)
+		second.told(t, "the second subscriber", seq2)
+	})
 }
 
 // TestPaneStreamUnwatch: a stream watches its transcript's folder while it
