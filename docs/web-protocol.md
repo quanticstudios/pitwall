@@ -1548,28 +1548,35 @@ After the merge, pitwall:
 1. Asks `gh pr view <number> --repo <owner/name> --json
    state,headRefName,headRefOid,isCrossRepository`. A pull request still
    open was only queued; it keeps the branch. One from a fork keeps it
-   too: the branch is the contributor's. It keeps the branch while
-   another tab is on it, in the same folder or in another clone of the
-   repository, since that tab's next push would recreate it with no pull
-   request, and while `git rev-list --count <expectedHead>..<branch>` in
-   the tab's repo is above 0, since those commits are in no pull request.
-2. Takes the remote whose one push URL is `<owner/name>` on GitHub, and
-   keeps the branch when it is that repository's default branch, `main`
-   or `master`.
+   too: the branch is the contributor's.
+2. Takes the remote whose one push URL is `<owner/name>` on GitHub. When
+   that repository has no such branch now, GitHub deleted it first, and
+   the answer is `branchDeleted: true` whatever would have kept it. It
+   keeps the branch while another tab is on it, in the same folder or in
+   another clone of the repository (git, asked in the folder the tab is
+   in now, says the checkout is on the branch and has a remote whose URL,
+   as git rewrites it, is `<owner/name>` on GitHub), since that tab's next push would recreate
+   it with no pull request, and while `git rev-list --count
+   <expectedHead>..<branch>` in the tab's repo is above 0, since those
+   commits are in no pull request. It keeps the branch when it is the
+   repository's default branch, `main` or `master`.
 3. Asks `gh pr list --repo <owner/name> --base <branch> --state open`,
    and keeps a branch other open pull requests are based on. GitHub
    decides what a deletion does to them, so this check is best effort.
    It also asks `gh pr list --repo <owner/name> --head <branch> --state
    open`, and keeps a branch that another open pull request, to another
-   base, comes from: deleting it would close that pull request.
+   base, comes from: deleting it would close that pull request. Then it
+   checks the other tabs and the local commits again, so a checkout or a
+   commit made during these calls keeps the branch too.
 4. Deletes it with `git push --porcelain
    --force-with-lease=refs/heads/<branch>:<expectedHead> <url>
    :refs/heads/<branch>`, the guard's deny list checking that exact
    command. The remote deletes it only while it is at `expectedHead`, so
-   a push since the merge is never lost. The local branch stays. Only the
-   push URL comes from the tab's repo: the push, and the `git ls-remote`
-   calls that read the default branch and the outcome, run from an empty
-   repo of pitwall's own, so an `insteadOf`, `pushInsteadOf` or
+   a push since the merge is never lost. The local branch stays. From
+   the tab's repo come the push URL and the local history `git rev-list`
+   counts; nothing there reaches the remote. The push, and the `git
+   ls-remote` calls that read the branch, the default branch and the
+   outcome, run from an empty repo of pitwall's own, so an `insteadOf`, `pushInsteadOf` or
    credential helper the repo gains later cannot move or answer them.
    Only the person's global and system git config applies.
 

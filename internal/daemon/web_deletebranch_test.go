@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -159,13 +160,14 @@ func TestDeleteBranchDeletes(t *testing.T) {
 // makes the leased push fail; the branch is intact and kept as moved (R1).
 func TestDeleteBranchLeaseMoved(t *testing.T) {
 	x := newDelRepo(t)
-	x.list = func() ([]byte, error) {
-		gitIn(t, x.dir, "commit", "-q", "--allow-empty", "-m", "late")
-		gitIn(t, x.dir, "push", "-q", x.bare, "fix")
+	var late string
+	x.list = func() ([]byte, error) { // why: from elsewhere, so the tab's own branch stays at the merged head
+		late = strings.TrimSpace(gitIn(t, x.dir, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "late"))
+		gitIn(t, x.dir, "push", "-q", x.bare, late+":refs/heads/fix")
 		return []byte("[]"), nil
 	}
 	data, err := x.merge(context.Background(), nil)
-	if err != nil || data["branchKept"] != "moved" || x.remoteFix() != revOf(t, x.dir, "HEAD") {
+	if err != nil || data["branchKept"] != "moved" || x.remoteFix() != late {
 		t.Fatalf("got %v, %v, remote at %s; want kept: moved", data, err, x.remoteFix())
 	}
 }
@@ -241,17 +243,83 @@ func TestDeleteBranchOtherTab(t *testing.T) {
 	data, err := x.merge(context.Background(), nil)
 	x.wantKept(data, err, "on in other tabs: review")
 
+	// why: the PR cache drops entries and starts empty after a restart, so a clone is known by its remotes.
 	x = newDelRepo(t)
-	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "clone", Path: t.TempDir(), Branch: "fix"})
-	x.h.d.st.PRs["v"] = model.PR{Number: 9, URL: "https://github.com/o/a/pull/9"}
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "clone", Path: cloneOf(t, "https://github.com/O/A.git"), Branch: "fix"})
 	data, err = x.merge(context.Background(), nil)
 	x.wantKept(data, err, "on in other tabs: clone")
+
+	x = newDelRepo(t)
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "unrelated", Path: cloneOf(t, "git@github.com:o/b.git"), Branch: "fix"})
+	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
+		t.Fatalf("a tab on fix of another repository: %v, %v; want deleted", data, err)
+	}
 
 	x = newDelRepo(t)
 	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Path: x.dir, Branch: "main"})
 	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
 		t.Fatalf("a tab on another branch: %v, %v; want deleted", data, err)
 	}
+}
+
+// cloneOf is a new repo on fix whose origin is url.
+func cloneOf(t *testing.T, url string) string {
+	dir := t.TempDir()
+	gitIn(t, dir, "init", "-q")
+	gitIn(t, dir, "symbolic-ref", "HEAD", "refs/heads/fix")
+	gitIn(t, dir, "remote", "add", "origin", url)
+	return dir
+}
+
+// TestDeleteBranchOtherCloneLive: another clone is found by git as it is
+// now, with no PR cache: through an insteadOf, in the folder its pane
+// moved to, and on the branch before the daemon's stats saw the checkout.
+func TestDeleteBranchOtherCloneLive(t *testing.T) {
+	x := newDelRepo(t)
+	short := cloneOf(t, "gh:o/a.git")
+	gitIn(t, short, "config", "url.git@github.com:.insteadOf", "gh:")
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "short", Path: short, Branch: "fix"})
+	data, err := x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: short")
+
+	x = newDelRepo(t)
+	x.h.d.st.Panes = append(x.h.d.st.Panes, model.Pane{ID: "p", Cwd: cloneOf(t, "git@github.com:o/a.git")})
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "moved", Path: cloneOf(t, "git@github.com:o/b.git"), Branch: "fix",
+		ActiveTab: "t", Tabs: []model.Tab{{ID: "t", Layout: layout.Leaf("p")}}})
+	data, err = x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: moved")
+
+	x = newDelRepo(t)
+	stale := cloneOf(t, "git@github.com:o/a.git")
+	gitIn(t, stale, "symbolic-ref", "HEAD", "refs/heads/main")
+	x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "stale", Path: stale, Branch: "main"})
+	x.list = func() ([]byte, error) {
+		gitIn(t, stale, "symbolic-ref", "HEAD", "refs/heads/fix")
+		return []byte("[]"), nil
+	}
+	data, err = x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: stale")
+}
+
+// TestDeleteBranchRecheck: a tab that switches to the branch, or a local
+// commit on it, while the gh queries run keeps the branch: both checks
+// run again right before the push (Codex review of ENG-4004).
+func TestDeleteBranchRecheck(t *testing.T) {
+	x := newDelRepo(t)
+	x.list = func() ([]byte, error) {
+		x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "late", Path: x.dir, Branch: "fix"})
+		return []byte("[]"), nil
+	}
+	data, err := x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: late")
+
+	x = newDelRepo(t)
+	x.headList = func() ([]byte, error) {
+		gitIn(t, x.dir, "commit", "-q", "--allow-empty", "-m", "late")
+		return []byte("[]"), nil
+	}
+	data, err = x.merge(context.Background(), nil)
+	x.wantKept(data, err, "commits past the merged head: 1")
 }
 
 // TestDeleteBranchCommitsPastHead: the tab's branch has commits past the
@@ -273,6 +341,21 @@ func TestDeleteBranchAlreadyGone(t *testing.T) {
 	data, err := x.merge(context.Background(), nil)
 	if err != nil || data["branchDeleted"] != true {
 		t.Fatalf("got %v, %v; want deleted", data, err)
+	}
+
+	// why: a branch kept is one on the remote; one GitHub already deleted is deleted, whatever would have kept it.
+	for name, keep := range map[string]func(*delRepo){
+		"other tab": func(x *delRepo) {
+			x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Path: x.dir, Branch: "fix"})
+		},
+		"commit past": func(x *delRepo) { gitIn(t, x.dir, "commit", "-q", "--allow-empty", "-m", "after") },
+	} {
+		x := newDelRepo(t)
+		keep(x)
+		x.afterMergeHook = func() { gitIn(t, x.bare, "update-ref", "-d", "refs/heads/fix") }
+		if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true || data["branchKept"] != nil {
+			t.Fatalf("%s, already gone: %v, %v; want deleted", name, data, err)
+		}
 	}
 }
 

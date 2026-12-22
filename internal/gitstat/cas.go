@@ -175,6 +175,42 @@ func LiveDefault(ctx context.Context, url string) (string, error) {
 	})
 }
 
+// RemoteHasBranch reports whether the repository at url has branch now,
+// asked from a scratch repo (inScratch).
+func RemoteHasBranch(ctx context.Context, url, branch string) (bool, error) {
+	return inScratch(ctx, func(root *os.Root, r pinned.Repo) (bool, error) {
+		cmd := PinnedGit(ctx, root, r, "ls-remote", "--exit-code", "--", url, "refs/heads/"+branch)
+		remoteEnv(cmd, url)
+		err := cmd.Run()
+		if exitCode(err) == 2 {
+			return false, nil
+		}
+		return err == nil, err
+	})
+}
+
+// OnBranchOf reports whether the checkout at dir is on branch and has a
+// remote that fetches from or pushes to the GitHub repository repo
+// (owner/name), its URLs as git rewrites them; false when git cannot say.
+func OnBranchOf(ctx context.Context, dir, repo, branch string) bool {
+	if dir == "" {
+		return false
+	}
+	if head, err := git(ctx, dir, "symbolic-ref", "--quiet", "HEAD"); err != nil || strings.TrimSpace(head) != "refs/heads/"+branch {
+		return false
+	}
+	out, err := git(ctx, dir, "remote", "-v") // why: get-url's view, with insteadOf and pushInsteadOf applied
+	if err != nil {
+		return false
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		if _, u, ok := strings.Cut(line, "\t"); ok && isGitHubRepo(strings.TrimSuffix(strings.TrimSuffix(u, " (fetch)"), " (push)"), repo) {
+			return true
+		}
+	}
+	return false
+}
+
 // DeleteRemoteBranch is DeleteRemoteBranchIf run from a scratch repo
 // (inScratch), for a url read from a tab's repo.
 func DeleteRemoteBranch(ctx context.Context, url, branch, expected string) (RemoteDeletion, error) {
