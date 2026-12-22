@@ -24,7 +24,7 @@ import (
 // may merge; edits replace text in it.
 const greenAnswer = `{"data":{"repository":{"pullRequest":{
 "state":"OPEN","isDraft":false,"headRefOid":"HEAD","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN",
-"reviewDecision":"APPROVED","viewerCanMergeAsAdmin":true,"isMergeQueueEnabled":false,
+"reviewDecision":"APPROVED","viewerCanMergeAsAdmin":false,"isMergeQueueEnabled":false,
 "latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},"nodes":[]},
 "reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]},
 "commits":{"nodes":[{"commit":{"oid":"HEAD",
@@ -33,7 +33,7 @@ const greenAnswer = `{"data":{"repository":{"pullRequest":{
 "checkSuites":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}]},
 "baseRef":{"compare":{"behindBy":0},"refUpdateRule":null,"branchProtectionRule":null,
 "rules":{"pageInfo":{"hasNextPage":false},"nodes":[
-{"type":"PULL_REQUEST","parameters":{"allowedMergeMethods":["SQUASH","REBASE"],"requiredReviewThreadResolution":true}},
+{"type":"PULL_REQUEST","repositoryRuleset":{"databaseId":7},"parameters":{"allowedMergeMethods":["SQUASH","REBASE"],"requiredReviewThreadResolution":true,"requiredApprovingReviewCount":1,"requireCodeOwnerReview":false,"requireLastPushApproval":false,"requiredReviewers":[]}},
 {"type":"REQUIRED_STATUS_CHECKS","parameters":{"strictRequiredStatusChecksPolicy":false,"requiredStatusChecks":[{"context":"ci","integrationId":1}]}}]}}}}}}`
 
 // greenHub is a daemon with tab w on branch fix and pull request 9, and a
@@ -49,6 +49,8 @@ type greenHub struct {
 	head     string // the head the fresh check answers with, "" for pr's
 	edits    []string
 	readErr  error
+	can      string // current_user_can_bypass of the ruleset that asks for the approval
+	canErr   error
 	mergeErr error
 	onMerge  func()
 	branch   string
@@ -61,7 +63,7 @@ func newGreenHub(t *testing.T, config string) *greenHub {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	must(t, os.MkdirAll(filepath.Join(dir, "pitwall"), 0o755))
 	must(t, os.WriteFile(filepath.Join(dir, "pitwall", "config.toml"), []byte(config), 0o600))
-	h := &greenHub{t: t, f: &fakes{statsCalls: map[string]int{}}, now: time.Now(), branch: "fix", pr: &model.PR{
+	h := &greenHub{t: t, f: &fakes{statsCalls: map[string]int{}}, now: time.Now(), branch: "fix", can: "pull_requests_only", pr: &model.PR{
 		Number: 9, State: model.PROpen, Head: "aaaaaaaaaa", Base: "main", URL: "https://github.com/o/r/pull/9", Review: model.ReviewApproved,
 		Checks: []model.Check{{Name: "ci", State: model.CheckPass}}}}
 	h.d = newDaemon(t, h.options())
@@ -87,6 +89,10 @@ func (h *greenHub) options() Options {
 				h.onMerge()
 			}
 			return nil, h.mergeErr
+		}
+		if args[1] == "repos/o/r/rulesets/7" {
+			h.calls = append(h.calls, "ruleset")
+			return []byte(`{"current_user_can_bypass":"` + h.can + `"}`), h.canErr
 		}
 		h.calls = append(h.calls, "read")
 		head := h.head
@@ -286,7 +292,7 @@ func TestMergeWhenGreenBypass(t *testing.T) {
 	}{
 		{"off by default", "", model.ReviewRequired, unapproved, nil},
 		{"off", "[git]\nmerge_bypass_approval = false\n", model.ReviewRequired, unapproved, nil},
-		{"on", "[git]\nmerge_bypass_approval = true\n", model.ReviewRequired, unapproved, []string{"read", mergeA + " --admin"}},
+		{"on", "[git]\nmerge_bypass_approval = true\n", model.ReviewRequired, unapproved, []string{"read", "ruleset", mergeA + " --admin"}},
 		{"on, approved", "[git]\nmerge_bypass_approval = true\n", model.ReviewApproved, nil, []string{"read", mergeA}},
 		{"on, failed check", "[git]\nmerge_bypass_approval = true\n", model.ReviewRequired, append([]string{`"conclusion":"SUCCESS"`, `"conclusion":"FAILURE"`}, unapproved...), []string{"read"}},
 		{"on, required check missing", "[git]\nmerge_bypass_approval = true\n", model.ReviewRequired, append([]string{`"context":"ci"`, `"context":"e2e"`}, unapproved...), []string{"read"}},
@@ -298,6 +304,47 @@ func TestMergeWhenGreenBypass(t *testing.T) {
 			h.set(true)
 			h.tick(time.Second)
 			h.want(c.calls...)
+		})
+	}
+}
+
+// TestMergeWhenGreenRuleset: a ruleset the account cannot bypass, or that
+// GitHub does not give, waits and never merges. A plain no is not asked
+// again; the others are, further and further apart, and a rate limit first
+// pauses every GraphQL read.
+func TestMergeWhenGreenRuleset(t *testing.T) {
+	for name, c := range map[string]struct {
+		can   string
+		err   error
+		why   string
+		again bool
+	}{
+		"never":      {can: "never", why: "needs an approval, and your GitHub account cannot bypass it"},
+		"unknown":    {can: "sometimes", why: "GitHub did not say whether your account can bypass the approval", again: true},
+		"unreadable": {err: errors.New("HTTP 404"), why: "GitHub did not answer; asks again soon", again: true},
+		"rate limit": {err: forge.ErrRateLimited, why: rateLimited, again: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newGreenHub(t, "[git]\nmerge_bypass_approval = true\n")
+			h.pr.Review, h.edits, h.can, h.canErr = model.ReviewRequired, []string{`"APPROVED"`, `"REVIEW_REQUIRED"`, `"CLEAN"`, `"BLOCKED"`}, c.can, c.err
+			h.tick(0)
+			h.set(true)
+			if am := h.tick(time.Second); !am.On || am.Why != c.why || am.Tried != "" {
+				t.Fatalf("%+v, want on, waiting for %q", am, c.why)
+			}
+			h.want("read", "ruleset")
+			if paused := h.d.prs.groupPause.After(h.now); paused != errors.Is(c.err, forge.ErrRateLimited) {
+				t.Errorf("GraphQL paused: %v", paused)
+			}
+			for range 60 {
+				h.tick(time.Minute)
+			}
+			if n := len(h.calls) / 2; c.again && (n < 2 || n > 7) || !c.again && n != 0 {
+				t.Fatalf("asked %d more times in an hour: %q", n, h.calls)
+			}
+			if slices.ContainsFunc(h.calls, func(s string) bool { return strings.HasPrefix(s, "pr merge") }) {
+				t.Fatalf("merged: %q", h.calls)
+			}
 		})
 	}
 }
@@ -704,7 +751,7 @@ func TestMergeWhenGreenConfigChange(t *testing.T) {
 	h.want("read")
 	must(t, os.WriteFile(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "pitwall", "config.toml"), []byte("[git]\nmerge_bypass_approval = true\n"), 0o600))
 	h.tick(time.Second)
-	h.want("read", mergeA+" --admin")
+	h.want("read", "ruleset", mergeA+" --admin")
 }
 
 // TestMergeWhenGreenHandoff: a daemon does not hand over during a merge, so

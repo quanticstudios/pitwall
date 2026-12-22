@@ -260,7 +260,12 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 			next = model.AutoMerge{Why: "the tab moved from " + am.Branch + " to " + branch}
 			return
 		}
-		v, err := forge.ReadMerge(func(args ...string) ([]byte, error) { return d.o.GH(ctx, dir, args...) }, am.Repo, pr.Number, pr.Head)
+		gh := func(args ...string) ([]byte, error) { return d.o.GH(ctx, dir, args...) }
+		v, err := forge.ReadMerge(gh, am.Repo, pr.Number, pr.Head)
+		var dec forge.MergeDecision
+		if err == nil {
+			dec, err = v.Decide(gh, am.Repo, pr.Head, method, cfg.MergeBypassApproval)
+		}
 		switch {
 		case errors.Is(err, forge.ErrRateLimited):
 			next.Why, unsettled, retry = rateLimited, true, err
@@ -274,7 +279,6 @@ func (d *Daemon) tryMerge(ctx context.Context, id, dir string, am model.AutoMerg
 		case v.Base != "" && v.Base != am.Base:
 			next = model.AutoMerge{Why: "the base branch changed from " + am.Base + " to " + v.Base}
 		default:
-			dec := v.Decide(pr.Head, method, cfg.MergeBypassApproval)
 			next.Why, admin, unsettled = dec.Why, dec.Admin, dec.Unsettled
 		}
 	}()

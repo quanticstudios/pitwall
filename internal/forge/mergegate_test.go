@@ -6,16 +6,19 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // gateJSON is GitHub's answer for a pull request into a branch with this
-// repository's own rules: an approval, resolved threads and two checks from
-// GitHub Actions. Nothing is wrong with it but the missing approval.
+// repository's own two rulesets: 24424922 asks for an approval, resolved
+// threads and two checks from GitHub Actions, and 24424921 for none of them.
+// Nothing is wrong with it but the missing approval. testdata/merge-live.json
+// is a real one.
 const gateJSON = `{"data":{"repository":{"pullRequest":{
 "state":"OPEN","isDraft":false,"headRefOid":"abc","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
-"reviewDecision":"REVIEW_REQUIRED","viewerCanMergeAsAdmin":true,"isMergeQueueEnabled":false,
+"reviewDecision":"REVIEW_REQUIRED","viewerCanMergeAsAdmin":false,"isMergeQueueEnabled":false,
 "latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},"nodes":[]},
 "reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[{"isResolved":true}]},
 "commits":{"nodes":[{"commit":{"oid":"abc",
@@ -28,15 +31,48 @@ const gateJSON = `{"data":{"repository":{"pullRequest":{
 {"status":"QUEUED","conclusion":null,"workflowRun":null,"checkRuns":{"totalCount":0}}]}}}]},
 "baseRef":{"compare":{"behindBy":3},"refUpdateRule":null,"branchProtectionRule":null,
 "rules":{"pageInfo":{"hasNextPage":false},"nodes":[
-{"type":"PULL_REQUEST","parameters":{"__typename":"PullRequestParameters","allowedMergeMethods":["SQUASH"],"requiredReviewThreadResolution":true}},
+{"type":"PULL_REQUEST","repositoryRuleset":{"databaseId":24424922},"parameters":{"__typename":"PullRequestParameters","allowedMergeMethods":["SQUASH"],"requiredReviewThreadResolution":true,"requiredApprovingReviewCount":1,"requireCodeOwnerReview":true,"requireLastPushApproval":false,"requiredReviewers":[]}},
 {"type":"REQUIRED_STATUS_CHECKS","parameters":{"__typename":"RequiredStatusChecksParameters","strictRequiredStatusChecksPolicy":false,"requiredStatusChecks":[{"context":"linux","integrationId":15368},{"context":"mac","integrationId":15368}]}},
+{"type":"PULL_REQUEST","repositoryRuleset":{"databaseId":24424921},"parameters":{"__typename":"PullRequestParameters","allowedMergeMethods":["SQUASH"],"requiredReviewThreadResolution":false,"requiredApprovingReviewCount":0,"requireCodeOwnerReview":false,"requireLastPushApproval":false,"requiredReviewers":[]}},
 {"type":"DELETION","parameters":null},{"type":"NON_FAST_FORWARD","parameters":null},{"type":"REQUIRED_LINEAR_HISTORY","parameters":null}]}}}}}}`
 
 // approved is gateJSON with the approval in.
 var approved = []string{`"REVIEW_REQUIRED"`, `"APPROVED"`, `"BLOCKED"`, `"CLEAN"`}
 
+// rulesets is a gh that answers what this account may do to each ruleset,
+// by its path, and fails for any other. asked collects the paths.
+type rulesets struct {
+	can   map[string]string
+	asked []string
+}
+
+func (r *rulesets) run(args ...string) ([]byte, error) {
+	path := args[len(args)-1]
+	r.asked = append(r.asked, path)
+	if can, ok := r.can[path]; ok {
+		return []byte(`{"id":1,"enforcement":"active","current_user_can_bypass":` + can + `}`), nil
+	}
+	return nil, errors.New("gh api: gh: Not Found (HTTP 404): exit status 1")
+}
+
+// The two rulesets of this repository, and what its owner may do to them.
+const approvalSet, plainSet = "repos/o/r/rulesets/24424922", "repos/o/r/rulesets/24424921"
+
+func ownRulesets() *rulesets {
+	return &rulesets{can: map[string]string{approvalSet: `"pull_requests_only"`, plainSet: `"never"`}}
+}
+
 // decide edits gateJSON by from, to pairs and decides on it.
 func decide(t *testing.T, bypass bool, method string, edits ...string) MergeDecision {
+	t.Helper()
+	got, err := decideWith(t, ownRulesets(), bypass, method, edits...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func decideWith(t *testing.T, sets *rulesets, bypass bool, method string, edits ...string) (MergeDecision, error) {
 	t.Helper()
 	text := gateJSON
 	for i := 0; i < len(edits); i += 2 {
@@ -49,7 +85,7 @@ func decide(t *testing.T, bypass bool, method string, edits ...string) MergeDeci
 	if err != nil {
 		t.Fatal(err)
 	}
-	return v.Decide("abc", method, bypass)
+	return v.Decide(sets.run, "o/r", "abc", method, bypass)
 }
 
 // TestDecideMerges: an approved, green pull request merges without a
@@ -151,7 +187,8 @@ func TestDecideMergeState(t *testing.T) {
 // the bypass stops at any rule pitwall has not checked itself.
 func TestDecideBypassOnlyApproval(t *testing.T) {
 	classic := func(update, protection string) []string {
-		return []string{`"refUpdateRule":null,"branchProtectionRule":null`, `"refUpdateRule":` + update + `,"branchProtectionRule":` + protection}
+		return []string{`"viewerCanMergeAsAdmin":false`, `"viewerCanMergeAsAdmin":true`,
+			`"refUpdateRule":null,"branchProtectionRule":null`, `"refUpdateRule":` + update + `,"branchProtectionRule":` + protection}
 	}
 	const update = `{"requiredStatusCheckContexts":["linux"],"requiresConversationResolution":false}`
 	// protection is a rule that asks for nothing, but for what edits set.
@@ -171,7 +208,7 @@ func TestDecideBypassOnlyApproval(t *testing.T) {
 		name, method, why string
 		edits             []string
 	}{
-		{"no right to bypass", "squash", "cannot bypass", []string{`"viewerCanMergeAsAdmin":true`, `"viewerCanMergeAsAdmin":false`}},
+		{"no right to bypass protection", "squash", "cannot bypass", classic(`null`, protection())[2:]},
 		{"another rule", "squash", "cannot check: required deployments", []string{`"DELETION"`, `"REQUIRED_DEPLOYMENTS"`}},
 		{"a new rule", "squash", "cannot check: something new", []string{`"DELETION"`, `"SOMETHING_NEW"`}},
 		{"method", "rebase", "does not allow rebase merges", nil},
@@ -197,6 +234,91 @@ func TestDecideBypassOnlyApproval(t *testing.T) {
 		got := decide(t, true, c.method, c.edits...)
 		if c.why == "" && got != (MergeDecision{Admin: true}) || c.why != "" && (got.Admin || !strings.Contains(got.Why, c.why)) {
 			t.Errorf("%s: %+v, want %q", c.name, got, c.why)
+		}
+	}
+}
+
+// TestDecideLive: the owner's bypass on the answer GitHub gave for this
+// repository's #855 on 22 December 2026, when all it lacked was an approval.
+// viewerCanMergeAsAdmin is false there, and the ruleset the owner cannot
+// bypass asks for no approval, so it is not read and does not stop the merge.
+func TestDecideLive(t *testing.T) {
+	out, err := os.ReadFile(filepath.Join("testdata", "merge-live.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const head = "d01dd5220c549c6cd05358d0cd518a7fab8f9c95"
+	v, err := ReadMerge(func(...string) ([]byte, error) { return out, nil }, "o/r", 855, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.CanBypass {
+		t.Error("viewerCanMergeAsAdmin is true, so this no longer tests the rulesets")
+	}
+	sets := ownRulesets()
+	if got, err := v.Decide(sets.run, "o/r", head, "squash", true); err != nil || got != (MergeDecision{Admin: true}) || !slices.Equal(sets.asked, []string{approvalSet}) {
+		t.Errorf("bypass on: %+v, %v, asked %q", got, err, sets.asked)
+	}
+	sets = ownRulesets()
+	if got, err := v.Decide(sets.run, "o/r", head, "squash", false); err != nil || got.Why != "needs an approval" || got.Admin || sets.asked != nil {
+		t.Errorf("bypass off: %+v, %v, asked %q", got, err, sets.asked)
+	}
+}
+
+// TestDecideRulesets: the bypass needs the right to skip every ruleset that
+// asks for an approval, asks about no other, and waits when it cannot tell.
+func TestDecideRulesets(t *testing.T) {
+	// asks has ruleset 24424921 ask for an approval too, by field.
+	asks := func(from, to string) []string {
+		return []string{`"requiredReviewThreadResolution":false,"requiredApprovingReviewCount":0,"requireCodeOwnerReview":false,"requireLastPushApproval":false,"requiredReviewers":[]`,
+			strings.Replace(`"requiredReviewThreadResolution":false,"requiredApprovingReviewCount":0,"requireCodeOwnerReview":false,"requireLastPushApproval":false,"requiredReviewers":[]`, from, to, 1)}
+	}
+	both, one := []string{approvalSet, plainSet}, []string{approvalSet}
+	for _, c := range []struct {
+		name, approval, plain string // what the account may do to each ruleset, "" for unreadable
+		edits                 []string
+		why                   string
+		unsettled             bool
+		asked                 []string
+	}{
+		{"pull requests only", `"pull_requests_only"`, `"never"`, nil, "", false, one},
+		{"always", `"always"`, `"never"`, nil, "", false, one},
+		{"never", `"never"`, `"always"`, nil, "cannot bypass", false, one},
+		{"a value pitwall does not know", `"sometimes"`, `"always"`, nil, "did not say whether", true, one},
+		{"no value", `null`, `"always"`, nil, "did not say whether", true, one},
+		{"two that ask, both bypassed", `"always"`, `"pull_requests_only"`, asks(`Count":0`, `Count":2`), "", false, both},
+		{"two that ask, one never", `"always"`, `"never"`, asks(`Count":0`, `Count":2`), "cannot bypass", false, both},
+		{"a code owner", `"always"`, `"never"`, asks(`OwnerReview":false`, `OwnerReview":true`), "cannot bypass", false, both},
+		{"approval of the last push", `"always"`, `"never"`, asks(`PushApproval":false`, `PushApproval":true`), "cannot bypass", false, both},
+		{"a required reviewer", `"always"`, `"never"`, asks(`Reviewers":[]`, `Reviewers":[{"__typename":"X"}]`), "cannot bypass", false, both},
+		{"one ruleset with two rules", `"always"`, `"never"`, append(asks(`Count":0`, `Count":2`), `"databaseId":24424921`, `"databaseId":24424922`), "", false, one},
+		{"silent about approvals", `"always"`, `"always"`, []string{`"requiredApprovingReviewCount":1,`, ``}, "unreadable", true, nil},
+		{"silent about reviewers", `"always"`, `"always"`, []string{`"requiredReviewers":[]`, `"requiredReviewers":null`}, "unreadable", true, nil},
+		{"no ruleset named", `"always"`, `"always"`, []string{`"repositoryRuleset":{"databaseId":24424922}`, `"repositoryRuleset":null`}, "unreadable", true, nil},
+		{"nothing asks for the approval", `"always"`, `"always"`, []string{`"requiredApprovingReviewCount":1,"requireCodeOwnerReview":true`, `"requiredApprovingReviewCount":0,"requireCodeOwnerReview":false`}, "unreadable", true, nil},
+		{"a failed check", `"always"`, `"always"`, []string{`"conclusion":"SUCCESS"`, `"conclusion":"FAILURE"`}, "failed: linux", false, nil},
+		{"approved", `"always"`, `"always"`, approved, "", false, nil},
+	} {
+		sets := &rulesets{can: map[string]string{approvalSet: c.approval, plainSet: c.plain}}
+		got, err := decideWith(t, sets, true, "squash", c.edits...)
+		if err != nil || !slices.Equal(sets.asked, c.asked) || got.Unsettled != c.unsettled || got.Admin != (c.why == "" && c.asked != nil) ||
+			(c.why == "") != (got.Why == "") || !strings.Contains(got.Why, c.why) {
+			t.Errorf("%s: %+v, %v, asked %q; want %q, asked %q", c.name, got, err, sets.asked, c.why, c.asked)
+		}
+	}
+	// An unreadable ruleset is an error, and never a decision to merge.
+	for name, run := range map[string]func(...string) ([]byte, error){
+		"not found":  func(...string) ([]byte, error) { return nil, errors.New("HTTP 404") },
+		"rate limit": func(...string) ([]byte, error) { return nil, ErrRateLimited },
+		"no answer":  func(...string) ([]byte, error) { return nil, nil },
+		"text":       func(...string) ([]byte, error) { return []byte("<html>"), nil },
+	} {
+		v, err := ReadMerge(func(...string) ([]byte, error) { return []byte(gateJSON), nil }, "o/r", 9, "abc")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := v.Decide(run, "o/r", "abc", "squash", true); err == nil || got.Admin || got.Why == "" || errors.Is(err, ErrRateLimited) != (name == "rate limit") {
+			t.Errorf("%s: %+v, %v", name, got, err)
 		}
 	}
 }
@@ -236,12 +358,12 @@ func TestReadMergeCompareFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := v.Decide("abc", "squash", true); got != (MergeDecision{Admin: true}) {
+	if got, err := v.Decide(ownRulesets().run, "o/r", "abc", "squash", true); err != nil || got != (MergeDecision{Admin: true}) {
 		t.Errorf("a base that is not strict: %+v", got)
 	}
 	strict := true
 	v.BaseRef.Rules.Nodes[1].Parameters.Strict = &strict
-	if got := v.Decide("abc", "squash", true); got.Admin || !strings.Contains(got.Why, "did not say whether it is behind main") {
+	if got, err := v.Decide(ownRulesets().run, "o/r", "abc", "squash", true); err != nil || got.Admin || !strings.Contains(got.Why, "did not say whether it is behind main") {
 		t.Errorf("a strict base: %+v", got)
 	}
 	for name, c := range map[string]struct {

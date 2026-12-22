@@ -23,9 +23,9 @@ checkSuites(first:100){pageInfo{hasNextPage} nodes{status conclusion workflowRun
 baseRef{compare(headRef:$head){behindBy}
 refUpdateRule{requiredStatusCheckContexts requiresConversationResolution}
 branchProtectionRule{isAdminEnforced lockBranch requiresCommitSignatures requiresConversationResolution requiresDeployments requiresLinearHistory requiresStatusChecks requiresStrictStatusChecks restrictsPushes requiredStatusChecks{context app{databaseId}}}
-rules(first:100){pageInfo{hasNextPage} nodes{type parameters{__typename
+rules(first:100){pageInfo{hasNextPage} nodes{type repositoryRuleset{databaseId} parameters{__typename
 ... on RequiredStatusChecksParameters{strictRequiredStatusChecksPolicy requiredStatusChecks{context integrationId}}
-... on PullRequestParameters{allowedMergeMethods requiredReviewThreadResolution}}}}}
+... on PullRequestParameters{allowedMergeMethods requiredReviewThreadResolution requiredApprovingReviewCount requireCodeOwnerReview requireLastPushApproval requiredReviewers{__typename}}}}}}
 }}}`
 
 // page is the first 100 of a GraphQL connection.
@@ -60,6 +60,7 @@ type gateSuite struct {
 
 type gateRule struct {
 	Type       string
+	Ruleset    *struct{ DatabaseID int } `json:"repositoryRuleset"`
 	Parameters *struct {
 		Strict               *bool `json:"strictRequiredStatusChecksPolicy"`
 		RequiredStatusChecks []struct {
@@ -67,7 +68,11 @@ type gateRule struct {
 			IntegrationID int
 		}
 		AllowedMergeMethods []string
-		Threads             *bool `json:"requiredReviewThreadResolution"`
+		Threads             *bool      `json:"requiredReviewThreadResolution"`
+		Approvals           *int       `json:"requiredApprovingReviewCount"`
+		CodeOwner           *bool      `json:"requireCodeOwnerReview"`
+		LastPush            *bool      `json:"requireLastPushApproval"`
+		Reviewers           []struct{} `json:"requiredReviewers"`
 	}
 }
 
@@ -110,9 +115,11 @@ type MergeView struct {
 	Mergeable      string
 	MergeState     string `json:"mergeStateStatus"`
 	ReviewDecision string
-	CanBypass      bool  `json:"viewerCanMergeAsAdmin"`
-	Queue          *bool `json:"isMergeQueueEnabled"`
-	BaseRef        *struct {
+	// CanBypass speaks for classic branch protection only: it is false for
+	// an owner whom a ruleset lets bypass it.
+	CanBypass bool  `json:"viewerCanMergeAsAdmin"`
+	Queue     *bool `json:"isMergeQueueEnabled"`
+	BaseRef   *struct {
 		Compare *struct{ BehindBy *int }
 		Update  *struct {
 			Contexts []string `json:"requiredStatusCheckContexts"`
@@ -178,11 +185,13 @@ type requiredCheck struct {
 
 // Decide is whether v may merge at head by method (squash, merge or
 // rebase). bypass lets a missing approval through, and only when pitwall
-// has read every rule of the base branch and found the rest met. Anything
-// it cannot read is a reason to wait.
-func (v MergeView) Decide(head, method string, bypass bool) MergeDecision {
-	wait := func(why string) MergeDecision { return MergeDecision{Why: why} }
-	unsettled := func(why string) MergeDecision { return MergeDecision{Why: why, Unsettled: true} }
+// has read every rule of the base branch and found the rest met. Only then
+// does it read more, through run, which runs gh: whether the account may
+// bypass the rulesets of repo, owner/name, that want the approval. A failed
+// read is the error. Anything it cannot read is a reason to wait.
+func (v MergeView) Decide(run func(args ...string) ([]byte, error), repo, head, method string, bypass bool) (MergeDecision, error) {
+	wait := func(why string) (MergeDecision, error) { return MergeDecision{Why: why}, nil }
+	unsettled := func(why string) (MergeDecision, error) { return MergeDecision{Why: why, Unsettled: true}, nil }
 	switch {
 	case v.State != "OPEN":
 		return wait("the pull request is not open")
@@ -274,7 +283,7 @@ func (v MergeView) Decide(head, method string, bypass bool) MergeDecision {
 		if why := v.onlyApproval(method); why != "" {
 			return wait(why)
 		}
-		return MergeDecision{Admin: true}
+		return v.bypassApproval(run, repo)
 	case needsApproval:
 		return wait("needs an approval")
 	case v.ReviewDecision != "" && v.ReviewDecision != "APPROVED":
@@ -282,7 +291,7 @@ func (v MergeView) Decide(head, method string, bypass bool) MergeDecision {
 	}
 	switch v.MergeState {
 	case "CLEAN", "HAS_HOOKS":
-		return MergeDecision{}
+		return MergeDecision{}, nil
 	case "BLOCKED":
 		return wait("the rules of " + v.Base + " block it")
 	case "BEHIND":
@@ -376,9 +385,6 @@ var methods = map[string]string{"squash": "squash merges", "merge": "merge commi
 // find them all readable.
 func (v MergeView) onlyApproval(method string) string {
 	unknown := "a rule of " + v.Base + " that pitwall cannot check: "
-	if !v.CanBypass {
-		return "needs an approval, and your GitHub account cannot bypass it"
-	}
 	strict := false
 	if v.BaseRef.Update != nil && v.BaseRef.Protection == nil {
 		return "the rules of " + v.Base + " are unreadable"
@@ -417,6 +423,53 @@ func (v MergeView) onlyApproval(method string) string {
 		return "behind " + v.Base
 	}
 	return ""
+}
+
+// bypassApproval decides on a merge that lacks only the approval: --admin
+// when the account may bypass everything that asks for one. A ruleset that
+// asks for none may be one it cannot bypass, as onlyApproval found it met.
+func (v MergeView) bypassApproval(run func(args ...string) ([]byte, error), repo string) (MergeDecision, error) {
+	refused := MergeDecision{Why: "needs an approval, and your GitHub account cannot bypass it"}
+	unreadable := MergeDecision{Why: "the rules of " + v.Base + " are unreadable", Unsettled: true}
+	if v.BaseRef.Protection != nil && !v.CanBypass {
+		return refused, nil
+	}
+	var ids []int
+	for _, r := range v.BaseRef.Rules.Nodes {
+		if r.Type != "PULL_REQUEST" {
+			continue
+		}
+		p := r.Parameters
+		if r.Ruleset == nil || r.Ruleset.DatabaseID == 0 || p.Approvals == nil || p.CodeOwner == nil || p.LastPush == nil || p.Reviewers == nil {
+			return unreadable, nil
+		}
+		if (*p.Approvals > 0 || *p.CodeOwner || *p.LastPush || len(p.Reviewers) > 0) && !slices.Contains(ids, r.Ruleset.DatabaseID) {
+			ids = append(ids, r.Ruleset.DatabaseID)
+		}
+	}
+	if len(ids) == 0 && v.BaseRef.Protection == nil {
+		return unreadable, nil // GitHub wants an approval, and no rule says why
+	}
+	for _, id := range ids {
+		out, err := run("api", "repos/"+repo+"/rulesets/"+strconv.Itoa(id))
+		if err != nil {
+			return unreadable, err
+		}
+		var ruleset struct {
+			Can string `json:"current_user_can_bypass"`
+		}
+		if err := json.Unmarshal(out, &ruleset); err != nil {
+			return unreadable, err
+		}
+		switch ruleset.Can {
+		case "always", "pull_requests_only":
+		case "never":
+			return refused, nil
+		default:
+			return MergeDecision{Why: "GitHub did not say whether your account can bypass the approval", Unsettled: true}, nil
+		}
+	}
+	return MergeDecision{Admin: true}, nil
 }
 
 // HeadMoved reports whether gh pr merge --match-head-commit failed because

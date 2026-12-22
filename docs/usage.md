@@ -934,7 +934,11 @@ that case turn on **Merge without approval** in Settings, Agents, Pull
 requests, or set `merge_bypass_approval = true` under `[git]`. It applies to
 every tab whose switch is on. When a missing approval is all that blocks the
 merge, pitwall adds `--admin`. It first checks every other rule of the base
-branch itself, and waits at one it does not know. A failed, missing or
+branch itself, and waits at one it does not know. Then it asks GitHub about
+each ruleset that wants the approval, one request each, and goes on only when
+your account may bypass all of them, always or for pull requests only. A
+ruleset you cannot bypass does not stop it when it wants no approval. Classic
+branch protection has to let administrators bypass it. A failed, missing or
 running check in that last answer is never bypassed. GitHub has no way to
 bypass only the approval, so a check that restarts, or a review that asks for
 changes, in the moment between that answer and the merge does not stop it.
