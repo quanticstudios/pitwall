@@ -316,13 +316,19 @@ type driver struct {
 	mu      sync.Mutex
 	s       *stream
 	queue   []session.Event
-	sending bool                  // Send is writing a user line; emitLoop waits so EventTurnStarted stays first
-	dead    bool                  // the process is gone; nothing is posted after its session.exited
-	closing bool                  // Close was called
-	reqs    int                   // control requests the driver sent
-	pending map[string]chan error // control requests waiting for a control_response
+	sending bool                // Send is writing a user line; emitLoop waits so EventTurnStarted stays first
+	dead    bool                // the process is gone; nothing is posted after its session.exited
+	closing bool                // Close was called
+	reqs    int                 // control requests the driver sent
+	pending map[string]stopWait // stop_task requests waiting for a control_response
 
-	following bool // follow runs
+	following chan struct{} // closed once follow ends; nil while it does not run
+}
+
+// stopWait is a stop_task request: the call it stops and who waits for it.
+type stopWait struct {
+	call string
+	ch   chan error
 }
 
 // post queues e for emitLoop, stamped now. d.mu is held.
@@ -400,9 +406,9 @@ func (d *driver) read(stdout io.Reader) {
 			for _, e := range d.s.line(b) {
 				d.post(e)
 			}
-			if len(d.s.outs) > 0 && !d.following {
-				d.following = true
-				go d.follow()
+			if len(d.s.outs) > 0 && d.following == nil {
+				d.following = make(chan struct{})
+				go d.follow(d.following)
 			}
 			if d.s.reply != nil {
 				reply, d.s.reply = d.s.reply, nil
@@ -410,12 +416,16 @@ func (d *driver) read(stdout io.Reader) {
 			if d.s.ctlResp != nil {
 				resp := d.s.ctlResp
 				d.s.ctlResp = nil
-				if ch, ok := d.pending[resp.RequestID]; ok {
+				if w, ok := d.pending[resp.RequestID]; ok {
 					delete(d.pending, resp.RequestID)
 					if resp.Subtype == "error" {
-						ch <- &session.ProviderError{Message: cmp.Or(resp.Error, "control request failed")}
+						w.ch <- &session.ProviderError{Message: cmp.Or(resp.Error, "control request failed")}
 					} else {
-						ch <- nil
+						// why: a notice of the end may never come.
+						for _, e := range d.s.background(w.call, "killed") {
+							d.post(e)
+						}
+						w.ch <- nil
 					}
 				}
 			}
@@ -443,6 +453,7 @@ func (d *driver) wait(stdout io.Closer) {
 		<-d.eof
 	}
 	stdout.Close()
+	d.awaitFollow()
 	d.mu.Lock()
 	var code *int
 	if st := d.cmd.ProcessState; st != nil && st.Exited() {
@@ -463,8 +474,8 @@ func (d *driver) wait(stdout io.Closer) {
 	}
 	d.post(session.Event{Type: session.EventExited, ExitCode: code})
 	d.dead = true
-	for id, ch := range d.pending {
-		ch <- session.ErrClosed
+	for id, w := range d.pending {
+		w.ch <- session.ErrClosed
 		delete(d.pending, id)
 	}
 	d.mu.Unlock()
@@ -627,7 +638,7 @@ func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, stopTaskWait)
 	defer cancel()
 	d.mu.Lock()
-	taskID := id
+	taskID, call := id, cmp.Or(d.s.tasks[id], id)
 	for tid, useID := range d.s.tasks {
 		if useID == id {
 			taskID = tid
@@ -638,10 +649,10 @@ func (d *driver) StopBackgroundTask(ctx context.Context, id string) error {
 	var ch chan error
 	if err == nil {
 		if d.pending == nil {
-			d.pending = map[string]chan error{}
+			d.pending = map[string]stopWait{}
 		}
 		ch = make(chan error, 1)
-		d.pending[reqID] = ch
+		d.pending[reqID] = stopWait{call, ch}
 	}
 	d.mu.Unlock()
 	if err != nil {

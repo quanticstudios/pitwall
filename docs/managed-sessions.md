@@ -714,7 +714,7 @@ goes unreported.
 | `system/status` with `permissionMode` | the loop's `session.patch` for `permissionMode` |
 | `system/permission_denied` | a `system` item with the message (not expected with the stdio tool) |
 | `system/task_notification` | a background subagent's call ends with the report; a background shell's call takes its state in `Tool.Background`, which its own row shows |
-| `user` `tool_result` with a `backgroundTaskId` | the shell's call, with `Tool.Background` running. Each second the driver adds what the command printed since to its output, and the last of it with its end; the newest 64 KB stay. It reads only `<tmp>/claude-<uid>/<project>/<session>/tasks/<task>.output`, built from the environment, the chat's folder and the ids in Claude's JSON, never from a path in text, and only when no part below `<tmp>` is a link (`taskout.go`) |
+| `user` `tool_result` with a `backgroundTaskId` | the shell's call, with `Tool.Background` running. Each second the driver adds what the command printed since to its output, and reads once more after it ends, is stopped or Claude exits; the newest 64 KB stay. It reads only `<tmp>/claude-<uid>/<project>/<session>/tasks/<task>.output`, built from the environment, the chat's folder and the ids in Claude's JSON, never from a path in text, and only a file of this user with one name and no link in its path below `<tmp>` (`taskout.go`) |
 | `system/task_progress` | a running subagent's `Tool.Progress` |
 | `system/compact_boundary` | a `system` item, phase `compact`, "Conversation compacted" |
 | `system/hook_response` that is not a success | a `system` item, phase `hook`: "PreToolUse:Bash hook blocked: <stderr>" |

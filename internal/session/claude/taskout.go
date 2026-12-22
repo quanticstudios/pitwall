@@ -1,17 +1,17 @@
 package claude
 
 import (
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"github.com/quanticstudios/pitwall/internal/pinned"
 	"github.com/quanticstudios/pitwall/internal/session"
 )
 
@@ -21,8 +21,10 @@ import (
 // text, as a command can print any path: tmp comes from the environment
 // Claude runs with, project from the chat's folder, and the session and task
 // ids from the fields of Claude's own JSON. Claude Code refuses a claude-<uid>
-// folder that is a link or another user's, and taskFile.read refuses a link
-// anywhere below tmp, so what is read is the file Claude made for that task.
+// folder that is a link or another user's. taskFile.read opens each folder
+// from the one before it and refuses a link anywhere below tmp, a file with a
+// second name and another user's file, so what is read is the file Claude
+// made for that task.
 
 // taskPoll is how often a running background command's output is read; a var
 // for tests.
@@ -62,36 +64,45 @@ func taskRoot(env []string, cwd string) (tmp, dir string) {
 // taskFile is a background command's output file and how far it was read.
 type taskFile struct {
 	tmp, path string // path is relative to tmp
-	off       int64
+	off       int64  // only follow uses it
+	ended     bool   // the command ended: one more read is the last
 }
 
+// readTask is taskFile.read; a var for tests.
+var readTask = (*taskFile).read
+
 // read is what the file gained since the last read, at most its newest
-// outputKeep bytes; "" for nothing new and for a file that is missing,
-// unreadable or not Claude's own.
-func (f *taskFile) read() string {
-	root, err := os.OpenRoot(f.tmp)
+// outputKeep bytes, and whether that is the first of it; "" for nothing new
+// and for a file that is missing, unreadable or not Claude's own.
+func (f *taskFile) read() (text string, first bool) {
+	dir, err := os.OpenRoot(f.tmp)
 	if err != nil {
-		return ""
+		return "", false
 	}
-	defer root.Close()
-	// why: os.Root still follows links that stay below tmp.
-	var at string
-	var want os.FileInfo
-	for name := range strings.SplitSeq(f.path, string(filepath.Separator)) {
-		at = filepath.Join(at, name)
-		if want, err = root.Lstat(at); err != nil || want.Mode()&fs.ModeSymlink != 0 {
-			return ""
+	defer func() { dir.Close() }()
+	folders, name := filepath.Split(f.path)
+	for part := range strings.SplitSeq(filepath.Clean(folders), string(filepath.Separator)) {
+		next, err := pinned.OpenDir(dir, part)
+		if err != nil {
+			return "", false
 		}
+		dir.Close()
+		dir = next
 	}
-	// O_NONBLOCK: a FIFO there must not hold the read open.
-	file, err := root.OpenFile(f.path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, _, links, err := pinned.OpenFile(dir, name)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer file.Close()
 	st, err := file.Stat()
-	if err != nil || !st.Mode().IsRegular() || !os.SameFile(want, st) || st.Size() <= f.off {
-		return ""
+	if err != nil || links != 1 || !ownFile(st) {
+		return "", false
+	}
+	if st.Size() < f.off {
+		f.off = 0 // it was emptied or replaced
+	}
+	if st.Size() == f.off {
+		return "", false
 	}
 	from := max(f.off, st.Size()-outputKeep)
 	b := make([]byte, st.Size()-from)
@@ -106,8 +117,12 @@ func (f *taskFile) read() string {
 			break
 		}
 	}
+	first, skipped := f.off == 0, from > f.off
 	f.off = from + int64(len(b))
-	return string(b)
+	if skipped {
+		return wholeStart(string(b)), first
+	}
+	return string(b), first
 }
 
 // followTask starts reading the output of task, which call id runs in the
@@ -122,52 +137,76 @@ func (s *stream) followTask(id, task string) {
 	s.outs[id] = &taskFile{tmp: s.taskTmp, path: filepath.Join(s.taskDir, s.resume, "tasks", task+".output")}
 }
 
-// taskOutput is call id with what its background command printed since the
-// last read, nothing when that is nothing.
-func (s *stream) taskOutput(id string) []session.Event {
-	f, ok := s.outs[id]
-	if !ok {
+// taskOutput is call id with text, which f gained, nothing when that is
+// nothing or f is no longer the call's file. The last read ends its reading.
+func (s *stream) taskOutput(id string, f *taskFile, text string, first, last bool) []session.Event {
+	if s.outs[id] != f {
 		return nil
 	}
-	first := f.off == 0
-	text := f.read()
-	if text == "" {
-		return nil
+	var out []session.Event
+	if text != "" {
+		out = s.grow(id, text, first)
 	}
-	return s.grow(id, text, first)
+	if last {
+		delete(s.outs, id)
+		delete(s.bg, id)
+	}
+	return out
 }
 
 // follow reports what background commands print until none runs or the chat
-// ends.
-func (d *driver) follow() {
+// ends, then closes done. It reads without d.mu, so a file system that hangs
+// holds up nothing but follow.
+func (d *driver) follow(done chan struct{}) {
+	defer close(done)
 	t := time.NewTicker(taskPoll)
 	defer t.Stop()
-	for {
+	for eof := false; ; {
 		select {
 		case <-d.eof:
+			eof = true // no notice can come now, so this read is the last
 		case <-t.C:
 		}
 		d.mu.Lock()
-		if len(d.s.outs) == 0 || d.closing || d.ended() {
-			d.following = false
+		outs := maps.Clone(d.s.outs)
+		d.mu.Unlock()
+		for id, f := range outs {
+			d.mu.Lock()
+			last := eof || f.ended
+			d.mu.Unlock()
+			text, first := readTask(f)
+			d.mu.Lock()
+			if !d.dead {
+				for _, e := range d.s.taskOutput(id, f, text, first, last) {
+					d.post(e)
+				}
+			}
+			d.mu.Unlock()
+		}
+		d.mu.Lock()
+		if eof || len(d.s.outs) == 0 {
+			d.following = nil
 			d.mu.Unlock()
 			return
-		}
-		for id := range d.s.outs {
-			for _, e := range d.s.taskOutput(id) {
-				d.post(e)
-			}
 		}
 		d.mu.Unlock()
 	}
 }
 
-// ended reports whether stdout was read to its end.
-func (d *driver) ended() bool {
+// lastReadWait is how long the chat's end waits for follow's last read.
+const lastReadWait = 250 * time.Millisecond
+
+// awaitFollow waits for follow to end, but not for a file system that hangs.
+// Call it once d.eof is closed.
+func (d *driver) awaitFollow() {
+	d.mu.Lock()
+	done := d.following
+	d.mu.Unlock()
+	if done == nil {
+		return
+	}
 	select {
-	case <-d.eof:
-		return true
-	default:
-		return false
+	case <-done:
+	case <-time.After(lastReadWait):
 	}
 }

@@ -141,32 +141,29 @@ func (s *stream) notice(text string) []session.Event {
 	return s.background(id[1], st[1])
 }
 
-// background is background shell call id in state: running, completed,
-// failed or killed. A call that is not a background shell gives nothing.
+// background is background shell call id in state: completed, failed or
+// killed. A call that is not a background shell, or that ended before, gives
+// nothing: an ended call never changes its state.
 func (s *stream) background(id, state string) []session.Event {
 	t, ok := s.bg[id]
 	state = strings.TrimSpace(state)
-	if !ok || state == "" || state == t.Background {
+	if !ok || t.Background != "running" || state == "" || state == "running" || state == "pending" {
 		return nil
 	}
-	if state == "running" || state == "pending" {
-		state = "running"
-	} else {
-		s.taskOutput(id) // the last it printed goes with its end
-		delete(s.outs, id)
-		t = s.bg[id]
-	}
-	t.Background = state
 	if cur, ok := s.tools[id]; ok {
-		cur.Background = t.Background
-		s.tools[id] = cur
 		t = cur
 	}
-	switch {
-	case t.Background == "running", t.ToolName == "Monitor":
-		// A watch's last events can come after its end notice.
-		s.bg[id] = t
-	default:
+	t.Background = state
+	if _, ok := s.tools[id]; ok {
+		s.tools[id] = t
+	}
+	f := s.outs[id]
+	if f != nil {
+		f.ended = true
+	}
+	if f != nil || t.ToolName == "Monitor" {
+		s.bg[id] = t // its last output can come after its end
+	} else {
 		delete(s.bg, id)
 	}
 	return []session.Event{{Type: session.EventContent, ItemID: id, Kind: session.KindToolCall, Tool: &t}}
@@ -219,7 +216,15 @@ func newest(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 && i < len(s)-1 {
 		return s[i+1:]
 	}
-	for s != "" && !utf8.RuneStart(s[0]) {
+	return wholeStart(s)
+}
+
+// wholeStart is s without the rest of a character cut before it.
+func wholeStart(s string) string {
+	for range utf8.UTFMax - 1 {
+		if s == "" || utf8.RuneStart(s[0]) {
+			break
+		}
 		s = s[1:]
 	}
 	return s
