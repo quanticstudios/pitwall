@@ -9,14 +9,19 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/store"
 )
 
 // maxConflictFiles bounds the files one pair names in a warning.
 const maxConflictFiles = 10
+
+// conflictFails holds back the log line of a warning that fails at each scan.
+var conflictFails = logs.Limiter{Every: time.Hour}
 
 // toldConflict is a file whose conflict between workers A and B, tab ids in
 // order, orchestrator tab Owner was told about.
@@ -81,8 +86,10 @@ func (d *Daemon) warnConflicts() {
 	s, on := d.fleetOn()
 	type warning struct {
 		note
-		says []string
-		keys []toldConflict
+		says    []string
+		keys    []toldConflict
+		rebase  []string // advice for the pairs known to be stacked
+		unknown int      // files of the other pairs
 	}
 	var owners []string
 	warns := map[string]*warning{}
@@ -127,22 +134,39 @@ func (d *Daemon) warnConflicts() {
 		}
 		w.says = append(w.says, fmt.Sprintf("%s and %s would conflict in %s", d.conflictWorker(a), d.conflictWorker(b), what))
 		w.keys = append(w.keys, keys...)
+		switch {
+		case d.stackedOn(a, b):
+			w.rebase = append(w.rebase, fmt.Sprintf("Rebase %s onto %s.", a.Branch, b.Branch))
+		case d.stackedOn(b, a):
+			w.rebase = append(w.rebase, fmt.Sprintf("Rebase %s onto %s.", b.Branch, a.Branch))
+		default:
+			w.unknown += len(files)
+		}
 	}
 	d.mu.Unlock()
 
 	for _, id := range owners {
 		w := warns[id]
-		do := "Stack one branch on the other, or give one worker the file."
-		switch {
-		case len(w.says) > 1:
-			do = "For each pair, stack one branch on the other, or give one worker the files."
-		case len(w.keys) > 1:
-			do = "Stack one branch on the other, or give one worker the files."
+		do := w.rebase
+		if w.unknown > 0 {
+			stack := "Stack one branch"
+			if len(w.rebase) > 0 {
+				stack = "For each other pair, stack one branch"
+			} else if len(w.says) > 1 {
+				stack = "For each pair, stack one branch"
+			}
+			file := "file"
+			if w.unknown > 1 {
+				file = "files"
+			}
+			do = append(do, stack+" on the other, or rebase the upper one if they are stacked already, or give one worker the "+file+".")
 		}
 		// Fields: a file's name can hold a line break.
-		w.text = strings.Join(strings.Fields("pitwall: "+strings.Join(w.says, "; ")+". "+do), " ")
+		w.text = strings.Join(strings.Fields("pitwall: "+strings.Join(w.says, "; ")+". "+strings.Join(do, " ")), " ")
 		if err := d.sendNote(w.note); err != nil {
-			log.Printf("fleet: pane %s: %q", w.pane, err)
+			if ok, held := conflictFails.Allow(w.pane, time.Now()); ok {
+				log.Printf("fleet: pane %s: %q%s", w.pane, err, heldNote(held))
+			}
 			continue
 		}
 		d.mu.Lock()
@@ -155,11 +179,21 @@ func (d *Daemon) warnConflicts() {
 	d.saveConflicts()
 }
 
-// workerMerged reports whether tab id's pull request merged. A fleet
-// worker's saved outcome says so before the first poll after a restart.
+// workerMerged reports whether the pull request of tab id's branch merged.
+// A fleet worker's saved outcome says so only until the first poll after a
+// restart answers: it stays merged when the worker moves to a new branch.
 // Callers hold d.mu.
 func (d *Daemon) workerMerged(id string) bool {
-	return d.st.PRs[id].State == model.PRMerged || d.fleetOutcome(*d.workspace(id)).Result == model.PRMerged
+	if pr, ok := d.st.PRs[id]; ok || d.automations.polled[id] {
+		return pr.State == model.PRMerged
+	}
+	return d.fleetOutcome(*d.workspace(id)).Result == model.PRMerged
+}
+
+// stackedOn reports whether worker a's branch is meant to sit on b's, by
+// its pull request's base, else its task's in the plan. Callers hold d.mu.
+func (d *Daemon) stackedOn(a, b fleet.OverlapWorker) bool {
+	return strings.TrimPrefix(d.statsOnto(*d.workspace(a.Tab)), "origin/") == b.Branch
 }
 
 // conflictWorker is "worker #4.1 fix-login (FEAT-12)". Callers hold d.mu.

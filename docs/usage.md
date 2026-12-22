@@ -2937,13 +2937,16 @@ When two workers of one orchestrator have commits that would conflict on
 merge, the orchestrator's agent gets a line from pitwall once its turn ends:
 
 ```text
-pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or give one worker the file.
+pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or rebase the upper one if they are stacked already, or give one worker the file.
 ```
 
 It needs no pull request. A worker belongs to the tab whose plan holds its
-task, else to the tab that started it. Each pair and file is told once, a
-daemon restart included, and one check that finds several conflicts sends
-one line. Sharing a file that merges cleanly sends nothing, nor does
+task, else to the tab that started it. When a worker's pull request, or its
+task in the plan, has the other's branch as its base, the line says which
+branch to rebase instead. Each pair and file is told once per pair of tabs,
+a daemon restart included: two workers that move to new branches and
+conflict in the same file again send nothing. One check that finds several
+conflicts sends one line. Sharing a file that merges cleanly sends nothing, nor does
 uncommitted work, which can still change, or a worker whose pull request
 merged. `conflict_exclude` lists path globs to leave out, for files nearly
 every branch changes; it is `["CHANGELOG.md"]` until you set it.

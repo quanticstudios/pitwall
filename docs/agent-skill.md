@@ -439,13 +439,15 @@ pane gets one line naming both, their tickets and the files, before any
 pull request opens:
 
 ```text
-pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or give one worker the file.
+pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or rebase the upper one if they are stacked already, or give one worker the file.
 ```
 
 Act on it then, while the branches are small: tell one worker with
 `pitwall send` to rebase onto the other's branch, or to leave the file to
-the other. pitwall tells you about a pair and a file once, so don't wait
-for a reminder. `pitwall fleet ls` lists all overlaps between your workers,
+the other. When a pull request or your plan stacks the two, the line names
+the branch to rebase. pitwall tells you about a pair of tabs and a file
+once, even after both workers move to new branches, so don't wait for a
+reminder. `pitwall fleet ls` lists all overlaps between your workers,
 with the files that conflict apart from the ones they only share, and
 `--json` has them under `overlaps`.
 
