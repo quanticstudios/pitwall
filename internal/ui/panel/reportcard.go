@@ -34,7 +34,7 @@ func (t *Transcript) reportsKey() string {
 	if n == 0 {
 		return ""
 	}
-	return strconv.Itoa(n) + "/" + t.Reports[n-1].Key()
+	return strconv.Itoa(n) + "/" + t.Reports[n-1].Key() + "/" + string(t.Reports[n-1].Status) // a held turn's card is replaced
 }
 
 // reportColor is a status's color: Done green, In progress blue, Blocked red.

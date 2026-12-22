@@ -57,7 +57,7 @@ func TestReportCards(t *testing.T) {
 	}
 	// The same turn's Stop again (a hook sent twice) posts nothing new.
 	d.mu.Lock()
-	d.noteReport(d.st.Panes[1], "Opened PR #566 with the fix.\nDONE", time.Now())
+	d.noteReport(d.st.Panes[1], "Opened PR #566 with the fix.\nDONE", "", time.Now())
 	d.mu.Unlock()
 	if n := len(snapshot(d).Reports["pa"]); n != 1 {
 		t.Fatalf("%d cards after a repeated turn, want 1", n)

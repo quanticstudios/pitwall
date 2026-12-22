@@ -27,7 +27,8 @@ type WorkerEvent struct {
 // approvals first, then errors, blocked turns, pending CI on an open PR,
 // active work, merged or failing or open PRs, non-zero pane exits, and
 // completed turns. A turn that ended without DONE and with no question
-// (ReportProgress) is idle; a BLOCKED turn (ReportBlocked) needs you. Anything
+// (ReportProgress) is idle; a BLOCKED turn (ReportBlocked) needs you, and so
+// does a held stage (Lane.StageHold) unless its agent works. Anything
 // else (an idle agent, or a tab with no activity yet) is idle, as the sidebar
 // shows it.
 func (s *State) WorkerLaneState(w Workspace) LaneState {
@@ -51,7 +52,8 @@ func (s *State) WorkerLaneState(w Workspace) LaneState {
 		return LaneFailed
 	}
 	pr, hasPR := s.PRs[w.ID]
-	if isEndedTurn(act) && act.ReportStatus == ReportBlocked && (!hasPR || pr.State != PRMerged) {
+	blocked := isEndedTurn(act) && act.ReportStatus == ReportBlocked || (act == nil || isEndedTurn(act)) && w.Lane.StageHold() != ""
+	if blocked && (!hasPR || pr.State != PRMerged) {
 		return LaneNeedsYou
 	}
 	if hasPR && pr.State == PROpen && pr.CI() == CheckPending {

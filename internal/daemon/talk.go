@@ -25,9 +25,9 @@ import (
 // message until the agent waits there, and keeps each pane's last reply
 // for read.
 
-// maxReply is how much of a turn's last message the daemon keeps, as much
-// as pi's extension sends.
-const maxReply = 16000
+// maxReply is how many runes of a turn's last message the daemon keeps. It
+// is far past what agents write, so a report is read whole.
+const maxReply = 200_000
 
 // keepReply keeps msg, the full last message of a turn pane's agent
 // finished, for Read: redacted, then cut to maxReply runes. Callers hold
@@ -35,7 +35,7 @@ const maxReply = 16000
 func (d *Daemon) keepReply(pane, msg string) {
 	msg = logs.Redact(msg)
 	if r := []rune(msg); len(r) > maxReply {
-		msg = string(r[:maxReply])
+		msg = fmt.Sprintf("%s\n[pitwall cut the last %d of %d characters]", string(r[:maxReply]), len(r)-maxReply, len(r))
 	}
 	if d.replies == nil {
 		d.replies = map[string]string{}
@@ -248,6 +248,9 @@ type mail struct {
 	// admit is, per pane, the release of the checkout lease the last
 	// prompt typed there holds until its agent works (holdCheckout).
 	admit map[string]func()
+	// handed is what replacePane took from a pane it removed, for the queue
+	// file until the state with the prompt that has it is saved.
+	handed map[string]savedQueue
 }
 
 func newMail() mail {
@@ -533,8 +536,11 @@ func (d *Daemon) holdReason(pane string) string {
 	}
 	waitingStart := !d.mail.typed[pane].IsZero() && lastSignal.Before(d.mail.typed[pane])
 	qlen := len(d.mail.queue[pane])
+	handing := d.handingOff(pane)
 	d.mu.Unlock()
 	switch {
+	case handing != "":
+		return handing
 	case parked:
 		return fmt.Sprintf("%s is parked", prov)
 	case waking && stalled:
@@ -664,6 +670,9 @@ func (d *Daemon) userDeliver(pane string, l letter) error {
 	dropped = d.dropResume(m.Pane)
 	d.unpark(m.Pane)
 	d.mail.queue[m.Pane] = append(d.mail.queue[m.Pane], l)
+	if d.handingOff(m.Pane) != "" {
+		d.queuesChanged()
+	}
 	d.changed()
 	d.wake(m.Pane, 0)
 	return nil
@@ -721,6 +730,21 @@ func (d *Daemon) deliver(pane string) {
 	waiting, again := d.chatReason(pane)
 	d.mu.Lock()
 	if d.closing || d.frozen {
+		d.mu.Unlock()
+		return
+	}
+	if why := d.handingOff(pane); why != "" {
+		// why: typed now, a message would go to the agent about to be replaced.
+		q := d.mail.queue[pane]
+		for i := range q {
+			if !q[i].waitDelivery && q[i].notify != nil {
+				notifyLetter(q[i].notify, sendOutcome{queued: true, reason: why})
+				q[i].notify = nil
+			}
+		}
+		if len(q) > 0 {
+			d.wake(pane, sendLook.get())
+		}
 		d.mu.Unlock()
 		return
 	}
@@ -856,6 +880,11 @@ func (d *Daemon) deliver(pane string) {
 	d.mu.Lock()
 	q := d.mail.queue[pane]
 	if i >= len(q) { // the pane closed
+		d.mu.Unlock()
+		return
+	}
+	if d.handingOff(pane) != "" { // why: the stage can end while the pane is read above
+		d.wake(pane, sendLook.get())
 		d.mu.Unlock()
 		return
 	}
@@ -1082,7 +1111,7 @@ func (d *Daemon) deliver(pane string) {
 				d.st.Notice = "Message not sent: " + err.Error()
 				d.changed()
 			}
-			if persistableMail(l) {
+			if inQueueFile(l) {
 				d.queuesChanged()
 			}
 			log.Printf("pane %s: message not sent: %q", pane, err)
@@ -1113,7 +1142,7 @@ func (d *Daemon) deliver(pane string) {
 	l.notify = nil
 	if isChat {
 		d.chatSent(pane, nil)
-	} else if persistableMail(l) {
+	} else if inQueueFile(l) {
 		d.queuesChanged()
 	}
 	if l.notice != "" {
@@ -1160,7 +1189,7 @@ func (d *Daemon) dropLetterErrLocked(pane string, i int, err error, event string
 		d.st.Notice = "Message not sent: " + err.Error()
 	}
 	d.changed()
-	if persistableMail(l) {
+	if inQueueFile(l) {
 		d.queuesChanged()
 	}
 	log.Printf("pane %s: dropped queued message: %q", pane, err)
@@ -1211,7 +1240,7 @@ func (d *Daemon) dropQueuedMail(pane, why string, keepChat bool) {
 		if l.phone != 0 {
 			d.notePhoneDropped(pane, l.phone)
 		}
-		if persistableMail(l) {
+		if inQueueFile(l) {
 			persistedDropped++
 			d.emitEventLocked(web.ControlEvent{
 				Event:  "queued.dropped",

@@ -211,7 +211,8 @@ func (d *Daemon) dropOrphanForms() {
 	})
 	for i := range d.st.Workspaces {
 		w := &d.st.Workspaces[i]
-		if w.Lane.SignOff != nil && d.stagePaneLocked(*w) == "" {
+		// why: a state from an older pitwall may not name the pane, and its sign-off must stay.
+		if i := w.Lane.StageIndex; w.Lane.SignOff != nil && i >= 0 && i < len(w.Lane.Stages) && w.Lane.Stages[i].Pane != "" && d.stagePaneLocked(*w) == "" {
 			w.Lane.SignOff = nil
 		}
 	}

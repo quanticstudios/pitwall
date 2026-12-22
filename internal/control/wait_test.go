@@ -1,10 +1,39 @@
 package control
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 )
+
+// TestWaitHeldStage: a finished pane whose stage is held is blocked, with why.
+func TestWaitHeldStage(t *testing.T) {
+	held := func(state model.AgentState, hold, stagePane string) model.State {
+		st := driveState(model.ProviderClaude, state, false, 0)
+		i := slices.IndexFunc(st.Workspaces, func(w model.Workspace) bool { return w.ID == st.Panes[0].WorkspaceID })
+		st.Workspaces[i].Lane = model.Lane{Stages: []model.StageStep{{Agent: "reviewer", Pane: stagePane, Hold: hold}}}
+		return st
+	}
+	mail := func(st model.State) model.State { st.Queued = map[string]int{"p": 1}; return st }
+	for _, tc := range []struct {
+		name string
+		st   model.State
+		want Outcome
+	}{
+		{"no verdict", held(model.StateCompleted, model.HoldNoVerdict, "p"), Outcome{Reason: Blocked, Question: "reviewer (no verdict)"}},
+		{"idle after a restart", held("", model.HoldNoVerdict, ""), Outcome{Reason: Blocked, Question: "reviewer (no verdict)"}},
+		{"its own reason", held(model.StateCompleted, model.HoldBlocked+"no access", "p"), Outcome{Reason: Blocked, Question: "no access"}},
+		{"mail waits", mail(held(model.StateCompleted, model.HoldNoVerdict, "p")), Outcome{}},
+		{"pane unknown", held(model.StateCompleted, model.HoldNoPane, "q"), Outcome{Reason: Blocked, Question: "reviewer (pane unknown)"}},
+		{"asked again", held(model.StateWorking, model.HoldNoVerdict, "p"), Outcome{}},
+		{"another pane of the tab", held(model.StateCompleted, model.HoldNoVerdict, "q"), Outcome{Reason: Reached, State: "done"}},
+	} {
+		if got := step(t, "done", []model.State{tc.st}, 0, false); !same(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+}
 
 func TestWait(t *testing.T) {
 	claude, shell := model.ProviderClaude, model.Provider("")

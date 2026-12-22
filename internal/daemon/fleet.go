@@ -415,6 +415,14 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	if agentName == "" {
 		env = append(env, profEnv...)
 	}
+	var in, out []letter
+	if closed == nil {
+		role := w.Lane.Agent
+		if i := w.Lane.StageIndex; i >= 0 && i < len(w.Lane.Stages) {
+			role = w.Lane.Stages[i].Agent
+		}
+		cmd, in, out = d.withMail(e.pane, role, cmd)
+	}
 	if err := d.start(id, cmd, w.Path, w.Ports, env); err != nil {
 		if closed != nil {
 			d.unplaceClosed(e.ws)
@@ -441,6 +449,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	l := w.Lane
 	prevModel := cmp.Or(d.settingsOf(e.pane).model, was.Model)
 	var closing []Pane
+	done := func() {}
 	if closed != nil {
 		w.Tabs = []model.Tab{{ID: newID(), Layout: &layout.Node{Pane: id}}}
 		w.ActiveTab = w.Tabs[0].ID
@@ -449,7 +458,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		if e.fix != nil {
 			d.keepStageReply(w.ID, e.pane, "")
 		}
-		closing = d.removePane(e.pane)
+		closing, done = d.replacePane(e.pane, id, in, out)
 	}
 	if w = d.workspace(e.ws); w != nil {
 		now := time.Now()
@@ -489,6 +498,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			laneAgent = agentName
 			signOff = nil
 			stages[stageIdx].FinishedAt = time.Time{}
+			stages[stageIdx].Hold = ""
 			stages[stageIdx].Pane = id
 			stages[stageIdx].Driver = preset.Name
 			stages[stageIdx].Model = p.Model
@@ -497,7 +507,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 				stages[i] = model.StageStep{Agent: stages[i].Agent}
 			}
 		} else if stageIdx >= 0 && stageIdx < len(stages) {
-			stages[stageIdx].Pane = id
+			stages[stageIdx].Pane, stages[stageIdx].Hold = id, ""
 			stages[stageIdx].Driver = preset.Name
 			stages[stageIdx].Model = cmp.Or(p.Model, stages[stageIdx].Model)
 		}
@@ -524,6 +534,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	delete(d.prs.red, e.key)
 	d.changed()
 	d.mu.Unlock()
+	done()
 	closeAll(closing)
 	log.Printf("fleet: tab %s: started %s in place of pane %s (asked %v, fix %v)", e.ws, preset.Name, e.pane, e.asked, e.fix != nil)
 	return nil

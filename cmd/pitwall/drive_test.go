@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -330,6 +331,30 @@ func TestCLIWaitChildren(t *testing.T) {
 				t.Fatalf("code %d out %q stderr %q; want %d %q", code, out, stderr, tc.code, tc.out)
 			}
 		})
+	}
+}
+
+// A reviewer that ended with DONE and no verdict is blocked, not done.
+func TestCLIWaitHeldStage(t *testing.T) {
+	st := fleetState(model.StateCompleted, model.StateCompleted)
+	st.State.Workspaces[2].Lane = model.Lane{StageIndex: 1, Stages: []model.StageStep{{Agent: "engineer"}, {Agent: "reviewer", Hold: model.HoldNoVerdict}}}
+	for _, args := range [][]string{nil, {"--done-line"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			fakeFleet(t, []any{st}, []string{"DONE", "DONE"}, "")
+			t.Setenv("PITWALL_PANE", "po")
+			code, out, stderr := cliOutput(append([]string{"wait", "--children", "--until", "done", "--timeout", "2s"}, args...)...)
+			if code != 2 || !strings.Contains(out, "w1 blocked: reviewer (no verdict)") {
+				t.Fatalf("code %d out %q stderr %q", code, out, stderr)
+			}
+		})
+	}
+	// After a restart its pane may have no turn, and nothing would start one.
+	st.State.Activities = slices.DeleteFunc(st.State.Activities, func(a model.Activity) bool { return a.WorkspaceID == st.State.Workspaces[2].ID })
+	st.State.Workspaces[2].Lane.Stages[1].Hold = model.HoldBlocked + "no access"
+	fakeFleet(t, []any{st}, []string{"DONE", "DONE"}, "")
+	t.Setenv("PITWALL_PANE", "po")
+	if code, out, stderr := cliOutput("wait", "--children", "--until", "done", "--timeout", "2s"); code != 2 || !strings.Contains(out, "w1 blocked: no access") {
+		t.Fatalf("code %d out %q stderr %q", code, out, stderr)
 	}
 }
 

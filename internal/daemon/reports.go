@@ -83,8 +83,9 @@ func cut(s string, n int) string {
 // noteReport posts the card of the turn pane p's agent just ended, its
 // last message msg, into the chat of p's orchestrator: the tab that
 // started p's tab. One card per turn: a turn already posted stays as it
-// is. Callers hold d.mu, after keepReply counted the turn.
-func (d *Daemon) noteReport(p model.Pane, msg string, at time.Time) {
+// is, unless held, why the turn's DONE does not count (holdStage), is set.
+// Callers hold d.mu, after keepReply counted the turn.
+func (d *Daemon) noteReport(p model.Pane, msg, held string, at time.Time) {
 	i := slices.IndexFunc(d.st.Workspaces, func(w model.Workspace) bool { return w.ID == p.WorkspaceID })
 	if i < 0 || d.st.Workspaces[i].Parent == "" || d.st.Workspaces[i].RemoteParent {
 		return
@@ -104,12 +105,18 @@ func (d *Daemon) noteReport(p model.Pane, msg string, at time.Time) {
 	}
 	r := model.Report{Tab: w.ID, Pane: p.ID, Name: name, PR: d.st.PRs[w.ID].Number, Turn: d.turnCount[p.ID], At: at}
 	r.Status, r.Line, r.Body = parseReport(msg)
+	if held != "" {
+		r.Status, r.Line = model.ReportBlocked, held
+	}
 	if m := prRef.FindStringSubmatch(msg); r.PR == 0 && m != nil {
 		r.PR, _ = strconv.Atoi(cmp.Or(m[1], m[2]))
 	}
 	old := d.st.Reports[chat]
-	if slices.ContainsFunc(old, func(o model.Report) bool { return o.Key() == r.Key() }) {
-		return
+	if i := slices.IndexFunc(old, func(o model.Report) bool { return o.Key() == r.Key() }); i >= 0 {
+		if held == "" {
+			return
+		}
+		old = slices.Delete(slices.Clone(old), i, i+1) // why: the hold can come after the card, once a subagent ends
 	}
 	if d.st.Reports == nil {
 		d.st.Reports = map[string][]model.Report{}

@@ -928,9 +928,8 @@ tab says "a review sent this back; waits for a review to pass". A new push does
 not end the hold, and neither does a daemon restart or a review without a
 readable verdict. Two things do: a reviewer stage in the same tab that ends with
 `SHIP` and `DONE`, or you turning the switch off and on again. A worker without
-a reviewer stage needs the second. So does a reviewer that was running when the
-daemon restarted, since pitwall no longer knows which pane is the reviewer's;
-an agent split beside it can hold the merge but not release it. A review counts only while the switch is on,
+a reviewer stage needs the second. An agent split beside the reviewer can hold
+the merge but not release it. A review counts only while the switch is on,
 so turning it on later starts without a hold. `pitwall fleet fix` is refused
 while pitwall is merging that pull request.
 
@@ -3337,7 +3336,8 @@ The new agent's first prompt has the contract and the role's brief, and then:
    is not [local-only](#local-only-work)
 
 pitwall cuts the task to 24 KiB, the report to 12, the review to 32, the
-diff stat to 6 and the rejected approaches to 8, and marks each cut. On
+diff stat to 6 and the rejected approaches to 8, and marks each cut. The marks
+on the report and the review name a file with the full text. On
 Windows, where a command line holds about 32,000 characters, it cuts them
 further until the prompt fits. When it has no text for a part, the prompt
 says so. It has no original task for a worker that got its task by a
@@ -3568,7 +3568,44 @@ through `pitwall send`.
 All later hand-offs follow `hands_off_to` automatically on `DONE` (`frontend`
 to `reviewer`, `reviewer` to `qa`), casting `other_family` roles such as
 `reviewer` from a family other than the stage that wrote the code. When a stage
-has no next agent, `DONE` ends the chain and the lane reads `done`. Stage state
+has no next agent, `DONE` ends the chain and the lane reads `done`.
+
+A `reviewer` stage needs a verdict as well as `DONE`: a line that starts with
+`Verdict: SHIP` or `Verdict: FIX`, or with the bare word and punctuation, such
+as `FIX, two findings`. More text may follow it. Lines in lists, code blocks
+and sentences don't count, and the last verdict line wins. `FIX` hands the work
+back to the stage that wrote the code. With no readable verdict, or a `FIX` no
+earlier stage can take while a later one waits, the chain stops there. The tab
+needs you and says why, `stage_chain` reads `reviewer ● (no verdict)`, and
+pitwall tells the orchestrator once. If that reviewer later ends with
+`BLOCKED: <why>`, its reason takes the place of the missing verdict. The chain goes on when the reviewer ends a
+later turn with a verdict, and what it reported before goes along.
+
+Only the pane pitwall started for a stage can end it. A `DONE` from an agent
+split beside it changes nothing, also after a daemon restart. That pane can be
+gone: closed, exited, a shell since its agent could not resume, or restarted
+with `tmux respawn-pane`. A `DONE` from any other agent in the tab then stops the chain at `engineer ● (pane unknown)`,
+whatever the stage, a worker of one stage included, and pitwall tells the
+orchestrator once. The same happens to a hand-off or sign-off that a restart
+finds without its pane; the sign-off ends and the stage keeps its spec. State saved by an older pitwall does not name the pane:
+a tab with one agent pane uses that one, and a tab with more stops the same way.
+Check the work, then use **Respawn as** in the fleet view to run the stage
+again, or `pitwall fleet fix` to send it back.
+
+The next stage's prompt has up to 32 KiB of the report, less on Windows. A
+longer one is cut with a line that names the file with all of it, in
+`stage-reports` under pitwall's state folder. The diff stat is cut at 6 KiB. On
+Windows the hand-off fails with a notice when even a cut report does not fit. pitwall redacts secrets in those
+files and deletes them after 30 days.
+
+Messages from `pitwall send`, the chat or the phone that still wait for a stage
+when it ends go at the end of the next one's first prompt, each with who sent
+it. A message with an image cannot, nor one that makes the prompt longer than
+120 KiB, or about 32,000 characters on Windows. pitwall tells the agent that
+sent it, and shows a notice. If the next agent does not start, the messages keep
+waiting for the old one. Fix rounds and respawns do the same.
+
+Stage state
 persists across daemon restarts. `pitwall ls --json` reports `stage`, `stages`
 and `stage_chain`, and the fleet inspector shows the chain progress (for
 example `designer ✓ → frontend ● → reviewer → qa`).

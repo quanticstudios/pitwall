@@ -1047,15 +1047,15 @@ func TestMergeWhenGreenStages(t *testing.T) {
 }
 
 // TestMergeWhenGreenNoVerdict: a reviewer that ends without a readable
-// verdict finishes its chain and clears no hold. Asked again, its SHIP does.
+// verdict is held in its stage and clears no hold. Asked again, its SHIP does.
 func TestMergeWhenGreenNoVerdict(t *testing.T) {
 	h, turn, _ := stageHub(t, "engineer")
 	turn("Added cache.\nDONE", 1)
 	turn("FIX: 1 finding\nDONE", 0)
 	turn("Added mutex.\nDONE", 1)
-	turn("Looks fine to me, I would SHIP this.\nDONE", 2)
+	turn("Looks fine to me, I would SHIP this.\nDONE", 1)
 	h.wantWhy("no verdict", sentBack)
-	turn("SHIP", 2)
+	turn("SHIP", 1)
 	h.wantWhy("SHIP in a turn that did not end with DONE", sentBack)
 	turn("SHIP\nDONE", 2)
 	if am := h.tick(next); am != (model.AutoMerge{}) {
@@ -1103,19 +1103,40 @@ func TestMergeWhenGreenSplitVerdict(t *testing.T) {
 	h.wantSaved()
 }
 
-// TestMergeWhenGreenRestartedReviewer: after a restart the daemon no longer
-// knows the reviewer's pane, so no SHIP releases the hold, not even once the
-// chain ended.
+// TestMergeWhenGreenRestartedReviewer: after a restart the reviewer's own
+// SHIP still releases the hold, also asked again once its chain ended, and
+// its FIX still holds. A split's SHIP does not release it.
 func TestMergeWhenGreenRestartedReviewer(t *testing.T) {
 	h, turn, restart := stageHub(t, "engineer")
 	turn("Added cache.\nDONE", 1)
 	turn("FIX: 1 finding\nDONE", 0)
 	turn("Added mutex.\nDONE", 1)
 	restart()
-	for range 2 {
-		turn("SHIP\nDONE", 2)
-		h.wantWhy("SHIP after a restart", sentBack)
+	h.wantWhy("after a restart", sentBack)
+	split := addSplit(t, h.d, h.tab)
+	sendStopHook(t, h.d, split, model.ProviderClaude, "SHIP\nDONE")
+	h.wantWhy("the split's SHIP", sentBack)
+	h.d.mu.Lock()
+	closing := h.d.removePane(split)
+	h.d.mu.Unlock()
+	closeAll(closing)
+	turn("SHIP\nDONE", 2)
+	if am := h.auto(); !am.On || am.Hold {
+		t.Fatalf("after the reviewer's SHIP: %+v", am)
 	}
+	turn("FIX: 1 finding\nDONE", 2)
+	h.wantWhy("FIX after the chain", sentBack)
+	restart()
+	turn("SHIP\nDONE", 2)
+	if am := h.auto(); !am.On || am.Hold {
+		t.Fatalf("after another restart: %+v", am)
+	}
+
+	h, turn, restart = stageHub(t, "engineer")
+	turn("Added cache.\nDONE", 1)
+	restart()
+	turn("FIX: 1 finding\nDONE", 0)
+	h.wantWhy("FIX after a restart", sentBack)
 }
 
 // TestMergeWhenGreenReviewerAlone: a FIX with no author stage to go back to

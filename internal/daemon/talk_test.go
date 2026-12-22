@@ -119,8 +119,8 @@ func TestRead(t *testing.T) {
 	}
 	long := strings.Repeat("é", maxReply+10)
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"`+long+`"}`)
-	if r := read("a"); len([]rune(r.Text)) != maxReply {
-		t.Fatalf("kept %d runes, want %d", len([]rune(r.Text)), maxReply)
+	if r := read("a"); r.Text != strings.Repeat("é", maxReply)+"\n[pitwall cut the last 10 of 200010 characters]" {
+		t.Fatalf("kept %d runes, want %d and a mark", len([]rune(r.Text)), maxReply)
 	}
 	claudeHook(t, d, "a", `{"hook_event_name":"Stop","last_assistant_message":"The plan:\n1. API_KEY=hunter2hunter2"}`)
 	if r := read("a"); r.Err != "" || r.Text != "The plan:\n1. API_KEY="+logs.Redacted {

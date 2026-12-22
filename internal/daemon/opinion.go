@@ -29,6 +29,10 @@ var readOnly = map[string][]string{
 // tab's agent.
 const reviewNote = "Another agent reviewed your changes. Verify each blocker and major against the code before changing anything, and say which findings you dropped and why."
 
+// maxRelay is how many bytes of a second opinion are pasted into the tab's
+// agent.
+const maxRelay = 16000
+
 // reviewPrompt is the reviewer's instructions; %[1]s is the base ref.
 // Adapted from forge (MIT): prompts/review.md
 const reviewPrompt = `# Second opinion
@@ -148,7 +152,7 @@ func (d *Daemon) relayReview(pane string) {
 	if d.panes[to] == nil {
 		return // the reviewed pane closed
 	}
-	d.mail.queue[to] = append(d.mail.queue[to], letter{from: pane, text: reviewNote + "\n\n" + d.replies[pane]})
+	d.mail.queue[to] = append(d.mail.queue[to], letter{from: pane, text: reviewNote + "\n\n" + bound(d.replies[pane], maxRelay)})
 	d.queuesChanged()
 	d.changed()
 	d.wake(to, 0)
