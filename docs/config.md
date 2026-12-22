@@ -92,7 +92,7 @@ archive_on_merge = false                # archive a merged worktree tab without 
 send_failures_on_fail = false           # send CI failures once per head commit, green after red, and PR merge or close
 send_review_on_request = false          # send requested changes once per review
 # auto_send_failures = false            # older name; send_failures_on_fail overrides it
-conflict_radar = true                   # mark tabs whose branches change the same files
+conflict_radar = true                   # mark tabs whose branches change the same files; false also stops the fleet's conflict line
 
 [worktrees]
 # port_base = 3000
@@ -156,6 +156,7 @@ nudge = ""                              # the one line past the timebox; empty u
 escalate = "parent"                     # or "respawn", "off": CI red after two sends
 routing = "static"                      # or "auto": the first eligible preset in lane order
 limit_fallback_at = 85                  # 1 to 100: auto skips a preset with a usage window at or past it
+conflict_exclude = ["CHANGELOG.md"]     # files the fleet's conflict line leaves out
 
 [fleet.concurrency]                     # running fleet workers per agent in auto; 0 is no cap
 claude = 0                              # also codex, agy, gemini, pi and opencode
@@ -318,6 +319,16 @@ the two-send limit, so failure sends go to the worker for every new failing
 commit, as they do for a tab outside the fleet. Unknown `escalate` and
 `routing` values fall back to `parent` and `static`, and
 `pitwall config check` names them.
+
+`[fleet] conflict_exclude` lists path globs for files that conflict in
+nearly every branch. The line that tells an orchestrator two of its workers
+would conflict (see usage.md, Fleet mode) leaves them out; the sidebar's
+marks and `pitwall fleet ls` still show them. A glob matches the path from
+the repository root, `*` matches any text except `/`, and a glob without
+`/` matches the file name in any folder. The default is `["CHANGELOG.md"]`,
+your list replaces it, and `[]` leaves nothing out. `[git] conflict_radar =
+false` turns the line off along with the marks and the notice, and
+`pitwall fleet ls` then lists no overlaps.
 
 ### Council
 

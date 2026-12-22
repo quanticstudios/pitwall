@@ -23,7 +23,8 @@ const fleetUsage = `usage:
   pitwall fleet set [--session <name>] [--tab <tab>] [<file>|-]
                           add or update tasks from a fleet map on stdin or in a file
   pitwall fleet ls [--session <name>] [--json]
-                          list the session's fleet plans and selected orchestrator
+                          list the session's fleet plans, selected orchestrator
+                          and workers whose branches change the same files
   pitwall fleet choose [--session <name>] <tab>|all
                           select an orchestrator, or show all in the session
   pitwall fleet cast [--session <name>] [--tab <tab>] (<agent>=<model>... | --clear)
@@ -176,6 +177,9 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	if err != nil || command != "ls" {
 		return err
 	}
+	if data["overlaps"], err = fleetOverlaps(data); err != nil {
+		return err
+	}
 	if jsonOut {
 		return json.NewEncoder(out).Encode(data)
 	}
@@ -304,8 +308,10 @@ func printFleet(out io.Writer, data map[string]any) error {
 		return err
 	}
 	if len(plans) == 0 {
-		_, err := fmt.Fprintln(out, "No fleet plans.")
-		return err
+		if _, err := fmt.Fprintln(out, "No fleet plans."); err != nil {
+			return err
+		}
+		return printOverlaps(out, data["overlaps"])
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
@@ -345,5 +351,8 @@ func printFleet(out io.Writer, data map[string]any) error {
 			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stack, t.Branch, t.Onto, t.Lane, t.Driver, tab, strings.Join(waits, ", "), t.Title)
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	return printOverlaps(out, data["overlaps"])
 }

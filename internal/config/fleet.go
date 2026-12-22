@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +27,8 @@ type Fleet struct {
 	Routing         *string          `toml:"routing" enum:"static,auto" doc:"Static picks the lane's preset. Auto picks the first available preset in lane order"`
 	LimitFallbackAt *float64         `toml:"limit_fallback_at" min:"1" max:"100" doc:"In auto routing, skip an agent when a current usage window reaches this percent. The default is 85"`
 	Concurrency     FleetConcurrency `toml:"concurrency" doc:"Maximum running fleet workers per agent in auto routing. 0 leaves the agent uncapped"`
+
+	ConflictExclude []string `toml:"conflict_exclude" doc:"Leave files out of the line that tells an orchestrator two of its workers conflict, for files nearly every branch changes. Path globs from the repository root, where * matches any text except /; a glob without / matches the file name in any folder. The default is CHANGELOG.md, [] leaves nothing out"`
 }
 
 // FleetConcurrency is [fleet.concurrency].
@@ -75,6 +78,7 @@ type FleetSettings struct {
 	Routing         string
 	LimitFallbackAt float64
 	Concurrency     map[model.Provider]int
+	ConflictExclude []string // valid globs only; see ExcludesConflict
 }
 
 // LaneSettings is one lane resolved.
@@ -123,6 +127,19 @@ func (f FleetSettings) Brief(text string) (string, error) {
 	return c + "\n\n" + text, nil
 }
 
+// ExcludesConflict reports whether [fleet] conflict_exclude leaves file, a
+// path from the repository root, out of the fleet's conflict warning.
+func (f FleetSettings) ExcludesConflict(file string) bool {
+	return slices.ContainsFunc(f.ConflictExclude, func(glob string) bool {
+		name := file
+		if !strings.Contains(glob, "/") {
+			name = path.Base(file)
+		}
+		ok, _ := path.Match(glob, name)
+		return ok
+	})
+}
+
 // Timebox is the timebox of the lane named name, 0 for none.
 func (f FleetSettings) Timebox(name string) time.Duration {
 	for _, l := range f.Lanes {
@@ -137,7 +154,7 @@ func defaultFleet() Fleet {
 	off := false
 	routing := RoutingStatic
 	limit := float64(DefaultLimitFallbackAt)
-	f := Fleet{Enabled: &off, Nudge: DefaultNudge, Escalate: "parent", Routing: &routing, LimitFallbackAt: &limit}
+	f := Fleet{Enabled: &off, Nudge: DefaultNudge, Escalate: "parent", Routing: &routing, LimitFallbackAt: &limit, ConflictExclude: []string{"CHANGELOG.md"}}
 	for i, l := range []*Lane{&f.Small, &f.Normal, &f.Big} {
 		tb := DefaultTimeboxes[i]
 		l.Timebox = &tb
@@ -177,6 +194,16 @@ func resolveFleet(c Fleet, presets []AgentPreset) (FleetSettings, []issue) {
 		}
 	}
 	f.Concurrency, issues = resolveFleetConcurrency(c.Concurrency, issues)
+	if c.ConflictExclude == nil { // unset; [] is an empty list
+		c.ConflictExclude = defaultFleet().ConflictExclude
+	}
+	for _, glob := range c.ConflictExclude {
+		if _, err := path.Match(glob, ""); err != nil {
+			issues = append(issues, issue{"fleet.conflict_exclude", fmt.Sprintf("%q is not a glob: %v", glob, err)})
+		} else {
+			f.ConflictExclude = append(f.ConflictExclude, glob)
+		}
+	}
 	if p := strings.TrimSpace(c.Contract); p != "" {
 		if rest, ok := strings.CutPrefix(p, "~/"); ok {
 			home, _ := os.UserHomeDir()

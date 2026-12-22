@@ -161,3 +161,30 @@ fallbacks = ["Quick"]
 		t.Error("fallbacks turned on a lane without a primary preset")
 	}
 }
+
+// [fleet] conflict_exclude is CHANGELOG.md until set, [] excludes nothing,
+// and a bad glob is reported and dropped.
+func TestFleetConflictExclude(t *testing.T) {
+	for _, c := range []struct {
+		name, toml string
+		out, in    []string
+		problem    string
+	}{
+		{"default", "", []string{"CHANGELOG.md", "apps/web/CHANGELOG.md"}, []string{"proto.go", "changelog.md"}, ""},
+		{"empty", "conflict_exclude = []", nil, []string{"CHANGELOG.md"}, ""},
+		{"globs", `conflict_exclude = ["docs/*.md", "*.lock", "["]`, []string{"docs/a.md", "x/y/bun.lock"},
+			[]string{"CHANGELOG.md", "docs/x/a.md", "sub/docs/a.md"}, `fleet.conflict_exclude: "[" is not a glob`},
+	} {
+		s, probs := LoadFile(write(t, t.TempDir(), "config.toml", "[fleet]\n"+c.toml+"\n"))
+		if c.problem == "" && len(probs) != 0 || c.problem != "" && (len(probs) != 1 || !strings.Contains(probs[0].Msg, c.problem)) {
+			t.Errorf("%s: problems %v, want %q", c.name, probs, c.problem)
+		}
+		for want, files := range map[bool][]string{true: c.out, false: c.in} {
+			for _, f := range files {
+				if s.Fleet.ExcludesConflict(f) != want {
+					t.Errorf("%s: ExcludesConflict(%q) = %v", c.name, f, !want)
+				}
+			}
+		}
+	}
+}

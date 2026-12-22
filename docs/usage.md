@@ -957,7 +957,9 @@ review view on it. The first time two tabs share a file while one of them has an
 "billing and acme-api both edit src/server/router.ts"; it comes back only for
 a new file or a new conflict. pitwall checks when it refreshes the branch
 stats, at most every 30 seconds, and only while tabs sit on two or more
-branches. Set `conflict_radar = false` under `[git]` to turn it off.
+branches. Set `conflict_radar = false` under `[git]` to turn it off. In
+[Fleet mode](#fleet-mode), an orchestrator also hears of conflicts between
+its workers before any pull request opens.
 
 A soft green broadcast mark under a tab's agent icon means you can drive
 that agent from another device: Claude Code with `/remote-control` on.
@@ -2930,6 +2932,25 @@ once, and a daemon restart keeps that. When the new agent fails to start,
 the old one keeps running and the parent tab gets the line instead. `off`
 turns escalation and its two-send limit off, so a worker gets every
 failing commit's checks as any tab does.
+
+When two workers of one orchestrator have commits that would conflict on
+merge, the orchestrator's agent gets a line from pitwall once its turn ends:
+
+```text
+pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or give one worker the file.
+```
+
+It needs no pull request. A worker belongs to the tab whose plan holds its
+task, else to the tab that started it. Each pair and file is told once, a
+daemon restart included, and one check that finds several conflicts sends
+one line. Sharing a file that merges cleanly sends nothing, nor does
+uncommitted work, which can still change, or a worker whose pull request
+merged. `conflict_exclude` lists path globs to leave out, for files nearly
+every branch changes; it is `["CHANGELOG.md"]` until you set it.
+`pitwall fleet ls` lists every overlap between workers, uncommitted ones and
+excluded files included. The line needs fleet mode, and `conflict_radar =
+false` under `[git]` turns it off. An orchestrator in a chat, or on another
+machine than its workers, gets no line.
 
 When a worker starts, pitwall records the preset it picked and why, and
 the presets auto routing skipped, each with its reason. Routing happens

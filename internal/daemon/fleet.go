@@ -122,11 +122,17 @@ func (d *Daemon) checkFleet(now time.Time) {
 
 func (d *Daemon) sendNotes(notes []note) {
 	for _, n := range notes {
-		m := proto.Send{Pane: n.pane, Text: n.text}
-		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetPitwall, cmp.Or(n.kind, model.FleetNudge), ""); err != nil {
+		if err := d.sendNote(n); err != nil {
 			log.Printf("fleet: pane %s: %q", n.pane, err)
 		}
 	}
+}
+
+// sendNote queues n for its pane's agent, which gets it once its turn ends.
+func (d *Daemon) sendNote(n note) error {
+	m := proto.Send{Pane: n.pane, Text: n.text}
+	_, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetPitwall, cmp.Or(n.kind, model.FleetNudge), "")
+	return err
 }
 
 // escalation is a lane worker whose checks failed again after two sends,

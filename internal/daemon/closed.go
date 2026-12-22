@@ -209,6 +209,7 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 // Callers hold d.mu.
 func (d *Daemon) repoint(old, id string) {
 	d.repointFleet(old, id)
+	d.conflicts.repoint(old, id)
 	for i := range d.st.Workspaces {
 		if w := &d.st.Workspaces[i]; w.Parent == old && !w.RemoteParent {
 			w.Parent = id

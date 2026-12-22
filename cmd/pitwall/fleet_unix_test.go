@@ -5,12 +5,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/fleet"
 )
 
 func TestFleetCLI(t *testing.T) {
@@ -104,5 +109,86 @@ preset = "Quick"
 	run("", "clear")
 	if out := run("", "ls"); !strings.Contains(out, "Scope: all\nNo fleet plans.") {
 		t.Fatalf("cleared ls: %s", out)
+	}
+}
+
+// TestFleetLsOverlaps: fleet ls names two workers whose branches conflict,
+// in text and --json, with no plan and no pull request, and the shared file
+// that merges cleanly apart from the one that does not.
+func TestFleetLsOverlaps(t *testing.T) {
+	startRealDaemon(t)
+	repo := gitRepo(t)
+	git := func(args ...string) {
+		t.Helper()
+		args = append([]string{"-C", repo, "-c", "user.name=CLI Test", "-c", "user.email=cli@example.invalid", "-c", "commit.gpgsign=false"}, args...)
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %q: %v: %s", args, err, out)
+		}
+	}
+	commit := func(proto, notes string) {
+		t.Helper()
+		for name, text := range map[string]string{"proto.txt": proto, "notes.txt": notes} {
+			if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("add", "proto.txt", "notes.txt")
+		git("commit", "--quiet", "-m", "work")
+	}
+	commit("level 1\n", "1\n2\n3\n4\n5\n")
+	git("switch", "--quiet", "-c", "demo-1")
+	commit("level 2\n", "one\n2\n3\n4\n5\n")
+	git("switch", "--quiet", "-c", "demo-2", "main")
+	commit("level 3\n", "1\n2\n3\n4\nfive\n")
+	git("switch", "--quiet", "main")
+
+	code, started, stderr := cliOutput("new", "--json", "-n", "lead", repo, "--", "/bin/sh", "-c", "sleep 60")
+	if code != 0 {
+		t.Fatalf("new: %d %s", code, stderr)
+	}
+	var lead runResult
+	if err := json.Unmarshal([]byte(started), &lead); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PITWALL_PANE", lead.PaneID)
+	t.Chdir(repo)
+	ls := func(args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := runFleet(append([]string{"ls"}, args...), strings.NewReader(""), &out, &stderr); code != 0 {
+			t.Fatalf("fleet ls: %d %s", code, &stderr)
+		}
+		return out.String()
+	}
+	if out := ls("--json"); !strings.Contains(out, `"overlaps":[]`) {
+		t.Fatalf("ls --json without workers: %s", out)
+	}
+	for _, b := range []string{"demo-1", "demo-2"} {
+		if code, _, stderr := worktreeOutput("new", b, "--branch", b, "--ticket", strings.ToUpper(b), "--", "/bin/sh", "-c", "sleep 60"); code != 0 {
+			t.Fatalf("worktree new %s: %d %s", b, code, stderr)
+		}
+	}
+	// A new worktree waits for the next stats refresh; a new tab asks for one.
+	if code, _, stderr := cliOutput("new", "-n", "refresh", repo, "--", "/bin/sh", "-c", "sleep 60"); code != 0 {
+		t.Fatalf("new: %d %s", code, stderr)
+	}
+	var data struct{ Overlaps []fleet.Overlap }
+	for end := time.Now().Add(time.Minute); len(data.Overlaps) == 0; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("no overlap: %s", ls("--json"))
+		}
+		if err := json.Unmarshal([]byte(ls("--json")), &data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := data.Overlaps[0]
+	if len(data.Overlaps) != 1 || o.Owner == "" || o.Workers[0].Ticket != "DEMO-1" || o.Workers[1].Branch != "demo-2" ||
+		!slices.Equal(o.Files, []string{"proto.txt", "notes.txt"}) || !slices.Equal(o.Conflicts, []string{"proto.txt"}) {
+		t.Fatalf("overlaps %+v", data.Overlaps)
+	}
+	text := strings.Join(strings.Fields(ls()), " ")
+	want := fmt.Sprintf("Overlaps: ORCHESTRATOR WORKER WORKER CONFLICTS ALSO SHARED @%s DEMO-1 @%s DEMO-2 @%s proto.txt notes.txt", o.Owner, o.Workers[0].Tab, o.Workers[1].Tab)
+	if !strings.Contains(text, want) {
+		t.Fatalf("ls: %s\nwant %s", text, want)
 	}
 }

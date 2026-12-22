@@ -434,6 +434,21 @@ and the old agent keeps running. Each task escalates once. A worker whose
 pull request is open reads `pr-open`; wait with `--until idle` to review
 it before it merges.
 
+When two of your workers have commits that would conflict on merge, your
+pane gets one line naming both, their tickets and the files, before any
+pull request opens:
+
+```text
+pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or give one worker the file.
+```
+
+Act on it then, while the branches are small: tell one worker with
+`pitwall send` to rebase onto the other's branch, or to leave the file to
+the other. pitwall tells you about a pair and a file once, so don't wait
+for a reminder. `pitwall fleet ls` lists all overlaps between your workers,
+with the files that conflict apart from the ones they only share, and
+`--json` has them under `overlaps`.
+
 The user picks how a lane chooses its preset. With `routing = "static"`
 it runs the lane's first preset. With `"auto"` it runs the first one in
 the lane's list whose agent is under the user's usage threshold, under its

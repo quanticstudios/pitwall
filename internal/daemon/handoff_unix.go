@@ -473,6 +473,7 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 		return nil, nil, err
 	}
 	// Committed: nothing below fails.
+	d.conflicts.open(o.FleetConflicts)
 	d.fleetJournal.open(o.FleetMessages)
 	d.fleetJournal.seq = max(d.fleetJournal.seq, b.FleetSeq)
 	d.mu.Lock()
