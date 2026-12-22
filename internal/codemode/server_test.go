@@ -33,9 +33,9 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, "fatal error: runtime: failed to commit pages")
 				time.Sleep(time.Minute)
 			}
-			for marker, dump := range dumps {
+			for marker, c := range dumps {
 				if b, _ := in.Peek(len(`{"Code":"` + marker)); string(b) == `{"Code":"`+marker {
-					fmt.Fprint(os.Stderr, dump)
+					fmt.Fprint(os.Stderr, c.dump)
 					os.Exit(2)
 				}
 			}
@@ -211,21 +211,24 @@ func TestMemoryLimitWithoutExit(t *testing.T) {
 	}
 }
 
-// Crash dumps a fake interpreter prints, by the marker that opens its script.
-var dumps = map[string]string{
+// Crash dumps a fake interpreter prints, by the marker that opens its script,
+// and the error each one must get.
+var dumps = map[string]struct{ dump, want string }{
 	// How Go 1.27 on Linux can end at RLIMIT_DATA: newSpanSPMC keeps the nil
 	// ring sysAlloc returns and a GC worker writes through it, with no
 	// out-of-memory line first.
-	"/*gc fault*/": "SIGSEGV: segmentation violation\nPC=0x43a01c m=4 sigcode=1 addr=0x0\n\ngoroutine 0 gp=0x21e833c292c0 m=4 mp=0x21e833cdf008 [idle]:\nruntime.(*spanQueue).tryDrain(0x21e800000400?, 0x100000081?, 0x0?)\n",
+	"/*gc fault*/": {"SIGSEGV: segmentation violation\nPC=0x43a01c m=4 sigcode=1 addr=0x0\n\ngoroutine 0 gp=0x21e833c292c0 m=4 mp=0x21e833cdf008 [idle]:\nruntime.(*spanQueue).tryDrain(0x21e800000400?, 0x100000081?, 0x0?)\n", "MemoryLimitExceeded"},
 	// A nil dereference in Go code, which has nothing to do with memory.
-	"/*nil deref*/": "panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x79f4e6]\n\ngoroutine 1 [running]:\ngithub.com/dop251/goja.(*Runtime).allocateTypedArray(0x352e90740008, 0x352e90625340, 0x1000000)\n",
+	"/*nil deref*/": {"panic: runtime error: invalid memory address or nil pointer dereference\n[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x79f4e6]\n\ngoroutine 1 [running]:\ngithub.com/dop251/goja.(*Runtime).allocateTypedArray(0x352e90740008, 0x352e90625340, 0x1000000)\n", "InterpreterError"},
+	// A fault the runtime takes outside the GC's span queues, which is no sign of the memory limit.
+	"/*other fault*/": {"SIGSEGV: segmentation violation\nPC=0x4123ab m=0 sigcode=1 addr=0x8\n\ngoroutine 1 gp=0xc000002380 m=0 mp=0x9a5e40 [running]:\nruntime.memmove()\n", "InterpreterError"},
 }
 
 // The runtime's own fault at the memory limit gets MemoryLimitExceeded; a
-// panic in Go code stays an InterpreterError.
+// panic in Go code or another fault stays an InterpreterError.
 func TestRuntimeFaultAtMemoryLimit(t *testing.T) {
-	for marker, want := range map[string]string{"/*gc fault*/": "MemoryLimitExceeded", "/*nil deref*/": "InterpreterError"} {
-		if got := run(t, marker, 5*time.Second); !strings.Contains(got, want) {
+	for marker, c := range dumps {
+		if got := run(t, marker, 5*time.Second); !strings.Contains(got, c.want) {
 			t.Errorf("%s: %.200s", marker, got)
 		}
 	}
