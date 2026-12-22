@@ -203,13 +203,7 @@ func (d *Daemon) codexResumed(p model.Pane) {
 	if p.Provider != model.ProviderCodex || p.SessionID == "" {
 		return
 	}
-	dir := agent.CodexDir(homeOf(p.Env))
-	for _, e := range p.Env {
-		if h, ok := strings.CutPrefix(e, "CODEX_HOME="); ok && h != "" {
-			dir = h
-		}
-	}
-	t := agent.CodexRollout(dir, p.SessionID)
+	t := codexRollout(p)
 	if i := slices.IndexFunc(d.st.Panes, func(sp model.Pane) bool { return sp.ID == p.ID }); i >= 0 && t != "" {
 		d.st.Panes[i].Transcript = t
 	}
@@ -232,6 +226,18 @@ func (d *Daemon) agyTrusting(id string) bool {
 		}
 	}
 	return false
+}
+
+// codexRollout is the rollout of p's Codex session, under the CODEX_HOME p
+// runs with, or "".
+func codexRollout(p model.Pane) string {
+	dir := agent.CodexDir(homeOf(p.Env))
+	for _, e := range p.Env {
+		if h, ok := strings.CutPrefix(e, "CODEX_HOME="); ok && h != "" {
+			dir = h
+		}
+	}
+	return agent.CodexRollout(dir, p.SessionID)
 }
 
 // homeOf is the HOME a process started with env runs under: env's own,

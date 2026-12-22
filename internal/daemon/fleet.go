@@ -284,7 +284,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		text = askedBrief(stat, screen, !hasNextStage)
 	}
 	if e.fix != nil {
-		text = e.fix.brief(task, stat, !hasNextStage)
+		text = e.fix.brief(task, stat, !hasNextStage, 100)
 	}
 	var brief string
 	var cmd, env []string
@@ -329,9 +329,25 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		}
 	}
 
+	if over := windowsArgv(cmd) - argvLimit; e.fix != nil && argvLimit > 0 && over > 0 {
+		short := e.fix.fit(task, stat, !hasNextStage, windowsArgv([]string{text})-over)
+		if short == "" {
+			return fmt.Errorf("the prompt is too long for a Windows command line by %d characters, even with its parts cut: shorten the fleet contract or the role's brief and skills", over)
+		}
+		last := len(cmd) - 1
+		cmd[last], brief = strings.Replace(cmd[last], text, short, 1), strings.Replace(brief, text, short, 1)
+	}
+
 	var at closedPlace
 	if closed != nil {
 		at = d.closedPlace(ctx, *closed, closed.Tab.Path)
+		if was := closed.Tab.Branch; was != "" && at.branch != was {
+			now := "branch " + at.branch
+			if at.branch == "" {
+				now = "no branch"
+			}
+			return fmt.Errorf("the worktree of %q is on %s now, and the worker was on %s: check out %s in %s, then run the fix round again", closedTitle(closed.Tab), now, was, was, at.path)
+		}
 	}
 
 	d.mu.Lock()
@@ -361,7 +377,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	}
 	id := newID()
 	if agentName == "" {
-		env = append(env, d.profileEnv(w)...)
+		env = append(env, profEnv...)
 	}
 	if err := d.start(id, cmd, w.Path, w.Ports, env); err != nil {
 		if closed != nil {
@@ -594,11 +610,19 @@ func shipVerb(push bool) string {
 	return "commit on the branch"
 }
 
+// The openings of the briefs for an agent that takes a worker's place.
+// handOverBrief tells such a brief from a task by them.
+const (
+	askedOpening = "You take over this branch from another agent, at the user's request."
+	ciOpening    = "You take over this branch from an agent that could not get its checks to pass:"
+	fixOpening   = "You take over this branch for fix round "
+)
+
 // askedBrief is the brief of the agent the user put in place of another.
 // push is false for a stage that a later stage follows, which only commits.
 func askedBrief(stat, screen string, push bool) string {
 	var b strings.Builder
-	b.WriteString("You take over this branch from another agent, at the user's request. Read what is done, finish the task and " + shipVerb(push) + ".\n")
+	b.WriteString(askedOpening + " Read what is done, finish the task and " + shipVerb(push) + ".\n")
 	if stat != "" {
 		b.WriteString("\nThe branch's changes against the default branch:\n" + stat + "\n")
 	}
@@ -612,7 +636,7 @@ func askedBrief(stat, screen string, push bool) string {
 // checks kept failing. push is false for a stage that a later stage follows.
 func respawnBrief(pr model.PR, stat, failures, screen string, push bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You take over this branch from an agent that could not get its checks to pass: pull request #%d failed again after that agent got its failures twice. Fix the branch and %s.\n", pr.Number, shipVerb(push))
+	fmt.Fprintf(&b, ciOpening+" pull request #%d failed again after that agent got its failures twice. Fix the branch and %s.\n", pr.Number, shipVerb(push))
 	if stat != "" {
 		b.WriteString("\nThe branch's changes against the default branch:\n" + stat + "\n")
 	}

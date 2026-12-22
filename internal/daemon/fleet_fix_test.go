@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -41,6 +42,7 @@ func fixDaemon(t *testing.T) (*Daemon, *fakes, *config.Settings) {
 		if d.st.Panes[i].ID == "wa" {
 			d.st.Panes[i].Cmd = []string{"claude", "--model", "sonnet", "Fix the login redirect."}
 			d.st.Panes[i].Env = []string{guard.Env + "=1"}
+			d.st.Panes[i].Held = true // as every tab opened with a command
 		}
 	}
 	d.fleetAttempt(w, nil, time.Now().Add(-time.Hour))
@@ -177,6 +179,260 @@ func TestFleetFixClosedTab(t *testing.T) {
 			}
 		})
 	}
+}
+
+// closeWorker closes tab w, as close_done_workers does.
+func closeWorker(d *Daemon, id string) {
+	d.mu.Lock()
+	closing := d.removeWorkspace(id)
+	d.mu.Unlock()
+	closeAll(closing)
+}
+
+// fixPrompt is the first prompt of the agent that started last.
+func fixPrompt(f *fakes) string {
+	cmd := f.lastCmd()
+	return cmd[len(cmd)-1]
+}
+
+// TestFleetFixProfile: the new agent runs on the worker's account profile,
+// also when the worker's tab closed.
+func TestFleetFixProfile(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		d, _, _ := fixDaemon(t)
+		profile := []string{"CODEX_HOME=/acct/work", "PITWALL_PROFILE=work"}
+		d.mu.Lock()
+		d.workspace("w").Profile = "work"
+		for i := range d.st.Panes {
+			if d.st.Panes[i].ID == "wa" {
+				d.st.Panes[i].Env = append(d.st.Panes[i].Env, profile...)
+			}
+		}
+		d.mu.Unlock()
+		if closed {
+			closeWorker(d, "w")
+		}
+		_, id := fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "r"})
+		if got := profileVars(startedPane(t, d, id).Env); !slices.Equal(got, profile) {
+			t.Errorf("closed %v: profile %q, want %q", closed, got, profile)
+		}
+	}
+}
+
+// TestFleetFixTaskUnknown: a worker that got its task by a message has no
+// kept task, and no later round takes a hand-over brief for one, be it a
+// fix round's or the fleet view's respawn's.
+func TestFleetFixTaskUnknown(t *testing.T) {
+	for _, first := range []string{"fix", "respawn"} {
+		t.Run(first, func(t *testing.T) {
+			d, f, _ := fixDaemon(t)
+			d.clearFleetPlan("p")
+			d.mu.Lock()
+			d.workspace("w").Lane = model.Lane{}
+			for i := range d.st.Panes {
+				if d.st.Panes[i].ID == "wa" {
+					d.st.Panes[i].Cmd = []string{"claude"}
+				}
+			}
+			d.mu.Unlock()
+			if first == "fix" {
+				fix(t, d, web.FleetFix{Target: "@w", Review: "Finding one.", Preset: "Quick"})
+			} else {
+				must(t, d.respawnAs(t.Context(), proto.RespawnAs{Workspace: "w", Pane: "wa", Preset: "Quick"}))
+			}
+			st := snapshot(d)
+			id := st.Workspace("w").Tabs[0].Layout.Pane
+			claudeHook(t, d, id, `{"hook_event_name":"SessionStart","source":"startup"}`)
+			workerTurn(t, d, id, "Second report.\nDONE")
+			fix(t, d, web.FleetFix{Target: "@w", Review: "Finding two."})
+			prompt := fixPrompt(f)
+			inOrder(t, prompt, "Original task: pitwall did not keep its text", "Second report.", "Finding two.")
+			if strings.Count(prompt, "You take over this branch") != 1 || strings.Contains(prompt, "Finding one.") {
+				t.Fatalf("the prompt quotes an earlier one:\n%s", prompt)
+			}
+		})
+	}
+}
+
+// TestFleetFixPlanGone: the rounds, the rejected approaches and the first
+// task outlive a plan that dropped the task while the worker's tab was
+// closed, also when the user opened that tab again before the next round.
+func TestFleetFixPlanGone(t *testing.T) {
+	for name, drop := range map[string]func(*Daemon) error{
+		"cleared": func(d *Daemon) error { d.clearFleetPlan("p"); return nil },
+		"removed": func(d *Daemon) error {
+			return d.patchFleetPlan("p", model.FleetPatch{RemoveTasks: []string{"DEMO-1"}})
+		},
+	} {
+		for _, reopen := range []bool{false, true} {
+			t.Run(name, func(t *testing.T) {
+				d, f, _ := fixDaemon(t)
+				tab, id := fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "Finding one.", Rejected: []string{"a cookie"}})
+				claudeHook(t, d, id, `{"hook_event_name":"SessionStart","source":"startup"}`)
+				workerTurn(t, d, id, "Second report.\nDONE")
+				closeWorker(d, tab)
+				must(t, drop(d))
+				m := web.FleetFix{Target: "fix-login", Review: "Finding two."}
+				if reopen {
+					must(t, d.reopenTab(t.Context(), proto.ReopenTab{ID: snapshot(d).Closed[0].ID}))
+					m.Preset, m.Force = "Quick", true
+				}
+				tab, _ = fix(t, d, m)
+				prompt := fixPrompt(f)
+				inOrder(t, prompt, "fix round 2", "<task>\nFix the login redirect.\n</task>", "Finding two.", "Rejected approaches", "- a cookie\n", "What to do")
+				if strings.Contains(prompt, "Finding one.") {
+					t.Fatalf("the prompt quotes the last round's:\n%s", prompt)
+				}
+				st := snapshot(d)
+				if out := st.Workspace(tab).Lane.Outcome; out == nil || out.Fixes != 2 || !slices.Equal(out.Rejected, []string{"a cookie"}) {
+					t.Fatalf("outcome %+v", out)
+				}
+			})
+		}
+	}
+	// A task added again for the closed tab takes the outcome back.
+	d, _, _ := fixDaemon(t)
+	fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "r"})
+	closeWorker(d, "w")
+	d.clearFleetPlan("p")
+	must(t, d.setFleetPlan("p", model.FleetPlan{Tasks: []model.FleetTask{{ID: "DEMO-1", Workspace: "w"}}}))
+	if out := snapshot(d).Fleet["p"].Tasks[0].Outcome; out == nil || out.Fixes != 1 {
+		t.Fatalf("outcome of the task added again: %+v", out)
+	}
+}
+
+// TestFleetFixClosedBranch: a closed worker whose worktree is on another
+// branch now, or on none, is refused with both named, and nothing starts.
+func TestFleetFixClosedBranch(t *testing.T) {
+	for now, want := range map[string]string{"main": "main", "": "no branch"} {
+		d, f, _ := fixDaemon(t)
+		closeWorker(d, "w")
+		d.o.Branch = func(context.Context, string) (string, bool) { return now, true }
+		before, started := snapshot(d), len(f.panes)
+		_, _, err := d.fixFleet(t.Context(), web.FleetFix{Target: "DEMO-1", Review: "r", Rejected: []string{"a cookie"}})
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "fix-login") {
+			t.Fatalf("on %q: %v", now, err)
+		}
+		st := snapshot(d)
+		if len(f.panes) != started || len(st.Closed) != 1 || len(st.Workspaces) != len(before.Workspaces) || st.Fleet["p"].Tasks[0].Outcome.Fixes != 0 {
+			t.Fatalf("on %q: %d started, %d closed, %d tabs", now, len(f.panes)-started, len(st.Closed), len(st.Workspaces))
+		}
+	}
+}
+
+// TestFleetFixWindowsArgv: where the command line has a limit, the parts
+// are cut, with marks, until the whole command fits; a small part stays
+// whole, and a command that cannot fit starts nothing.
+func TestFleetFixWindowsArgv(t *testing.T) {
+	prev := argvLimit
+	t.Cleanup(func() { argvLimit = prev })
+	argvLimit = 32000
+	d, f, _ := fixDaemon(t)
+	d.mu.Lock()
+	for i := range d.st.Panes {
+		if d.st.Panes[i].ID == "wa" {
+			d.st.Panes[i].Cmd[3] = "Task " + strings.Repeat(`say "word" `, 1000)
+		}
+	}
+	d.replies["wa"] = "Report " + strings.Repeat("line of report\n", 750)
+	d.mu.Unlock()
+	fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "Findings " + strings.Repeat(`C:\dir finding `, 850), Rejected: []string{"a cookie"}})
+	if n := windowsArgv(f.lastCmd()); n > argvLimit || n < argvLimit*3/4 {
+		t.Fatalf("command line of %d units, limit %d", n, argvLimit)
+	}
+	inOrder(t, fixPrompt(f), "Task say", "[pitwall cut ", "Report line", "Findings C:", "login.go +3 -1", "- a cookie\n", "What to do", "push")
+
+	argvLimit = 200
+	d, _, _ = fixDaemon(t)
+	if _, _, err := d.fixFleet(t.Context(), web.FleetFix{Target: "DEMO-1", Review: "r"}); err == nil || !strings.Contains(err.Error(), "command line") || d.panes["wa"] == nil {
+		t.Fatalf("a command that cannot fit: %v", err)
+	}
+}
+
+// TestFleetFixExpired: a task whose closed tab has left the history says
+// so, with the worktree when git still lists it.
+func TestFleetFixExpired(t *testing.T) {
+	repo := gitRepo(t)
+	for _, branch := range []string{"login-page", "info/demo-1-login", "demo-12"} {
+		gitIn(t, repo, "worktree", "add", "-b", branch, filepath.Join(filepath.Dir(repo), "tree-"+filepath.Base(branch)))
+	}
+	for branch, want := range map[string]string{
+		"login-page": "tree-login-page:",
+		"":           "tree-demo-1-login:", // by the ticket in the branch's name
+		"no-tree":    "git worktree list",
+	} {
+		d, _, _ := fixDaemon(t)
+		d.mu.Lock()
+		d.workspace("p").Path = repo
+		d.st.Fleet["p"].Tasks[0].Branch = branch
+		d.mu.Unlock()
+		closeWorker(d, "w")
+		d.mu.Lock()
+		d.st.Closed = nil
+		d.mu.Unlock()
+		_, _, err := d.fixFleet(t.Context(), web.FleetFix{Target: "demo-1", From: "pa", Review: "r"})
+		if err == nil || !strings.Contains(err.Error(), "history") || !strings.Contains(err.Error(), want) || strings.Count(err.Error(), "tree-") > 1 {
+			t.Errorf("branch %q: %v", branch, err)
+		}
+	}
+}
+
+// TestFleetFixHelper: an agent split beside the worker is never the one a
+// round replaces, wherever it sits and whether the worker still runs.
+func TestFleetFixHelper(t *testing.T) {
+	split := func(t *testing.T, d *Daemon, beside string) string {
+		t.Helper()
+		id, err := d.openPaneEnv(proto.OpenPane{WorkspaceID: "w", Target: beside, Cmd: []string{"claude", "Look at the tests."}}, "", nil)
+		must(t, err)
+		claudeHook(t, d, id, `{"hook_event_name":"SessionStart","source":"startup"}`)
+		workerTurn(t, d, id, "Helper report.")
+		return id
+	}
+	exit := func(d *Daemon, pane string) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		for i := range d.st.Panes {
+			if d.st.Panes[i].ID == pane {
+				d.st.Panes[i].Exited = true
+			}
+		}
+	}
+	for name, setup := range map[string]func(d *Daemon){
+		"worker runs":   func(*Daemon) {},
+		"worker exited": func(d *Daemon) { exit(d, "wa") },
+		"helper first": func(d *Daemon) {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			slices.Reverse(d.workspace("w").Tabs[0].Layout.Children)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, f, _ := fixDaemon(t)
+			helper := split(t, d, "wa")
+			setup(d)
+			_, id := fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "r"})
+			startedPane(t, d, helper)
+			if strings.Contains(fixPrompt(f), "Helper report.") || slices.ContainsFunc(snapshot(d).Panes, func(p model.Pane) bool { return p.ID == "wa" }) {
+				t.Fatalf("the worker was not the one replaced:\n%s", fixPrompt(f))
+			}
+			// The next round finds the replacement, not the helper either.
+			claudeHook(t, d, id, `{"hook_event_name":"SessionStart","source":"startup"}`)
+			workerTurn(t, d, id, "Second report.\nDONE")
+			fix(t, d, web.FleetFix{Target: "DEMO-1", Review: "r"})
+			startedPane(t, d, helper)
+			inOrder(t, fixPrompt(f), "Second report.")
+		})
+	}
+	t.Run("worker gone", func(t *testing.T) {
+		d, _, _ := fixDaemon(t)
+		helper := split(t, d, "wa")
+		must(t, d.handle(t.Context(), proto.ClosePane{Pane: "wa"}))
+		_, _, err := d.fixFleet(t.Context(), web.FleetFix{Target: "DEMO-1", Review: "r", Force: true})
+		if err == nil || !strings.Contains(err.Error(), "close the tab") {
+			t.Fatalf("err %v", err)
+		}
+		startedPane(t, d, helper)
+	})
 }
 
 // TestFleetFixReportSources: with no kept reply the last report comes from
@@ -441,6 +697,22 @@ func TestStoredReplyCodex(t *testing.T) {
 	p := model.Pane{Provider: model.ProviderCodex, SessionID: sid, Env: []string{"CODEX_HOME=" + home}}
 	if got := storedReply(p); got != "Codex report." {
 		t.Fatalf("stored reply %q", got)
+	}
+	// Without CODEX_HOME it is .codex in the home folder, which on Windows
+	// no HOME names.
+	hold := t.TempDir()
+	must(t, os.Rename(filepath.Join(home, "sessions"), filepath.Join(hold, "sessions")))
+	must(t, os.Mkdir(filepath.Join(home, ".codex"), 0o755))
+	must(t, os.Rename(filepath.Join(hold, "sessions"), filepath.Join(home, ".codex", "sessions")))
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("HOME", home)
+	if runtime.GOOS == "windows" {
+		must(t, os.Unsetenv("HOME"))
+		t.Setenv("USERPROFILE", home)
+	}
+	p.Env = nil
+	if got := storedReply(p); got != "Codex report." {
+		t.Fatalf("stored reply from the home folder %q", got)
 	}
 	p.SessionID = "../*"
 	if got := storedReply(p); got != "" {

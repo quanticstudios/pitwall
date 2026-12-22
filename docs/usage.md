@@ -2990,8 +2990,9 @@ names a host. Otherwise, as for a start sent to another host or an unknown
 ticket, the ticket is only recorded on the tab, and the map shows it
 there. Starting a task again returns its open worker tab. Once that tab
 closes, or when the task points at a missing tab with no recorded start,
-starting the task again is refused: remove the task and add it again to
-start another worker. The removal must leave a valid plan, so change other
+starting the task again is refused: run a [fix round](#fix-rounds) to go
+on with its branch, or remove the task and add it again to start another
+worker. The removal must leave a valid plan, so change other
 tasks' waits on it in the same `fleetSet` patch.
 
 `waits_for` names tasks by ticket, each a string or an object such as
@@ -3023,9 +3024,12 @@ pitwall fleet fix FEAT-12 --review review.md --rejected "Keep the redirect targe
 
 The worker is a tab address, `@pane` or ticket. Its tab may have closed, as
 finished workers do after `close_done_workers`. pitwall then opens the tab
-again in its worktree, which must still exist. The new agent gets the
-worker's preset, role, skills and guard, and `--preset` picks another
-preset. In a chain of [stages](#stages) the round goes to the last stage
+again in its worktree, which must still exist and be on the worker's branch.
+pitwall keeps the newest 200 closed tabs, for 30 days; past that the
+command says so and names the worktree when it finds it. The new agent gets
+the worker's preset, role, skills, guard and account profile, and
+`--preset` picks another preset. Another agent split beside the worker is
+left alone. In a chain of [stages](#stages) the round goes to the last stage
 that wrote code, and the stages after it run again. `--review -` reads the
 review from stdin.
 
@@ -3041,12 +3045,15 @@ The new agent's first prompt has the contract and the role's brief, and then:
    commit, or commit and push when no later stage follows
 
 pitwall cuts the task to 24 KiB, the report to 12, the review to 32, the
-diff stat to 6 and the rejected approaches to 8, and marks each cut. When it
-has no text for a part, the prompt says so. It has no original task for a
-worker whose agent was already replaced before this command existed.
+diff stat to 6 and the rejected approaches to 8, and marks each cut. On
+Windows, where a command line holds about 32,000 characters, it cuts them
+further until the prompt fits. When it has no text for a part, the prompt
+says so. It has no original task for a worker that got its task by a
+message, or whose agent was already replaced before this command existed.
 
 `--rejected` takes one approach and repeats. pitwall keeps them with the
-task, so later rounds list them without passing them again. Each round
+task, and with the worker's tab once no plan has the task, so later rounds
+list them without passing them again. Each round
 restarts the lane's timebox and counts as a review round, apart from the
 respawns for failed CI. The new agent gets its own two sends of failed
 checks, and a task still escalates once.

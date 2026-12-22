@@ -187,7 +187,7 @@ func TestFleetSocketRetryClosedTask(t *testing.T) {
 		t.Fatal(r)
 	}
 	r = c.call(t, fmt.Sprintf(start, repo, "demo-1"))
-	if r["code"] != "conflict" || r["message"] != `fleet task "DEMO-1"'s tab is closed; remove the task to start it again` {
+	if r["code"] != "conflict" || r["message"] != `fleet task "DEMO-1"'s tab is closed; run pitwall fleet fix DEMO-1 for a fix round on its branch, or remove the task to start it again` {
 		t.Fatalf("retry of a closed tab: %v", r)
 	}
 	if r := c.call(t, `{"type":"fleetSet","id":"remove","tab":"@w1","patch":{"RemoveTasks":["DEMO-1"]}}`); r["ok"] != true {

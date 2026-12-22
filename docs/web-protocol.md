@@ -1393,7 +1393,8 @@ on to validation, and if a live tab with that ID belongs to the same parent
 and session and is bound to no other task, the start replays onto it and
 binds it. JSON `worktreeNew` takes no tab ID for a task start. To start
 such a task from the CLI or JSON, remove it with `RemoveTasks` and add it
-again.
+again. To send its closed worker's branch back for fixes, use
+[`fleetFix`](#fleetfix) instead.
 
 ```json
 {"type": "fleetSet", "id": "f4", "tab": "@w1", "patch": {"Stacks": [{"Name": "fleet/cli", "Branch": "fleet/cli", "Base": "main"}], "Tasks": [{"ID": "DEMO-1", "Ticket": "DEMO-1", "Stack": "fleet/cli", "Branch": "demo-1", "Onto": "main"}, {"ID": "DEMO-2", "Ticket": "DEMO-2", "Branch": "demo-2", "Onto": "demo-1", "WaitsFor": [{"Task": "DEMO-1", "Until": "ci"}]}]}}
@@ -1419,6 +1420,17 @@ A new plan starts with an empty cast.
 retained plan.
 Each mutation replies with an ordinary `result`.
 
+```json
+{"type": "fleetClear", "id": "f6", "tab": "@w1"}
+```
+
+`pitwall fleet set` takes one ticket object, a list of ticket objects, or
+an object keyed by ticket ID. It reads stdin by default, or a file when
+named. Each row supplies `ticket`, `title`, `stack` (the landing branch),
+`branch`, `base_branch`, `lane`, `driver` and `waits_for` as applicable.
+`waits_for` takes ticket IDs or objects with `task` and `until`. For ticket
+IDs, `wait_until` sets the condition for that row.
+
 ### fleetFix
 
 `fleetFix` runs one fix round, as `pitwall fleet fix` does: a fresh agent
@@ -1441,22 +1453,12 @@ The result's data has the worker's `tab` and its new agent's `pane`. The
 codes are `invalid` for an empty review, `refused` for a caller that does
 not own the worker, `busy` for a worker that is mid-turn, waits on the user
 or is between stages, and `conflict` for the rest, such as a worktree that
-is gone or an agent that could not start. After an error the old agent
-still runs, or its tab is still closed.
+is gone, a closed worker's worktree that is on another branch now, a closed
+tab that has left pitwall's history, or an agent that could not start. After
+an error the old agent still runs, or its tab is still closed.
 
 A task's `Outcome` counts its rounds in `Fixes` and keeps their `Rejected`
 approaches and its first prompt, `Task`.
-
-```json
-{"type": "fleetClear", "id": "f6", "tab": "@w1"}
-```
-
-`pitwall fleet set` takes one ticket object, a list of ticket objects, or
-an object keyed by ticket ID. It reads stdin by default, or a file when
-named. Each row supplies `ticket`, `title`, `stack` (the landing branch),
-`branch`, `base_branch`, `lane`, `driver` and `waits_for` as applicable.
-`waits_for` takes ticket IDs or objects with `task` and `until`. For ticket
-IDs, `wait_until` sets the condition for that row.
 
 <a id="pull-requests"></a>
 ## Pull requests
@@ -3237,7 +3239,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started; a `gitClone` passed its 10 minutes |
-| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies |
+| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies; a [`fleetFix`](#fleetfix) from a pane whose tab does not own the worker |
 | `canceled` | reserved for `cancelWorktreeSetup`, which pitwall answers `unsupported` |
 | `jev` | deprecated: this server never sends it |
 

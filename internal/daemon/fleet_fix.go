@@ -14,6 +14,8 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/roster"
@@ -70,6 +72,9 @@ func (d *Daemon) fixFleet(ctx context.Context, m web.FleetFix) (tab, pane string
 	w, closed, err := d.fixTarget(m)
 	if err != nil {
 		d.mu.Unlock()
+		if gone := (expiredWorker{}); errors.As(err, &gone) {
+			err = gone.locate(ctx)
+		}
 		return "", "", err
 	}
 	e := escalation{ws: w.ID, dir: w.Path, fix: &fixRound{review: review, force: m.Force, closed: closed, lane: w.Lane, actor: model.FleetActor{Kind: model.FleetYou}}}
@@ -81,21 +86,9 @@ func (d *Daemon) fixFleet(ctx context.Context, m web.FleetFix) (tab, pane string
 		was = closed.Pane
 	} else {
 		e.dir = d.st.LivePath(w)
-		for _, ap := range d.st.AgentPanes(w) {
-			if was.ID == "" || was.Exited && !ap.Pane.Exited {
-				was = ap.Pane
-			}
-		}
-		if was.ID == "" { // an agent too new, or stuck too early, to have reported
-			for _, p := range d.st.Panes {
-				if p.WorkspaceID == w.ID && len(p.Cmd) > 0 && model.IsAgent(agent.Identify("", p.Cmd[0])) {
-					was = p
-				}
-			}
-		}
-		if was.ID == "" {
+		if was = d.workerPane(w); was.ID == "" {
 			d.mu.Unlock()
-			return "", "", fmt.Errorf("tab %s runs no agent to replace: close it, then run the fix round again", w.ID)
+			return "", "", fmt.Errorf("the agent pitwall started in tab %s is gone: close the tab, then run the fix round again", w.ID)
 		}
 		if err := d.fixBlocked(w, was.ID, m.Force); err != nil {
 			d.mu.Unlock()
@@ -153,6 +146,59 @@ func (d *Daemon) fixFleet(ctx context.Context, m web.FleetFix) (tab, pane string
 	return e.fix.tab, e.fix.pane, nil
 }
 
+// workerPane is the pane of worker w's own agent, exited or not, and never
+// an agent the user or the worker split beside it: the active stage's pane,
+// else the first in the layout that pitwall started for the task. The zero
+// Pane means it is gone. Callers hold d.mu.
+func (d *Daemon) workerPane(w model.Workspace) model.Pane {
+	out := d.fleetOutcome(w)
+	replaced := out.Fixes > 0 || len(out.Drivers) > 1
+	var stage string
+	if i := w.Lane.StageIndex; i >= 0 && i < len(w.Lane.Stages) {
+		stage = w.Lane.Stages[i].Pane // "" after a daemon restart
+	}
+	for _, t := range w.Tabs {
+		for _, id := range layout.Panes(t.Layout) {
+			i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == id })
+			if i < 0 {
+				continue
+			}
+			p := d.st.Panes[i]
+			// why: an agent too new, or stuck too early, has not reported.
+			if !model.IsAgent(d.paneProvider(id)) && (len(p.Cmd) == 0 || !model.IsAgent(agent.Identify("", p.Cmd[0]))) {
+				continue
+			}
+			var own bool
+			var prompt string
+			if len(p.Cmd) > 0 {
+				prompt = p.Cmd[len(p.Cmd)-1]
+			}
+			switch {
+			case stage != "":
+				own = id == stage
+			case len(p.Cmd) == 0: // the user started the agent in the tab's shell
+				own = w.Lane.Driver == ""
+			case handOverBrief(prompt), strings.Contains(prompt, stageMiddleLine), strings.Contains(prompt, stageLastLine):
+				own = true
+			default:
+				own = p.Held && !replaced // a tab's command is held, a split's is not
+			}
+			if own {
+				return p
+			}
+		}
+	}
+	return model.Pane{}
+}
+
+// handOverBrief reports whether prompt is, or ends in, the brief of an
+// agent that took a worker's place.
+func handOverBrief(prompt string) bool {
+	return slices.ContainsFunc([]string{askedOpening, ciOpening, fixOpening}, func(s string) bool {
+		return strings.HasPrefix(prompt, s) || strings.Contains(prompt, "\n\n"+s)
+	})
+}
+
 // fixBlocked reports why worker w's agent in pane must not be replaced now:
 // a stage hand-off or sign-off under way, or, without force, a turn or a
 // background task. Callers hold d.mu.
@@ -189,9 +235,9 @@ func (d *Daemon) fixTarget(m web.FleetFix) (model.Workspace, *model.ClosedTab, e
 		w      model.Workspace
 		closed *model.ClosedTab
 	}
-	var refused error
-	find := func(p model.FleetPlan) (found []match) { // the workers of p's matching tasks
-		for _, t := range p.Tasks {
+	var refused, expired error
+	find := func(owner string) (found []match) { // the workers of the matching tasks in owner's plan
+		for _, t := range st.Fleet[owner].Tasks {
 			if t.Workspace == "" || !strings.EqualFold(t.ID, m.Target) && !strings.EqualFold(t.Ticket, m.Target) {
 				continue
 			}
@@ -202,6 +248,7 @@ func (d *Daemon) fixTarget(m web.FleetFix) (model.Workspace, *model.ClosedTab, e
 				rec := st.Closed[i]
 				c = match{rec.Tab, &rec}
 			} else {
+				expired = expiredWorker{task: t, repo: d.tabRepo(owner)}
 				continue
 			}
 			if err := d.mayFix(m.From, c.w); err != nil {
@@ -212,10 +259,10 @@ func (d *Daemon) fixTarget(m web.FleetFix) (model.Workspace, *model.ClosedTab, e
 		}
 		return found
 	}
-	found := find(st.Fleet[d.fleetActor(m.From).Workspace]) // the caller's own plan first
+	found := find(d.fleetActor(m.From).Workspace) // the caller's own plan first
 	if len(found) == 0 {
-		for _, p := range st.Fleet {
-			found = append(found, find(p)...)
+		for owner := range st.Fleet {
+			found = append(found, find(owner)...)
 		}
 	}
 	switch {
@@ -250,7 +297,54 @@ func (d *Daemon) fixTarget(m web.FleetFix) (model.Workspace, *model.ClosedTab, e
 			}
 		}
 	}
-	return model.Workspace{}, nil, cmp.Or(refused, err)
+	return model.Workspace{}, nil, cmp.Or(refused, expired, err)
+}
+
+// tabRepo is a folder in the repository of tab id, open or closed, "" when
+// pitwall no longer knows the tab. Callers hold d.mu.
+func (d *Daemon) tabRepo(id string) string {
+	if w := d.workspace(id); w != nil {
+		return cmp.Or(w.WorktreeRoot, w.RepoRoot, w.Path)
+	}
+	for _, c := range d.st.Closed {
+		if c.Tab.ID == id {
+			return cmp.Or(c.Root(), c.Tab.Path)
+		}
+	}
+	return ""
+}
+
+// expiredWorker is the refusal for task, whose tab closed and has left the
+// closed tabs pitwall keeps. repo is a folder in its owner's repository.
+type expiredWorker struct {
+	task model.FleetTask
+	repo string
+}
+
+func (e expiredWorker) Error() string {
+	return fmt.Sprintf("the closed tab of task %s is not in pitwall's history any more, which keeps the newest %d for %d days", e.task.ID, model.ClosedKeep, model.ClosedDays)
+}
+
+// locate is e with the task's worktree, or how to find it. It runs git, so
+// callers do not hold d.mu.
+func (e expiredWorker) locate(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, stageStatWait)
+	defer cancel()
+	var at []string
+	if e.repo != "" {
+		trees, _ := gitstat.ListWorktrees(ctx, e.repo)
+		ticket := strings.ToUpper(cmp.Or(e.task.Ticket, e.task.ID))
+		for _, t := range trees {
+			// A plan often leaves the branch out; its name then has the ticket.
+			if t.Branch != "" && t.Branch == e.task.Branch || e.task.Branch == "" && model.ParseTicket(strings.ToUpper(t.Branch)) == ticket {
+				at = append(at, t.Path)
+			}
+		}
+	}
+	if len(at) > 0 {
+		return fmt.Errorf("%w. Its worktree is %s: start an agent there with pitwall new", e, strings.Join(at, " or "))
+	}
+	return fmt.Errorf("%w. Find its worktree with git worktree list, and start an agent there with pitwall new", e)
 }
 
 // fixClosed is closed worker c when a new agent can still start in its
@@ -331,11 +425,26 @@ func (f *fixRound) args(s config.Settings, preset config.AgentPreset, ag roster.
 	return slices.Clone(preset.Args)
 }
 
+// fit is brief with its parts cut further, until it takes at most units of
+// a Windows command line, or "" when it cannot.
+func (f *fixRound) fit(task, stat string, push bool, units int) string {
+	for share := 95; share > 0; share -= 5 {
+		if s := f.brief(task, stat, push, share); windowsArgv([]string{s}) <= units {
+			return s
+		}
+	}
+	return ""
+}
+
 // brief is the round's prompt, after the contract and the role's brief.
-// push is false for a stage that a later stage follows.
-func (f *fixRound) brief(task, stat string, push bool) string {
+// push is false for a stage that a later stage follows. share is how much of
+// each part's size it may use, in percent.
+func (f *fixRound) brief(task, stat string, push bool, share int) string {
+	if share < 100 { // originalTask already cut it to the whole size
+		task = bound(task, maxFixTask*share/100)
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "You take over this branch for fix round %d, after a review. Another agent did the work so far; its commits are on the branch.\n", f.round)
+	fmt.Fprintf(&b, fixOpening+"%d, after a review. Another agent did the work so far; its commits are on the branch.\n", f.round)
 	part := func(title, tag, text, none string) {
 		if text == "" {
 			fmt.Fprintf(&b, "\n%s: %s\n", title, none)
@@ -344,10 +453,10 @@ func (f *fixRound) brief(task, stat string, push bool) string {
 		fmt.Fprintf(&b, "\n%s:\n<%s>\n%s\n</%s>\n", title, tag, text, tag)
 	}
 	part("Original task", "task", task, "pitwall did not keep its text. It is "+f.title+". Read the ticket and the branch's commits for the rest.")
-	part("The previous agent's last report", "report", bound(f.report, maxFixReport), "No report is kept. Judge its work from the branch.")
-	part("Review", "review", bound(f.review, maxFixReview), "")
-	part("The branch's changes against the default branch", "diffstat", bound(fixText(stat), maxFixStat), "pitwall found none. Check with git.")
-	b.WriteString("\nRejected approaches, which earlier rounds or the reviewer ruled out. Don't try them again:\n" + rejectedLines(f.rejected))
+	part("The previous agent's last report", "report", bound(f.report, maxFixReport*share/100), "No report is kept. Judge its work from the branch.")
+	part("Review", "review", bound(f.review, maxFixReview*share/100), "")
+	part("The branch's changes against the default branch", "diffstat", bound(fixText(stat), maxFixStat*share/100), "pitwall found none. Check with git.")
+	b.WriteString("\nRejected approaches, which earlier rounds or the reviewer ruled out. Don't try them again:\n" + rejectedLines(f.rejected, max(maxFixRejected*share/100, 2*maxRejection)))
 	b.WriteString("\nWhat to do:\nFix the findings in the review. If you reject a finding, say which one you reject and why instead of changing the code for it. Run the checks the task asks for. ")
 	if push {
 		b.WriteString("Then commit and push, unless the task says not to push. If the branch has an open pull request, the push updates it: don't open a second one.")
@@ -357,13 +466,13 @@ func (f *fixRound) brief(task, stat string, push bool) string {
 	return b.String()
 }
 
-// rejectedLines is list, a line each, without the oldest past maxFixRejected.
-func rejectedLines(list []string) string {
+// rejectedLines is list, a line each, without the oldest past limit bytes.
+func rejectedLines(list []string, limit int) string {
 	if len(list) == 0 {
 		return "None so far.\n"
 	}
 	size, from := 0, len(list)
-	for from > 0 && size+len(list[from-1])+3 <= maxFixRejected {
+	for from > 0 && size+len(list[from-1])+3 <= limit {
 		from--
 		size += len(list[from]) + 3
 	}
@@ -423,6 +532,9 @@ func (d *Daemon) originalTask(w model.Workspace, was model.Pane, contract string
 			break
 		}
 	}
+	if handOverBrief(strings.TrimSpace(task)) {
+		return ""
+	}
 	return bound(logs.Redact(fixText(task)), maxFixTask)
 }
 
@@ -446,16 +558,13 @@ func storedReply(p model.Pane) string {
 	if !validChatID(p.SessionID) {
 		return ""
 	}
-	var pattern string
+	var files []string
 	switch p.Provider {
 	case model.ProviderClaude:
-		pattern = filepath.Join(claude.ConfigDir(p.Env, p.Cwd), "projects", "*", p.SessionID+".jsonl")
+		files, _ = filepath.Glob(filepath.Join(claude.ConfigDir(p.Env, p.Cwd), "projects", "*", p.SessionID+".jsonl"))
 	case model.ProviderCodex:
-		pattern = filepath.Join(codexHome(p.Env), "sessions", "*", "*", "*", "rollout-*"+p.SessionID+".jsonl")
-	default:
-		return ""
+		files = []string{codexRollout(p)}
 	}
-	files, _ := filepath.Glob(pattern)
 	for _, path := range files {
 		if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxTranscript {
 			continue

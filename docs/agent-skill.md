@@ -515,8 +515,9 @@ way.
 tasks are still queued. `pitwall fleet clear` drops your plan without
 closing workers. Starting a task again returns its open worker. Once that
 tab has closed, or when the task points at a missing tab with no recorded
-start, the start is refused until you remove the task with `pitwall api`
-(`fleetSet` with `RemoveTasks`) and add it back. That patch must leave a
+start, the start is refused. To go on with its branch, run
+[`pitwall fleet fix`](#fix-rounds). To start over, remove the task with
+`pitwall api` (`fleetSet` with `RemoveTasks`) and add it back. That patch must leave a
 valid plan, so change other tasks' waits on it in the same patch.
 `pitwall fleet choose <tab>|all` saves whose plan the fleet view shows:
 each desktop window showing this session switches its Scope menu to it
@@ -556,9 +557,9 @@ EOF
 ```
 
 It works by tab address, `@<pane-id>` or ticket, also after the worker's tab
-closed, while its worktree exists. It prints the tab's number. The new agent
-gets the original task, the last agent's report, your review, the diff stat
-and the rejected approaches, so the review needs only the findings. Pass
+closed, while its worktree exists and is on the worker's branch. It prints
+the tab's number. The new agent gets the original task, the last agent's
+report, your review, the diff stat and the rejected approaches, so the review needs only the findings. Pass
 each approach you ruled out as its own `--rejected`; pitwall keeps them for
 the task's later rounds. The preset, role, skills and guard stay the same
 unless you pass `--preset`.
