@@ -27,12 +27,14 @@ import (
 // diff-index --cached, untracked files from ls-files --others, and
 // unstaged ones from comparing each index entry with its file, read
 // through root: one whose size, type, mtime or ctime differs, or whose
-// mtime is as new as the index's, is hashed as git hashes it without
-// filters, and if that differs, again after git's end-of-line conversion.
-// The executable bit counts only with core.fileMode on. A checked-out
-// submodule counts as changed. A file a clean filter, ident or
-// working-tree-encoding rewrites that changed on disk since checkout counts
-// as changed. Key stays empty.
+// mtime is as new as the index's, is hashed after git's end-of-line
+// conversion, or raw when its attributes convert nothing. The executable
+// bit counts only with core.fileMode on. A path under a linked folder
+// counts as changed, as git reads it as deleted, and so does a submodule
+// whose folder is not there empty. A file a clean filter, ident or
+// working-tree-encoding rewrites counts as changed once its stat differs.
+// What the reader cannot prove matches by git's rules counts as changed.
+// Key stays empty.
 func ReadTreeStatePinned(ctx context.Context, root *os.Root, r pinned.Repo) (TreeState, error) {
 	var s TreeState
 	run := func(args ...string) (string, error) {
@@ -93,8 +95,9 @@ func ReadTreeStatePinned(ctx context.Context, root *os.Root, r pinned.Repo) (Tre
 		switch state {
 		case entryChanged:
 			changed[e.path] = true
-		case entryBytesDiffer:
+		case entryBytesDiffer, entryRawSame:
 			e.disk = fi
+			e.rawSame = state == entryRawSame
 			differ = append(differ, e)
 		}
 	}
@@ -155,6 +158,9 @@ type indexEntry struct {
 	ctime time.Time
 	size  int64
 	disk  fs.FileInfo // the file modified hashed, for cleanAfterEOL's second read
+	// rawSame: modified found the raw bytes are the blob, which is clean
+	// only if git converts nothing on the way in.
+	rawSame bool
 }
 
 // parseIndex reads ls-files -v --stage --debug -z: each entry is
@@ -214,13 +220,14 @@ const (
 	entryClean       entryState = iota
 	entryChanged                // differs from the index
 	entryBytesDiffer            // a regular file whose raw bytes are not the index's blob: git's conversion may make them so
+	entryRawSame                // a regular file whose raw bytes are the blob: git's conversion may make them differ
 )
 
 // modified tells whether e's file in root differs from the index, as git
 // status would tell without running a filter or converting line ends. A
 // file pitwall cannot read counts as changed. The executable bit counts
-// only with filemode (core.fileMode). For entryBytesDiffer it also returns
-// the file's Lstat.
+// only with filemode (core.fileMode). For entryBytesDiffer and
+// entryRawSame it also returns the file's Lstat.
 func (e indexEntry) modified(root *os.Root, since time.Time, filemode bool) (entryState, fs.FileInfo) {
 	switch {
 	case e.tag == 'S' || e.tag >= 'a' && e.tag <= 'z':
@@ -230,14 +237,15 @@ func (e indexEntry) modified(root *os.Root, since time.Time, filemode bool) (ent
 	case e.mode == "040000":
 		return entryClean, nil // a sparse directory
 	case e.mode == "160000":
-		// A checked-out submodule: its commits are not read here, and its
-		// repo is in the tree's admin folder, which the purge deletes.
-		if _, err := root.Lstat(e.path + "/.git"); err == nil {
-			return entryChanged, nil
+		// git reads an empty folder, a deinitialized submodule, as clean. A
+		// checked-out one's commits are not read here, and its repo is in
+		// the tree's admin folder, which the purge deletes.
+		if emptyDir(root, e.path) {
+			return entryClean, nil
 		}
-		return entryClean, nil
+		return entryChanged, nil
 	}
-	fi, err := root.Lstat(e.path)
+	fi, err := lstatAt(root, e.path)
 	if err != nil {
 		return entryChanged, nil
 	}
@@ -257,8 +265,8 @@ func (e indexEntry) modified(root *os.Root, since time.Time, filemode bool) (ent
 		return entryChanged, nil
 	}
 	if link {
-		target, err := root.Readlink(e.path)
-		if err != nil {
+		target, err := readlinkAt(root, e.path)
+		if err != nil || !stillAt(root, e.path, fi) {
 			return entryChanged, nil
 		}
 		fmt.Fprintf(h, "blob %d\x00%s", len(target), target)
@@ -279,11 +287,11 @@ func (e indexEntry) modified(root *os.Root, since time.Time, filemode bool) (ent
 	if fmt.Sprintf("%x", h.Sum(nil)) != e.oid {
 		return entryBytesDiffer, fi
 	}
-	return entryClean, nil
+	return entryRawSame, fi
 }
 
 // maxConverted bounds the files cleanAfterEOL reads whole.
-// shortcut: a bigger file whose raw bytes differ counts as changed; stream
+// shortcut: a bigger file git converts counts as changed; stream
 // the conversion if a clean tree with such files shows as changed.
 const maxConverted = 64 << 20
 
@@ -333,6 +341,16 @@ func cleanAfterEOL(ctx context.Context, root *os.Root, r pinned.Repo, es []index
 		if filter := a["filter"]; filter == "" || set(filter) || drivers[filter] || set(a["ident"]) || set(a["working-tree-encoding"]) {
 			continue
 		}
+		binary := true
+		for _, text := range readings(a["text"]) {
+			for _, crlf := range readings(a["crlf"]) {
+				binary = binary && crlfAction(text, crlf, a["eol"], autocrlf) == crlfBinary
+			}
+		}
+		if binary {
+			clean[e.path] = e.rawSame // git stores the bytes as they are
+			continue
+		}
 		data, err := readSmall(root, e.path, e.disk)
 		if err != nil {
 			continue // unreadable or too big: changed
@@ -367,11 +385,10 @@ func cleanAfterEOL(ctx context.Context, root *os.Root, r pinned.Repo, es []index
 
 // readings are the values git may have read a text or crlf attribute as,
 // from check-attr's value v: it prints text=set as it prints bare text,
-// and "" stands for that string, which git does not know there. Reading
-// unset, which text=unset prints too, as -text converts nothing, so it
-// never makes a changed file clean.
+// and text=unset as -text, and "" stands for those strings, which git does
+// not know there.
 func readings(v string) []string {
-	if v == "set" {
+	if v == "set" || v == "unset" {
 		return []string{v, ""}
 	}
 	return []string{v}
@@ -407,7 +424,12 @@ func openAs(root *os.Root, name string, fi fs.FileInfo) (*os.File, fs.FileInfo, 
 	if fi == nil {
 		return nil, nil, errors.New(name + " has no stat to check against")
 	}
-	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	dir, base, err := openParent(root, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer dir.Close()
+	f, err := dir.OpenFile(base, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -423,10 +445,92 @@ func openAs(root *os.Root, name string, fi fs.FileInfo) (*os.File, fs.FileInfo, 
 }
 
 // stillAt reports whether name in root is still st itself, not a link to
-// it, after a read through st.
+// it, with st's size, mtime and ctime, after a read through st: a file
+// written to during the read is not.
 func stillAt(root *os.Root, name string, st fs.FileInfo) bool {
-	fi, err := root.Lstat(name)
-	return err == nil && fi.Mode() == st.Mode() && os.SameFile(fi, st)
+	fi, err := lstatAt(root, name)
+	if err != nil || fi.Mode() != st.Mode() || !os.SameFile(fi, st) || fi.Size() != st.Size() || !fi.ModTime().Equal(st.ModTime()) {
+		return false
+	}
+	a, okA := changeTime(fi)
+	b, okB := changeTime(st)
+	return okA == okB && a.Equal(b)
+}
+
+// openParent opens the folder holding name in root one folder at a time,
+// refusing a link on the way, and returns it with name's last part: root
+// follows a link that stays inside it, but git reads a path under a linked
+// folder as deleted. The caller closes the folder.
+func openParent(root *os.Root, name string) (*os.Root, string, error) {
+	dir, err := root.OpenRoot(".")
+	if err != nil {
+		return nil, "", err
+	}
+	parts := strings.Split(name, "/")
+	for _, p := range parts[:len(parts)-1] {
+		fi, err := dir.Lstat(p)
+		if err == nil && !fi.IsDir() {
+			err = errors.New(name + ": " + p + " is not a folder")
+		}
+		var sub *os.Root
+		if err == nil {
+			sub, err = dir.OpenRoot(p)
+		}
+		dir.Close()
+		if err != nil {
+			return nil, "", err
+		}
+		dir = sub
+		if st, err := dir.Stat("."); err != nil || !os.SameFile(st, fi) {
+			dir.Close()
+			return nil, "", errors.New(name + ": " + p + " changed while pitwall opened it")
+		}
+	}
+	return dir, parts[len(parts)-1], nil
+}
+
+// lstatAt is root.Lstat(name) through openParent.
+func lstatAt(root *os.Root, name string) (fs.FileInfo, error) {
+	dir, base, err := openParent(root, name)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Lstat(base)
+}
+
+// readlinkAt is root.Readlink(name) through openParent.
+func readlinkAt(root *os.Root, name string) (string, error) {
+	dir, base, err := openParent(root, name)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	return dir.Readlink(base)
+}
+
+// emptyDir reports whether name in root is a folder, not a link to one,
+// with nothing in it. A missing path or a lookup error is not.
+func emptyDir(root *os.Root, name string) bool {
+	dir, base, err := openParent(root, name)
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	fi, err := dir.Lstat(base)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	d, err := dir.Open(base)
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	if st, err := d.Stat(); err != nil || !os.SameFile(st, fi) {
+		return false
+	}
+	_, err = d.Readdirnames(1)
+	return err == io.EOF && stillAt(root, name, fi) // not moved away while read
 }
 
 // sameCtime reports whether fi's ctime is the one the index recorded: a
