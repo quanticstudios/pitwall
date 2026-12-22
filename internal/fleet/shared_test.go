@@ -345,3 +345,18 @@ func TestWithNotes(t *testing.T) {
 		}
 	}
 }
+
+func TestWithoutNotes(t *testing.T) {
+	const notes = notesIntro + "\n- 2026-12-01: one\n- 2026-12-02: two\n\n"
+	for in, want := range map[string]string{
+		"fix login":                        "fix login",
+		notes + "- fix login\n- test":      "- fix login\n- test",
+		"/tdd " + notes + "fix login":      "/tdd fix login",
+		"/tdd " + strings.TrimSpace(notes): "/tdd ",
+		NotesPointer + "fix login":         "fix login",
+	} {
+		if got := WithoutNotes(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

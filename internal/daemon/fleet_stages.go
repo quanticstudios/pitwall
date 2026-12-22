@@ -618,11 +618,17 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 	fm := d.newFleetMessage(model.FleetActor{Kind: model.FleetPitwall}, id, model.FleetSend, handoffNote)
 	d.fleetJournal.add(fm, model.FleetDelivered)
 
-	l := w.Lane
 	prevModel := d.settingsOf(oldPane).model
 	if i := slices.IndexFunc(d.st.Panes, func(sp model.Pane) bool { return sp.ID == oldPane }); i >= 0 {
 		prevModel = cmp.Or(prevModel, d.st.Panes[i].Model)
+		// A later fix round quotes the first agent's task.
+		if out := d.fleetOutcome(*w); out.Task == "" {
+			if out.Task = d.originalTask(*w, d.st.Panes[i], contract); out.Task != "" {
+				d.storeFleetOutcome(w, out)
+			}
+		}
 	}
+	l := w.Lane
 	w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, oldPane, id, layout.Horizontal)
 	d.keepStageReply(wsID, oldPane, lastReport)
 	closing := d.removePane(oldPane)

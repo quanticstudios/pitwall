@@ -187,7 +187,7 @@ func TestFleetSocketRetryClosedTask(t *testing.T) {
 		t.Fatal(r)
 	}
 	r = c.call(t, fmt.Sprintf(start, repo, "demo-1"))
-	if r["code"] != "conflict" || r["message"] != `fleet task "DEMO-1"'s tab is closed; remove the task to start it again` {
+	if r["code"] != "conflict" || r["message"] != `fleet task "DEMO-1"'s tab is closed; run pitwall fleet fix DEMO-1 for a fix round on its branch, or remove the task to start it again` {
 		t.Fatalf("retry of a closed tab: %v", r)
 	}
 	if r := c.call(t, `{"type":"fleetSet","id":"remove","tab":"@w1","patch":{"RemoveTasks":["DEMO-1"]}}`); r["ok"] != true {
@@ -221,7 +221,7 @@ func TestFleetWebSocket(t *testing.T) {
 			t.Errorf("welcome lacks %s: %v", typ, caps)
 		}
 	}
-	for _, typ := range []string{"fleetSet", "fleetChoose", "fleetCast", "fleetClear", "worktreeNew"} {
+	for _, typ := range []string{"fleetSet", "fleetChoose", "fleetCast", "fleetClear", "fleetFix", "worktreeNew"} {
 		if r := client.call(map[string]any{"type": typ}); r["code"] != "unsupported" || slices.Contains(caps, any(typ)) {
 			t.Errorf("WebSocket accepted %s: %v, capabilities %v", typ, r, caps)
 		}
@@ -248,5 +248,44 @@ func TestFleetWebSocket(t *testing.T) {
 	}
 	if r := client.call(map[string]any{"type": "unsubscribeFleet"}); r["ok"] != true {
 		t.Fatal(r)
+	}
+}
+
+// TestFleetFixSocket: fleetFix answers with the new agent's tab and pane,
+// and each refusal with its code.
+func TestFleetFixSocket(t *testing.T) {
+	d, _, sock := controlDaemon(t, func(o *Options) {
+		o.Fleet = func() config.Settings {
+			return config.Settings{Presets: []config.AgentPreset{{Name: "Deep", Agent: "claude"}}}
+		}
+	})
+	d.mu.Lock()
+	d.workspace("w2").Path = t.TempDir()
+	d.mu.Unlock()
+	c := dialJSON(t, sock)
+	c.hello(t)
+	if r := c.call(t, `{"type":"fleetSet","id":"set","tab":"@w1","patch":{"Tasks":[{"ID":"DEMO-1","Workspace":"w2"}]}}`); r["ok"] != true {
+		t.Fatal(r)
+	}
+	for req, code := range map[string]string{
+		`"tab":"DEMO-1"`:                                 "invalid",
+		`"tab":"DEMO-1","review":" "`:                    "invalid",
+		`"tab":"DEMO-1","review":"r","fromPane":"gone"`:  "refused",
+		`"tab":"DEMO-1","review":"r","preset":"missing"`: "conflict",
+	} {
+		if r := c.call(t, `{"type":"fleetFix","id":"no",`+req+`}`); r["ok"] == true || r["code"] != code {
+			t.Errorf("%s: %v, want %s", req, r, code)
+		}
+	}
+	if r := c.call(t, `{"type":"killTab","id":"kill","tab":"@w2"}`); r["ok"] != true {
+		t.Fatal(r)
+	}
+	r := c.call(t, `{"type":"fleetFix","id":"fix","tab":"DEMO-1","session":"s","fromPane":"p1","review":"r","rejected":["a cookie"],"preset":"Deep"}`)
+	if r["ok"] != true || dataOf(r)["tab"] == nil || dataOf(r)["pane"] == nil {
+		t.Fatal(r)
+	}
+	task := at(dataOf(c.call(t, `{"type":"readFleet","id":"read","session":"work"}`)), "plans.w1.Tasks.0")
+	if at(task, "Outcome.Fixes") != 1.0 || at(task, "Outcome.Rejected.0") != "a cookie" || at(task, "Workspace") != dataOf(r)["tab"] {
+		t.Fatalf("task %v", task)
 	}
 }

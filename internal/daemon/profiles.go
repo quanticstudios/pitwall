@@ -16,14 +16,19 @@ func (d *Daemon) profileEnv(w *model.Workspace) []string {
 		if p.WorkspaceID != w.ID {
 			continue
 		}
-		var out []string
-		for _, e := range p.Env {
-			k, _, _ := strings.Cut(e, "=")
-			if k == "CLAUDE_CONFIG_DIR" || k == "CODEX_HOME" || k == "PITWALL_PROFILE" {
-				out = append(out, e)
-			}
-		}
-		return out
+		return profileVars(p.Env)
 	}
 	return nil
+}
+
+// profileVars is the part of a pane's env that names its account profile.
+func profileVars(env []string) []string {
+	var out []string
+	for _, e := range env {
+		k, _, _ := strings.Cut(e, "=")
+		if k == "CLAUDE_CONFIG_DIR" || k == "CODEX_HOME" || k == "PITWALL_PROFILE" {
+			out = append(out, e)
+		}
+	}
+	return out
 }

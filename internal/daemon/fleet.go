@@ -122,19 +122,27 @@ func (d *Daemon) checkFleet(now time.Time) {
 
 func (d *Daemon) sendNotes(notes []note) {
 	for _, n := range notes {
-		m := proto.Send{Pane: n.pane, Text: n.text}
-		if _, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetPitwall, cmp.Or(n.kind, model.FleetNudge), ""); err != nil {
+		if err := d.sendNote(n); err != nil {
 			log.Printf("fleet: pane %s: %q", n.pane, err)
 		}
 	}
 }
 
+// sendNote queues n for its pane's agent, which gets it once its turn ends.
+func (d *Daemon) sendNote(n note) error {
+	m := proto.Send{Pane: n.pane, Text: n.text}
+	_, err := d.enqueueFleetSend(m, "", false, 0, nil, false, model.FleetPitwall, cmp.Or(n.kind, model.FleetNudge), "")
+	return err
+}
+
 // escalation is a lane worker whose checks failed again after two sends,
-// or one the user asked to respawn (asked).
+// one the user asked to respawn (asked), or one a review sends to a fresh
+// agent (fix).
 type escalation struct {
 	ws, key, dir, pane string
 	pr                 model.PR
 	asked              bool
+	fix                *fixRound
 }
 
 // escalations lists, for [fleet] escalate, the lane workers whose open
@@ -210,20 +218,37 @@ func (d *Daemon) escalate(ctx context.Context, s config.Settings, e escalation) 
 }
 
 // respawn starts preset, then closes e's agent pane. The
-// brief includes the contract, diff stat, failed checks and old screen.
+// brief includes the contract, diff stat, failed checks and old screen, or
+// a fix round's parts. A fix round on a closed tab opens the tab again.
 func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, preset config.AgentPreset) error {
+	contract, err := s.Fleet.ReadContract()
+	if err != nil {
+		return err
+	}
+	var closed *model.ClosedTab
+	if e.fix != nil {
+		closed = e.fix.closed
+	}
 	d.mu.Lock()
 	old := d.panes[e.pane]
-	var guarded, secrets bool
+	var was model.Pane
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {
-		guarded = slices.ContainsFunc(d.st.Panes[i].Env, guard.EnvOn)
-		secrets = slices.ContainsFunc(d.st.Panes[i].Env, guard.SecretsOn)
+		was = d.st.Panes[i]
 	}
-	var agentName, workDir, repoRoot string
-	var profEnv []string
+	w := d.workspace(e.ws)
+	profEnv := d.profileEnv(w)
+	if closed != nil {
+		w, was = &closed.Tab, closed.Pane
+		if w.Profile != "" {
+			profEnv = profileVars(was.Env)
+		}
+	}
+	guarded, secrets := slices.ContainsFunc(was.Env, guard.EnvOn), slices.ContainsFunc(was.Env, guard.SecretsOn)
+	var agentName, workDir, repoRoot, task string
 	targetStageIdx := -1
 	var hasNextStage bool
-	if w := d.workspace(e.ws); w != nil {
+	if w != nil {
+		task = d.originalTask(*w, was, contract)
 		secrets = secrets || s.GuardSecrets && w.Parent != ""
 		agentName = w.Lane.Agent
 		stageIdx := w.Lane.StageIndex
@@ -237,18 +262,24 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		hasNextStage = stageIdx >= 0 && stageIdx+1 < len(w.Lane.Stages)
 		workDir = cmp.Or(w.Path, e.dir)
 		repoRoot = cmp.Or(w.WorktreeRoot, w.RepoRoot)
-		profEnv = d.profileEnv(w)
 	}
 	d.mu.Unlock()
-	if old == nil {
+	if old == nil && closed == nil {
 		return fmt.Errorf("no pane %s", e.pane)
 	}
-	screen := screenText(old.Snapshot())
-	var stat, failures string
-	if d.o.DiffStat != nil {
-		stat, _ = d.o.DiffStat(ctx, e.dir)
+	var screen, stat, failures string
+	if e.fix == nil {
+		screen = screenText(old.Snapshot())
 	}
-	if d.o.Failures != nil && !e.asked {
+	if d.o.DiffStat != nil {
+		sctx, cancel := ctx, func() {}
+		if e.fix != nil {
+			sctx, cancel = context.WithTimeout(ctx, stageStatWait)
+		}
+		stat, _ = d.o.DiffStat(sctx, e.dir)
+		cancel()
+	}
+	if d.o.Failures != nil && !e.asked && e.fix == nil {
 		cctx, cancel := context.WithTimeout(ctx, autoSendTimeout)
 		if checks, err := d.o.Failures(cctx, e.dir); err == nil && len(checks) > 0 {
 			failures = forge.FailuresPrompt(e.pr.Number, checks)
@@ -258,6 +289,9 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	text := respawnBrief(e.pr, stat, failures, screen, !hasNextStage)
 	if e.asked {
 		text = askedBrief(stat, screen, !hasNextStage)
+	}
+	if e.fix != nil {
+		text = e.fix.brief(task, stat, !hasNextStage, 100)
 	}
 	var brief string
 	var cmd, env []string
@@ -271,15 +305,15 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		if !ok {
 			return fmt.Errorf("unknown agent %q (see pitwall agents ls)", agentName)
 		}
-		contract, err := s.Fleet.ReadContract()
-		if err != nil {
-			return err
+		args := slices.Clone(preset.Args)
+		if e.fix != nil && e.fix.same {
+			args = e.fix.args(s, preset, ag)
 		}
 		pa := &preparedAgent{
 			agent:        ag,
 			settings:     s,
 			preset:       preset,
-			args:         slices.Clone(preset.Args),
+			args:         args,
 			cli:          agent.Identify("", preset.Agent),
 			contract:     contract,
 			hasNextStage: hasNextStage,
@@ -309,42 +343,98 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		}
 	}
 
-	d.mu.Lock()
-	w := d.workspace(e.ws)
-	if w == nil || d.panes[e.pane] != old || e.asked && !d.hasLiveAgentPane(*w, e.pane) {
-		d.mu.Unlock()
-		return fmt.Errorf("the worker's tab or pane closed")
+	if over := windowsArgv(cmd) - argvLimit; e.fix != nil && argvLimit > 0 && over > 0 {
+		short := e.fix.fit(task, stat, !hasNextStage, windowsArgv([]string{text})-over)
+		if short == "" {
+			return fmt.Errorf("the prompt is too long for a Windows command line by %d characters, even with its parts cut: shorten the fleet contract or the role's brief and skills", over)
+		}
+		last := len(cmd) - 1
+		cmd[last], brief = strings.Replace(cmd[last], text, short, 1), strings.Replace(brief, text, short, 1)
 	}
-	ti := paneTab(w, e.pane)
-	if ti < 0 {
-		d.mu.Unlock()
-		return fmt.Errorf("pane %s is in no tab", e.pane)
+
+	var at closedPlace
+	if closed != nil {
+		at = d.closedPlace(ctx, *closed, closed.Tab.Path)
+		if was := closed.Tab.Branch; was != "" && at.branch != was {
+			now := "branch " + at.branch
+			if at.branch == "" {
+				now = "no branch"
+			}
+			return fmt.Errorf("the worktree of %q is on %s now, and the worker was on %s: check out %s in %s, then run the fix round again", closedTitle(closed.Tab), now, was, was, at.path)
+		}
+	}
+
+	d.mu.Lock()
+	ti := 0
+	if closed != nil {
+		if e.ws, err = d.placeClosed(*closed, at); err != nil {
+			d.mu.Unlock()
+			return err
+		}
+		w = d.workspace(e.ws)
+	} else {
+		w = d.workspace(e.ws)
+		if w == nil || d.panes[e.pane] != old || e.asked && !d.hasLiveAgentPane(*w, e.pane) {
+			d.mu.Unlock()
+			return fmt.Errorf("the worker's tab or pane closed")
+		}
+		if ti = paneTab(w, e.pane); ti < 0 {
+			d.mu.Unlock()
+			return fmt.Errorf("pane %s is in no tab", e.pane)
+		}
+		if e.fix != nil {
+			if err := d.fixBlocked(*w, e.pane, e.fix.force); err != nil {
+				d.mu.Unlock()
+				return err
+			}
+		}
 	}
 	id := newID()
 	if agentName == "" {
-		env = append(env, d.profileEnv(w)...)
+		env = append(env, profEnv...)
 	}
 	if err := d.start(id, cmd, w.Path, w.Ports, env); err != nil {
+		if closed != nil {
+			d.unplaceClosed(e.ws)
+		}
 		d.mu.Unlock()
 		return err
 	}
 	p := paneRecord(id, w.ID, w.Path, cmd, env)
+	p.Held = e.fix != nil // as a worker's first pane: an agent that ends at once leaves its error in view
 	d.st.Panes = append(d.st.Panes, p)
-	m := d.newFleetMessage(model.FleetActor{Kind: model.FleetPitwall}, id, model.FleetEscalation, brief)
-	d.fleetJournal.add(m, model.FleetDelivered)
-	l := w.Lane
-	prevModel := d.settingsOf(e.pane).model
-	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == e.pane }); i >= 0 {
-		prevModel = cmp.Or(prevModel, d.st.Panes[i].Model)
+	if closed != nil {
+		d.reopened(*closed, w.ID)
 	}
-	w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, e.pane, id, layout.Horizontal)
-	closing := d.removePane(e.pane)
+	from, kind, said := model.FleetActor{Kind: model.FleetPitwall}, model.FleetEscalation, brief
+	if e.fix != nil {
+		from, kind, said = e.fix.actor, model.FleetSend, "Fix round: "+e.fix.review
+	}
+	m := d.newFleetMessage(from, id, kind, said)
+	d.fleetJournal.add(m, model.FleetDelivered)
+	if out := d.fleetOutcome(*w); out.Task == "" && task != "" {
+		out.Task = task
+		d.storeFleetOutcome(w, out)
+	}
+	l := w.Lane
+	prevModel := cmp.Or(d.settingsOf(e.pane).model, was.Model)
+	var closing []Pane
+	if closed != nil {
+		w.Tabs = []model.Tab{{ID: newID(), Layout: &layout.Node{Pane: id}}}
+		w.ActiveTab = w.Tabs[0].ID
+	} else {
+		w.Tabs[ti].Layout = d.o.Split(w.Tabs[ti].Layout, e.pane, id, layout.Horizontal)
+		if e.fix != nil {
+			d.keepStageReply(w.ID, e.pane, "")
+		}
+		closing = d.removePane(e.pane)
+	}
 	if w = d.workspace(e.ws); w != nil {
 		now := time.Now()
 		name, timebox, nudge := "big", s.Fleet.Timebox("big"), ""
 		lane, _ := s.Fleet.Lane(l.Name)
 		same := cmp.Or(l.Driver, lane.Preset) == preset.Name
-		if e.asked || same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
+		if e.asked || e.fix != nil || same || fleet.NextPreset(lane, config.LaneSettings{}, l.Driver) == preset.Name {
 			name, timebox, nudge = l.Name, l.Timebox, l.Nudge
 			if l.AttemptStart.IsZero() && l.Timebox == 0 && l.Nudge == "" {
 				timebox = s.Fleet.Timebox(l.Name)
@@ -358,6 +448,10 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 		escalated, escalatedAt := true, cmp.Or(l.EscalatedAt, now)
 		if e.asked {
 			reason = fmt.Sprintf("Respawned as %s from the fleet view.", preset.Name)
+			escalated, escalatedAt = l.Escalated, l.EscalatedAt
+		}
+		if e.fix != nil {
+			reason = fmt.Sprintf("Fix round %d after a review, on %s.", e.fix.round, preset.Name)
 			escalated, escalatedAt = l.Escalated, l.EscalatedAt
 		}
 		laneSkills, laneWarnings := l.Skills, l.SkillWarnings
@@ -393,14 +487,22 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			Timebox: timebox, Nudge: nudge, Escalated: escalated, EscalatedAt: escalatedAt,
 			Stages: stages, StageIndex: stageIdx, SignOff: signOff,
 		}
-		d.fleetAttempt(w, &l, now)
+		if e.fix != nil {
+			out := d.fleetOutcome(*w)
+			out.Fixes, out.Rejected = e.fix.round, e.fix.rejected
+			d.storeFleetOutcome(w, out)
+			d.fleetAttempt(w, nil, now) // a review round, not a CI respawn
+			e.fix.tab, e.fix.pane = w.ID, id
+		} else {
+			d.fleetAttempt(w, &l, now)
+		}
 	}
 	delete(d.prs.sent, e.key) // the new agent gets its own sends
 	delete(d.prs.red, e.key)
 	d.changed()
 	d.mu.Unlock()
 	closeAll(closing)
-	log.Printf("fleet: tab %s: started %s in place of pane %s (asked %v)", e.ws, preset.Name, e.pane, e.asked)
+	log.Printf("fleet: tab %s: started %s in place of pane %s (asked %v, fix %v)", e.ws, preset.Name, e.pane, e.asked, e.fix != nil)
 	return nil
 }
 
@@ -522,11 +624,19 @@ func shipVerb(push bool) string {
 	return "commit on the branch"
 }
 
+// The openings of the briefs for an agent that takes a worker's place.
+// handOverBrief tells such a brief from a task by them.
+const (
+	askedOpening = "You take over this branch from another agent, at the user's request."
+	ciOpening    = "You take over this branch from an agent that could not get its checks to pass:"
+	fixOpening   = "You take over this branch for fix round "
+)
+
 // askedBrief is the brief of the agent the user put in place of another.
 // push is false for a stage that a later stage follows, which only commits.
 func askedBrief(stat, screen string, push bool) string {
 	var b strings.Builder
-	b.WriteString("You take over this branch from another agent, at the user's request. Read what is done, finish the task and " + shipVerb(push) + ".\n")
+	b.WriteString(askedOpening + " Read what is done, finish the task and " + shipVerb(push) + ".\n")
 	if stat != "" {
 		b.WriteString("\nThe branch's changes against the default branch:\n" + stat + "\n")
 	}
@@ -540,7 +650,7 @@ func askedBrief(stat, screen string, push bool) string {
 // checks kept failing. push is false for a stage that a later stage follows.
 func respawnBrief(pr model.PR, stat, failures, screen string, push bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You take over this branch from an agent that could not get its checks to pass: pull request #%d failed again after that agent got its failures twice. Fix the branch and %s.\n", pr.Number, shipVerb(push))
+	fmt.Fprintf(&b, ciOpening+" pull request #%d failed again after that agent got its failures twice. Fix the branch and %s.\n", pr.Number, shipVerb(push))
 	if stat != "" {
 		b.WriteString("\nThe branch's changes against the default branch:\n" + stat + "\n")
 	}

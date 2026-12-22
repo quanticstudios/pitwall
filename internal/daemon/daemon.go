@@ -222,6 +222,9 @@ type Options struct {
 	Radar     func() bool
 	Changes   func(ctx context.Context, worktree string) (gitstat.Changes, error)
 	Conflicts func(ctx context.Context, dir, a, b string) ([]string, error)
+	// FleetConflicts is the file that keeps which conflicts between workers
+	// their orchestrator was told about; "" keeps them in memory only.
+	FleetConflicts string
 	// MaxRunning reads [agents] max_running; nil means 0, no limit.
 	MaxRunning func() int
 	// ResumeAfterLimit reads [agents] resume_after_limit; nil means off.
@@ -375,6 +378,7 @@ type Daemon struct {
 	prs           prPoll                        // see pr.go
 	routing       fleetRouting
 	radar         radar             // see radar.go
+	conflicts     conflictsTold     // see fleet_overlaps.go
 	chatRefs      map[string]uint64 // chat: bumps when a ref in its repo changes, see refs.go
 	refRepos      []string          // the git common dirs refsLoop watches, for tests
 	automations   automationRunner
@@ -538,6 +542,7 @@ func Defaults() Options {
 		Radar:             setting(config.Path(), func(s config.Settings) bool { return s.ConflictRadar }),
 		Changes:           gitstat.Changed,
 		Conflicts:         gitstat.Conflicts,
+		FleetConflicts:    filepath.Join(filepath.Dir(path), "fleet-conflicts.json"),
 		MaxRunning:        setting(config.Path(), func(s config.Settings) int { return s.MaxRunning }),
 		ResumeAfterLimit:  setting(config.Path(), func(s config.Settings) bool { return s.ResumeAfterLimit }),
 		Limits:            trackedLimits(),
@@ -637,6 +642,7 @@ func NewWith(o Options) (*Daemon, error) {
 	st.PRs = map[string]model.PR{}
 	d := fromState(o, st)
 	d.fleetJournal.open(o.FleetMessages)
+	d.conflicts.open(o.FleetConflicts)
 	d.loadHistory()
 	d.restoreRepoRoots()
 	d.recheckTrust()

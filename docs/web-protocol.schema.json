@@ -253,6 +253,9 @@
           "$ref": "#/$defs/fleetClear"
         },
         {
+          "$ref": "#/$defs/fleetFix"
+        },
+        {
           "$ref": "#/$defs/gitFiles"
         },
         {
@@ -1837,11 +1840,11 @@
             },
             "tab": {
               "type": "string",
-              "description": "newTab, tabNew and worktreeNew: the new tab's id."
+              "description": "newTab, tabNew and worktreeNew: the new tab's id; fleetFix: the worker's."
             },
             "pane": {
               "type": "string",
-              "description": "newTab and worktreeNew: the new tab's pane id; splitPane: the new pane's id."
+              "description": "newTab and worktreeNew: the new tab's pane id; splitPane: the new pane's id; fleetFix: the new agent's pane id."
             },
             "closed": {
               "type": "boolean",
@@ -6309,6 +6312,51 @@
       },
       "additionalProperties": false
     },
+    "fleetFix": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab",
+        "review"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleetFix"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker: a tab address, @ and a tab or pane id, or a ticket. Its tab may have closed."
+        },
+        "fromPane": {
+          "type": "string",
+          "description": "The pane that asks, $PITWALL_PANE. Only the worker's owner or the user's own shell may; omitted means the user's own shell."
+        },
+        "review": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "preset": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "fleetClear": {
       "type": "object",
       "required": [
@@ -6554,6 +6602,24 @@
         },
         "Escalated": {
           "type": "boolean"
+        },
+        "Fixes": {
+          "type": "integer",
+          "description": "Review rounds started with fleetFix, apart from Respawns."
+        },
+        "Rejected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Approaches those rounds ruled out."
+        },
+        "Task": {
+          "type": "string",
+          "description": "What the first agent was asked, kept once another replaces it."
+        },
+        "Agent": {
+          "type": "string"
         },
         "UnknownCI": {
           "type": "boolean"

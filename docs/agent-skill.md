@@ -440,6 +440,23 @@ and the old agent keeps running. Each task escalates once. A worker whose
 pull request is open reads `pr-open`; wait with `--until idle` to review
 it before it merges.
 
+When two of your workers have commits that would conflict on merge, your
+pane gets one line naming both, their tickets and the files, before any
+pull request opens:
+
+```text
+pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or rebase the upper one if they are stacked already, or give one worker the file.
+```
+
+Act on it then, while the branches are small: tell one worker with
+`pitwall send` to rebase onto the other's branch, or to leave the file to
+the other. When a pull request or your plan stacks the two, the line names
+the branch to rebase. pitwall tells you about a pair of tabs and a file
+once, even after both workers move to new branches, so don't wait for a
+reminder. `pitwall fleet ls` lists all overlaps between your workers,
+with the files that conflict apart from the ones they only share, and
+`--json` has them under `overlaps`.
+
 The user picks how a lane chooses its preset. With `routing = "static"`
 it runs the lane's first preset. With `"auto"` it runs the first one in
 the lane's list whose agent is under the user's usage threshold, under its
@@ -554,8 +571,9 @@ way.
 tasks are still queued. `pitwall fleet clear` drops your plan without
 closing workers. Starting a task again returns its open worker. Once that
 tab has closed, or when the task points at a missing tab with no recorded
-start, the start is refused until you remove the task with `pitwall api`
-(`fleetSet` with `RemoveTasks`) and add it back. That patch must leave a
+start, the start is refused. To go on with its branch, run
+[`pitwall fleet fix`](#fix-rounds). To start over, remove the task with
+`pitwall api` (`fleetSet` with `RemoveTasks`) and add it back. That patch must leave a
 valid plan, so change other tasks' waits on it in the same patch.
 `pitwall fleet choose <tab>|all` saves whose plan the fleet view shows:
 each desktop window showing this session switches its Scope menu to it
@@ -590,6 +608,63 @@ Make your last line DONE, or BLOCKED: <why> if you cannot go on.
 If the daemon restarts while workers run, it resumes them, and each one
 that was mid-turn is told to continue (see `pitwall new` above). Run the
 same `wait` again.
+
+### Fix rounds
+
+When a review of a worker's branch finds problems, start a fresh agent for
+the fixes from the tab that owns the worker:
+
+```sh
+pitwall fleet fix FEAT-12 --review - --rejected "Keep the redirect target in a cookie" <<'EOF'
+1. login.go:40 drops the query string.
+EOF
+```
+
+It works by tab address, `@<pane-id>` or ticket, also after the worker's tab
+closed, while its worktree exists and is on the worker's branch. It prints
+the tab's number. The new agent gets the original task, the last agent's
+report, your review, the diff stat and the rejected approaches, so the review needs only the findings. Pass
+each approach you ruled out as its own `--rejected`; pitwall keeps them for
+the task's later rounds. The preset, role, skills and guard stay the same
+unless you pass `--preset`.
+
+It refuses a worker that is mid-turn. Wait for the turn to end; use
+`--force` only to give up on that turn. Exit 1 means nothing changed. You
+cannot run it for a worker another tab owns.
+
+### Races
+
+When a command prints a number for the problem (a benchmark, a bundle size,
+an eval score) and you see two to four different ways to improve it, start
+a worker per way and let the numbers decide:
+
+```sh
+pitwall race start parse-speed --check "sh bench/parse.sh" --lower -- \
+  "<shared brief>" "<direction 1>" "<direction 2>"
+pitwall wait --children --until idle --timeout 60m
+pitwall race score parse-speed --json
+```
+
+No number, no race. Don't race a task that a command can't score, one with
+an obvious approach, or one the user wants judged by eye: start one worker.
+A race costs two to four times as much. Before you start, run the check
+yourself a few times. Its score is the last line of its stdout that is only
+a number, and it must exit nonzero when the code is broken, so chain the
+tests before it.
+
+- The workers end with `READY TO SCORE`, not `DONE`, so leave out
+  `--done-line`. They commit and don't push.
+- `score` runs the check recorded at the start on the base and on each
+  branch in turn. It refuses while a worktree has uncommitted files. Score
+  when no worker is busy: load on the machine is noise.
+- Each side gets 7 runs, and a win takes at least 5. Pass `--runs 10` when
+  the check's own numbers vary much from run to run.
+- `winner` is `""` when no branch clearly beats the base or the best ones
+  tie. That is a normal result with exit 0. Report it; don't rerun until
+  one wins.
+- Read the diff the output names before you recommend the winner, above all
+  when `changed_check_files` lists a file. pitwall merges and deletes
+  nothing.
 
 ### Named agents
 

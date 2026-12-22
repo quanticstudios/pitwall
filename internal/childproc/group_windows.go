@@ -66,6 +66,9 @@ func start(cmd *exec.Cmd) (func(), error) {
 	}, nil
 }
 
+// stopRest terminates the job, which is what Start's Cancel does.
+func stopRest(cmd *exec.Cmd) { _ = cmd.Cancel() }
+
 func setKillOnClose(job windows.Handle, on bool) error {
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	if on {

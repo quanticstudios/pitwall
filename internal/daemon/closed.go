@@ -37,6 +37,13 @@ func (d *Daemon) recordClosed(w model.Workspace, gone []model.Pane) {
 	if i := slices.IndexFunc(panes, store.Resumes); i >= 0 {
 		p = panes[i]
 	}
+	// why: a helper split beside a worker outlives it over a fix round, and
+	// the next one reads the worker's report, guard and account from here.
+	if d.isWorker(w) {
+		if own := d.workerPane(w); own.ID != "" {
+			p = d.liveCwd(own)
+		}
+	}
 	p.History = nil
 	c := model.ClosedTab{ID: newID(), Pane: p, PR: d.st.PRs[w.ID].Number, ClosedAt: time.Now()}
 	w.Tabs, w.ActiveTab = nil, ""
@@ -135,44 +142,14 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 	if !m.AtRoot && isDir(c.Tab.Path) {
 		path = c.Tab.Path
 	}
-	branch, _ := d.o.Branch(ctx, path)
-	root := d.repoRoot(ctx, path)
-	worktree := c.Tab.WorktreeRoot != "" && path == c.Tab.Path
-	var base, step int
-	if worktree && d.o.Worktrees != nil {
-		wt, _ := d.o.Worktrees(c.Tab.WorktreeRoot)
-		base, step = wt.PortBase, wt.PortStep
-	}
+	at := d.closedPlace(ctx, c, path)
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if i = slices.IndexFunc(d.st.Closed, func(r model.ClosedTab) bool { return r.ID == m.ID }); i < 0 {
 		return fmt.Errorf("no closed tab %s", m.ID) // reopened by another window meanwhile
 	}
-	w := c.Tab
-	w.TaskRun = nil
-	w.ID, w.SessionID = c.ID, d.reopenSession(c)
-	if w.ClientID {
-		w.ID = c.Tab.ID
-	}
-	w.ProjectID = d.reopenGroup(c, w.SessionID)
-	if path != c.Tab.Path {
-		w.Trust, w.TrustLost = nil, "" // trust is for the folder it was given in (B2)
-	}
-	w.Path, w.Branch, w.RepoRoot = path, branch, root
-	w.Detached, w.Pinned, w.Chat, w.Status, w.Lane = false, false, "", "", model.Lane{}
-	w.Settled, w.SnoozedUntil, w.SnoozedAt = time.Time{}, time.Time{}, time.Time{}
-	w.UpdatedAt = time.Now()
-	if d.workspace(w.Parent) == nil && !w.RemoteParent {
-		w.Parent = ""
-	}
-	if w.NameSet && d.nameTaken(w.SessionID, w.Name, "") {
-		w.Name, w.NameSet = "", false
-	}
-	w.WorktreeRoot, w.Ports = "", model.PortBlock{}
-	if worktree {
-		w.WorktreeRoot, w.Ports = c.Tab.WorktreeRoot, portBlock(d.st.Workspaces, base, step)
-	}
+	w := d.closedWorkspace(c, at)
 	p := c.Pane
 	p.ID, p.WorkspaceID, p.Cwd = newID(), w.ID, dir
 	p.Exited, p.ExitCode, p.ExitUnknown = false, 0, false
@@ -184,7 +161,6 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 	}
 	w.Tabs = []model.Tab{{ID: newID(), Layout: &layout.Node{Pane: p.ID}}}
 	w.ActiveTab = w.Tabs[0].ID
-	recheck(&w) // as a start does: the folder may have changed while the tab was closed
 	d.st.Workspaces = append(d.st.Workspaces, w)
 	d.st.Panes = append(d.st.Panes, p)
 	if err := d.restorePane(p, nil); err != nil {
@@ -197,10 +173,60 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 	d.st.Closed = slices.Delete(d.st.Closed, i, i+1)
 	d.repoint(c.Tab.ID, w.ID)
 	d.changed()
-	if branch != "" {
+	if w.Branch != "" {
 		go d.refreshStats(ctx, w.ID)
 	}
 	return nil
+}
+
+// closedPlace is the folder a closed tab opens in again and what git says
+// of it, read outside d.mu.
+type closedPlace struct {
+	path, branch, root string
+	worktree           bool // path is the tab's own worktree
+	base, step         int  // the worktree's ports
+}
+
+func (d *Daemon) closedPlace(ctx context.Context, c model.ClosedTab, path string) closedPlace {
+	at := closedPlace{path: path, root: d.repoRoot(ctx, path), worktree: c.Tab.WorktreeRoot != "" && path == c.Tab.Path}
+	at.branch, _ = d.o.Branch(ctx, path)
+	if at.worktree && d.o.Worktrees != nil {
+		wt, _ := d.o.Worktrees(c.Tab.WorktreeRoot)
+		at.base, at.step = wt.PortBase, wt.PortStep
+	}
+	return at
+}
+
+// closedWorkspace is closed tab c as it opens again at at, with no panes
+// yet: in its session and group, off its lane but with its outcome, which
+// a later fix round counts on from. Callers hold d.mu.
+func (d *Daemon) closedWorkspace(c model.ClosedTab, at closedPlace) model.Workspace {
+	w := c.Tab
+	w.TaskRun = nil
+	w.ID, w.SessionID = c.ID, d.reopenSession(c)
+	if w.ClientID {
+		w.ID = c.Tab.ID
+	}
+	w.ProjectID = d.reopenGroup(c, w.SessionID)
+	if at.path != c.Tab.Path {
+		w.Trust, w.TrustLost = nil, "" // trust is for the folder it was given in (B2)
+	}
+	w.Path, w.Branch, w.RepoRoot = at.path, at.branch, at.root
+	w.Detached, w.Pinned, w.Chat, w.Status, w.Lane = false, false, "", "", model.Lane{Outcome: w.Lane.Outcome}
+	w.Settled, w.SnoozedUntil, w.SnoozedAt = time.Time{}, time.Time{}, time.Time{}
+	w.UpdatedAt = time.Now()
+	if d.workspace(w.Parent) == nil && !w.RemoteParent {
+		w.Parent = ""
+	}
+	if w.NameSet && d.nameTaken(w.SessionID, w.Name, "") {
+		w.Name, w.NameSet = "", false
+	}
+	w.WorktreeRoot, w.Ports = "", model.PortBlock{}
+	if at.worktree {
+		w.WorktreeRoot, w.Ports = c.Tab.WorktreeRoot, portBlock(d.st.Workspaces, at.base, at.step)
+	}
+	recheck(&w) // as a start does: the folder may have changed while the tab was closed
+	return w
 }
 
 // repoint makes the workers of tab old, which reopened as tab id, its
@@ -209,6 +235,7 @@ func (d *Daemon) reopenTab(ctx context.Context, m proto.ReopenTab) error {
 // Callers hold d.mu.
 func (d *Daemon) repoint(old, id string) {
 	d.repointFleet(old, id)
+	d.conflicts.repoint(old, id)
 	for i := range d.st.Workspaces {
 		if w := &d.st.Workspaces[i]; w.Parent == old && !w.RemoteParent {
 			w.Parent = id

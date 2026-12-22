@@ -201,7 +201,8 @@ const usage = `usage:
   pitwall fork [tab|pane] [--worktree name] [-n name]
                             fork Claude Code or Codex into a new tab
   pitwall worktree <cmd>     ls, new, lanes, rm, prune: this repo's git worktrees and the fleet lanes (see pitwall worktree)
-  pitwall fleet <cmd>        set, ls, choose, cast, clear, ask, notes, claim, retro: manage fleet plans, notes and numbers (see pitwall fleet --help)
+  pitwall fleet <cmd>        set, ls, choose, cast, clear, ask, fix, notes, claim, retro: manage fleet plans, notes and numbers (see pitwall fleet --help)
+  pitwall race <cmd>         start, score, ls: several workers on one measurable problem, scored by a command (see pitwall race --help)
   pitwall agents <cmd>       ls, why: list named agents and explain model casting (see pitwall agents --help)
   pitwall codemode --config FILE [--timeout 30s]  serve a sandboxed JavaScript MCP tool on stdio
   pitwall models [--sources] print model scores per axis (--sources: boards behind each score)
@@ -301,6 +302,8 @@ func main() {
 		os.Exit(runWorktree(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "fleet":
 		os.Exit(runFleet(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	case "race":
+		os.Exit(runRace(os.Args[2:], os.Stdout, os.Stderr))
 	case "agents":
 		os.Exit(runAgents(os.Args[2:], os.Stdout, os.Stderr))
 	case "codemode":

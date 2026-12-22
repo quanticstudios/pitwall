@@ -69,14 +69,28 @@ func (d *Daemon) clearFleetPlan(owner string) {
 		return
 	}
 	for _, t := range d.st.Fleet[owner].Tasks {
-		if w := d.workspace(t.Workspace); w != nil {
-			w.Lane.Outcome = t.Outcome
+		if l := d.taskLane(t.Workspace); l != nil {
+			l.Outcome = t.Outcome
 		}
 	}
 	m := maps.Clone(d.st.Fleet) // replaced whole: snapshots share the old map
 	delete(m, owner)
 	d.st.Fleet = m
 	d.changed()
+}
+
+// taskLane is the lane of tab id, open or closed, which keeps the outcome
+// of a task no plan has; nil for a tab with no record. Callers hold d.mu.
+func (d *Daemon) taskLane(id string) *model.Lane {
+	if w := d.workspace(id); w != nil {
+		return &w.Lane
+	}
+	for i := range d.st.Closed {
+		if c := &d.st.Closed[i]; id != "" && c.Tab.ID == id {
+			return &c.Tab.Lane
+		}
+	}
+	return nil
 }
 
 func (d *Daemon) chooseFleet(session, owner string) error {
@@ -183,8 +197,8 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 	old := d.st.Fleet[owner]
 	for _, t := range old.Tasks {
 		if bound[t.Workspace] == "" {
-			if w := d.workspace(t.Workspace); w != nil && t.Outcome != nil {
-				w.Lane.Outcome = t.Outcome
+			if l := d.taskLane(t.Workspace); l != nil && t.Outcome != nil {
+				l.Outcome = t.Outcome
 			}
 		}
 	}
@@ -194,8 +208,8 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 		if previous := old.Task(t.ID); previous != nil {
 			t.Outcome = previous.Outcome
 		}
-		if w := d.workspace(t.Workspace); w != nil && t.Outcome == nil {
-			t.Outcome, w.Lane.Outcome = w.Lane.Outcome, nil
+		if l := d.taskLane(t.Workspace); l != nil && t.Outcome == nil {
+			t.Outcome, l.Outcome = l.Outcome, nil
 		}
 	}
 	m := maps.Clone(d.st.Fleet)
