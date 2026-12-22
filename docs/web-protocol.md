@@ -1828,7 +1828,9 @@ preset's agent before `cmd`, or a shell, as `pitwall new` does with
 The daemon finds the program on its own `PATH`. `parentPane`, a pane id,
 is the agent that asks for the tab, as `$PITWALL_PANE` is for the CLI:
 its tab becomes the new tab's parent, and with `[agents] guard_workers`
-on, an agent it starts runs under the guard.
+on, an agent it starts runs under the guard. With `[agents] guard_secrets`
+on, the default, the agent starts with `PITWALL_GUARD_SECRETS=1`, which
+denies commands that print secrets and never refuses a start.
 
 `startId` is 16 hex digits the client picks, so a request it retries
 after a dropped connection, a timeout or a daemon handoff opens one tab:

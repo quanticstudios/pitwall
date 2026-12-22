@@ -74,6 +74,7 @@ func TestGuardHook(t *testing.T) {
 		}
 	}
 	t.Setenv(guard.Env, "")
+	t.Setenv(guard.SecretsEnv, "")
 	var stdout bytes.Buffer
 	if code := guardHook(model.ProviderClaude, []byte(`{"hook_event_name":"PreToolUse","tool_input":{"command":"git push"}}`), &stdout, &stdout); code != 0 || stdout.Len() != 0 {
 		t.Errorf("unguarded tab: code %d, printed %q", code, stdout.String())
@@ -139,5 +140,46 @@ func TestGuardedHookUnreported(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the allowed call was not reported")
+	}
+}
+
+// TestSecretsRule: guard.SecretsEnv alone denies what prints secrets and
+// lets a push through; the full guard denies both.
+func TestSecretsRule(t *testing.T) {
+	guardConfig(t)
+	for _, c := range []struct {
+		full, secrets string
+		command       string
+		want          string // the denial's start, "" when allowed
+	}{
+		{"", "1", "env", guard.SecretsPrefix},
+		{"", "1", "ps aux", guard.SecretsPrefix},
+		{"", "1", "git push origin x", ""},
+		{"", "1", "npm publish", ""},
+		{"", "1", "env -u X git push", ""},
+		{"1", "", "env", guard.SecretsPrefix},
+		{"1", "1", "git push", "pitwall guard: "},
+		{"1", "1", "env", guard.SecretsPrefix},
+	} {
+		t.Setenv(guard.Env, c.full)
+		t.Setenv(guard.SecretsEnv, c.secrets)
+		in, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_input": map[string]string{"command": c.command}})
+		for name, run := range map[string]func(stdout, stderr *bytes.Buffer) int{
+			"claude": func(o, e *bytes.Buffer) int { return guardHook(model.ProviderClaude, in, o, e) },
+			"codex":  func(o, e *bytes.Buffer) int { return guardHook(model.ProviderCodex, in, o, e) },
+			"guard":  func(o, e *bytes.Buffer) int { return runGuard(bytes.NewReader(in), o, e) },
+		} {
+			var stdout, stderr bytes.Buffer
+			code := run(&stdout, &stderr)
+			if denied := code == 2; denied != (c.want != "") || !strings.HasPrefix(stderr.String(), c.want) || c.want == "" && stdout.Len()+stderr.Len() > 0 {
+				t.Errorf("%s with guard %q, secrets %q: %q: code %d, stderr %q", name, c.full, c.secrets, c.command, code, stderr.String())
+			}
+		}
+	}
+	t.Setenv(guard.Env, "")
+	t.Setenv(guard.SecretsEnv, "")
+	var out bytes.Buffer
+	if code := guardHook(model.ProviderClaude, []byte(`{"hook_event_name":"PreToolUse","tool_input":{"command":"env"}}`), &out, &out); code != 0 || out.Len() > 0 {
+		t.Errorf("neither variable: code %d, printed %q", code, out.String())
 	}
 }

@@ -54,6 +54,7 @@ func TestAutomationChecks(t *testing.T) {
 	path := t.TempDir() + "/config.toml"
 	for _, bad := range []string{
 		"webhook='report'\nsecret_env='PITWALL_GUARD'",
+		"webhook='report'\nsecret_env='PITWALL_GUARD_SECRETS'",
 		"event='other'",
 		"webhook='report'",
 		"webhook='report'\nsecret_env='not a variable'",

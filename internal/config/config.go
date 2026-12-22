@@ -415,6 +415,8 @@ type Settings struct {
 	ACPAgents []ACPAgent
 	// GuardWorkers turns the guard on in worktree tabs agents open.
 	GuardWorkers bool
+	// GuardSecrets turns on only the guard's secrets rule in those tabs.
+	GuardSecrets bool
 	// GuardDeny is [agents] guard_deny: patterns the guard denies too.
 	GuardDeny []string
 	// AgentSkills is [agents] skills: skills loaded for every company agent.
@@ -806,6 +808,7 @@ func load(path string, data []byte, err error) (Settings, []Problem, []string) {
 	s.ParkIdleAfter, ri = resolveParkIdle(c.Agents)
 	fi = append(fi, ri...)
 	s.GuardWorkers = c.Agents.GuardWorkers != nil && *c.Agents.GuardWorkers
+	s.GuardSecrets = c.Agents.GuardSecrets == nil || *c.Agents.GuardSecrets
 	s.GuardDeny = c.Agents.GuardDeny
 	fi = append(fi, ai...)
 	s.QuietAfter, ai = resolveQuiet(c.Agents)

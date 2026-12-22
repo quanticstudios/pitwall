@@ -184,9 +184,11 @@ export default function (pi: any) {
 		report(ctx, "tool_call", { tool_name: String(event?.toolName ?? "") });
 		const command = event?.input?.command;
 		// why: a tool_call handler that returns block stops the call, and the model reads the reason.
-		if (process.env.PITWALL_GUARD && typeof command === "string") {
+		const full = process.env.PITWALL_GUARD;
+		if ((full || process.env.PITWALL_GUARD_SECRETS) && typeof command === "string") {
 			const reason = await check(command);
-			if (reason) return { block: true, reason };
+			// why: a tab with only the secrets rule blocks that rule's denials alone, not a guard that cannot answer.
+			if (reason && (full || reason.startsWith("pitwall secrets guard: "))) return { block: true, reason };
 		}
 	});
 	pi.on("tool_result", (event: any, ctx: any) => {

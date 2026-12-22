@@ -778,7 +778,15 @@ var piReleased = []string{
 	"68f2cee0198007bb7d620c8eb866d0017dd9a6ed02a93621a08b6ca72d0af741", // v0.1.1
 	"e498d49b0defcf672784d88bcd50c2997be90acc99633b83cb7332b2366e7d0a", // v0.1.2
 	"bbe1dd8f8a3d311cf49789fea297d4296c660d7de2a17519a766315be3a88441", // v0.1.3 to v0.2.13, a guard that allowed what it could not check
+	piBeforeSecrets,
 }
+
+// piBeforeSecrets and openCodeBeforeSecrets are the sums of v0.2.14 to
+// v0.6.6, before the guard's secrets rule.
+const (
+	piBeforeSecrets       = "35cbf392156ff3c50719badfce85274e2b70a1d633c80cb301675b0b58e0e22c"
+	openCodeBeforeSecrets = "ef461bdca196e8d83f7b2193a2c20289bd1425f753fa1e84eadce9af211527bd"
+)
 
 // IsPiExtension reports whether b is exactly what PiExtension returns for
 // some binary path, now or in an earlier release: a file pitwall wrote and
@@ -828,6 +836,7 @@ var openCodeReleased = []string{
 	"3dc21c6709b78b409a79ba301932553bb1e9ff3484ed1e50ea74b48873c7f280", // main after v0.1.1, before OpenCode 2, and v0.1.2
 	"a40d8dde4d811c98b7b4eceb52476cffd8669b6ea129a3b2ed5fe3129b3c5bdf", // main after v0.1.2, OpenCode 2
 	"527e7f4227e44fcd3274947713d1f1f40ee93354cd89e5a8f5245f4267225f22", // v0.1.3 to v0.2.13, a guard that allowed what it could not check
+	openCodeBeforeSecrets,
 }
 
 //go:embed pitwall_skill.md

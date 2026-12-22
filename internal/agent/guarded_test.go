@@ -266,6 +266,71 @@ func TestGuardOldGenerated(t *testing.T) {
 	}
 }
 
+// TestGuardBeforeSecrets: the copy of v0.2.14 to v0.6.6 still starts a
+// guarded tab, whose full guard it has, and hooks install replaces it.
+func TestGuardBeforeSecrets(t *testing.T) {
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted, _ := json.Marshal(bin)
+	for _, a := range []struct {
+		provider  model.Provider
+		file      string
+		fixture   string
+		generated func([]byte) bool
+	}{
+		{model.ProviderPi, "extensions/pitwall.ts", "testdata/pi_extension_v0.6.6.ts", IsPiExtension},
+		{model.ProviderOmp, "extensions/pitwall.ts", "testdata/pi_extension_v0.6.6.ts", IsOmpExtension},
+		{model.ProviderOpenCode, "plugins/pitwall.js", "testdata/opencode_plugin_v0.6.6.js", IsOpenCodePlugin},
+	} {
+		old, err := os.ReadFile(a.fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old = []byte(strings.Replace(string(old), piBinToken, string(quoted), 1))
+		if a.provider == model.ProviderOmp {
+			old = []byte(strings.Replace(string(old), piAgent, ompAgent, 1))
+		}
+		if !a.generated(old) {
+			t.Fatalf("%s: hooks install would not replace the old copy", a.provider)
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, a.file)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, tc := range map[string]struct {
+			body []byte
+			ok   bool
+		}{"unedited": {old, true}, "edited": {append([]byte("//\n"), old...), false}} {
+			if err := os.WriteFile(path, tc.body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := GuardHooked(a.provider, dir); (err == nil) != tc.ok {
+				t.Errorf("%s %s: GuardHooked = %v", a.provider, name, err)
+			}
+		}
+	}
+}
+
+// TestGuardProbeInSecretsTab: a pitwall that itself runs in a tab with only
+// the secrets rule, as `pitwall doctor` in a worker, probes the full guard.
+func TestGuardProbeInSecretsTab(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a shell script as the hook binary")
+	}
+	t.Setenv("PITWALL_GUARD", "")
+	t.Setenv("PITWALL_GUARD_SECRETS", "1")
+	bin := filepath.Join(t.TempDir(), "pitwall")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat >/dev/null\n[ -n \"$PITWALL_GUARD\" ] && exit 2\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := probe(t.Context(), bin); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestGuardOpenCodeVersion(t *testing.T) {
 	for _, tc := range []struct {
 		version string

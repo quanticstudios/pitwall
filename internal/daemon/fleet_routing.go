@@ -14,6 +14,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
+	"github.com/quanticstudios/pitwall/internal/guard"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -118,6 +119,10 @@ func (d *Daemon) routeWorkspace(s config.Settings, m *proto.NewWorkspace, brief 
 	cmd, vars, err := control.Launch(s, decision.Preset.Name, guarded, []string{brief})
 	if err != nil {
 		return "", nil, err
+	}
+	// why: m.Env has it when another machine's CLI asked, whatever this one's config says.
+	if s.GuardSecrets && (m.ParentPane != "" || m.ParentTab != "") || slices.ContainsFunc(m.Env, guard.SecretsOn) {
+		vars = guard.WithSecrets(vars)
 	}
 	if program := m.LanePrograms[cmd[0]]; program != "" {
 		if !filepath.IsAbs(program) {

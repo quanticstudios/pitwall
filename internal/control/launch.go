@@ -54,6 +54,12 @@ func WorkerGuard(s config.Settings, c Caller, cmd []string, preset string) bool 
 	return s.GuardWorkers && c.Pane != "" && (len(cmd) > 0 || preset != "")
 }
 
+// WorkerSecrets is WorkerGuard for [agents] guard_secrets: whether that tab
+// gets the guard's secrets rule, which guard.WithSecrets turns on.
+func WorkerSecrets(s config.Settings, c Caller, cmd []string, preset string) bool {
+	return s.GuardSecrets && c.Pane != "" && (len(cmd) > 0 || preset != "")
+}
+
 // Guarded reports whether tab runs the guard: one of its panes was
 // started with guard.Env on.
 func Guarded(state model.State, tab string) bool {

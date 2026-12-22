@@ -44,7 +44,7 @@ func defaults() Config {
 	c.DevProxy = defaultDevProxy()
 	c.Notify = defaultNotifications()
 	none := 0.0
-	c.Agents.MaxRunning, c.Agents.ResumeAfterLimit, c.Agents.GuardWorkers = &none, &on, &off
+	c.Agents.MaxRunning, c.Agents.ResumeAfterLimit, c.Agents.GuardWorkers, c.Agents.GuardSecrets = &none, &on, &off, &on
 	grace := "15m"
 	c.Agents.KeepAwake, c.Agents.KeepAwakeGrace = &off, &grace
 	park := "0s"

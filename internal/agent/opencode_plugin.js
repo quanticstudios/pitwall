@@ -177,9 +177,11 @@ async function server() {
 			} catch {}
 			const command = output?.args?.command;
 			// why: an error thrown here stops the tool call, subagents' included, and the model reads its message.
-			if (process.env.PITWALL_GUARD && typeof command === "string") {
+			const full = process.env.PITWALL_GUARD;
+			if ((full || process.env.PITWALL_GUARD_SECRETS) && typeof command === "string") {
 				const reason = await check(command);
-				if (reason) throw new Error(reason);
+				// why: a tab with only the secrets rule blocks that rule's denials alone, not a guard that cannot answer.
+				if (reason && (full || reason.startsWith("pitwall secrets guard: "))) throw new Error(reason);
 			}
 		},
 		event: async ({ event }) => {

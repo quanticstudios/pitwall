@@ -20,6 +20,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
+	"github.com/quanticstudios/pitwall/internal/guard"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/teardown"
@@ -186,8 +187,12 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 	var vars []string
 	if lane == "" && worker.Agent == "" {
 		s, _ := config.Load()
+		secrets := control.WorkerSecrets(s, envCaller(""), cmd, preset)
 		if cmd, vars, err = launch(preset, guarded || control.WorkerGuard(s, envCaller(""), cmd, preset), cmd, host == ""); err != nil {
 			return err
+		}
+		if secrets {
+			vars = guard.WithSecrets(vars)
 		}
 	}
 	var root string
@@ -241,8 +246,12 @@ func worktreeCommand(ctx context.Context, args []string, in *os.File, out, errOu
 				return err
 			}
 			guarded = guarded || control.WorkerGuard(fleetConfig, envCaller(""), cmd, preset)
+			secrets := control.WorkerSecrets(fleetConfig, envCaller(""), cmd, preset)
 			if cmd, vars, err = launch(preset, guarded, cmd, host == ""); err != nil {
 				return err
+			}
+			if secrets {
+				vars = guard.WithSecrets(vars)
 			}
 		} else if worker.Agent == "" && lane != "" {
 			cmd = nil

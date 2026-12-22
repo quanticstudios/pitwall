@@ -39,6 +39,7 @@ takes `--dry-run`.
 - Named agents: the reviewer prefers Astra, then Neon. Astra reviews at `medium`, and Neon still reviews what Astra or Sol wrote, since a reviewer comes from another family than the author.
 - Chats, the phone app and the phone page name the `opus` and `sonnet` aliases Opus 5.6 and Sonnet 5.6, and Flow prices both models.
 - Web: `mergePR` with `deleteBranch: true` keeps the branch for a tab that changed folder and started a long command right away: it reads each tab's folder from the running process, not only the one cached at the last prompt. It also finds a clone whose remote spells out the HTTPS port (`https://github.com:443/o/a.git`), no longer takes a branch named `archive/refs/heads/fix` for a deleted `fix`, and answers `branchUnknown`, not `branchKept: cancelled`, when the request ends while pitwall first reads the branch from the remote. (ENG-4021)
+- Agents that another agent opens with `pitwall worktree new`, and automations, can no longer print secrets by accident: `env`, `printenv`, `ps aux`, `ps -ef`, `pgrep -a` and reads of `/proc/<pid>/environ` or `cmdline` get a deny that names what to run instead. Pushes still work, and a missing hook refuses nothing. It is on by default, `[agents] guard_secrets = false` turns it off, and every guarded tab has it. Run `pitwall hooks install` once for pi, omp and OpenCode. (ENG-4022)
 
 ## v0.6.6
 
