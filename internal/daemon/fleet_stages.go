@@ -325,16 +325,19 @@ func (d *Daemon) openStageSignOffLocked(w *model.Workspace, paneID, ticket strin
 func (d *Daemon) restoreStageSignOffs() {
 	for i := range d.st.Workspaces {
 		w := &d.st.Workspaces[i]
-		if w.Lane.SignOff == nil || w.Lane.SignOff.Dismissed || w.Lane.PendingAdvance != nil || w.Lane.StageIndex < 0 || w.Lane.StageIndex >= len(w.Lane.Stages) {
+		if w.Lane.SignOff == nil || w.Lane.PendingAdvance != nil || w.Lane.StageIndex < 0 || w.Lane.StageIndex >= len(w.Lane.Stages) {
 			continue
 		}
 		if slices.ContainsFunc(d.st.Forms, func(f model.Form) bool { return f.ID == stageSignOffFormID(w.ID) }) {
 			continue
 		}
-		paneID := d.stagePaneLocked(*w)
+		paneID := d.startedPane(*w).ID
 		if paneID == "" {
 			notes := d.holdNoPane(w)
 			d.worktreeJobs.Go(func() { d.sendNotes(notes) })
+			continue
+		}
+		if w.Lane.SignOff.Dismissed {
 			continue
 		}
 		if err := d.openStageSignOffLocked(w, paneID, d.st.Ticket(*w), w.Lane.SignOff); err != nil {
@@ -479,6 +482,7 @@ func (d *Daemon) handleSignOffAnswer(ctx context.Context, wsID, paneID string, f
 			Report:      signOff.Report,
 			SignedOff:   true,
 		}
+		d.queuesChanged() // why: as in onStageReplyLocked
 		d.changed()
 		d.mu.Unlock()
 		d.worktreeJobs.Go(func() {
@@ -778,7 +782,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 			if signedOff {
 				stages[fromIdx].SignedOff = now
 			}
-			if specPath != "" && stages[fromIdx].Spec == "" {
+			if specPath != "" { // why: a held sign-off left its spec, and this one is newer
 				stages[fromIdx].Spec = specPath
 			}
 		} else {

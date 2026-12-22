@@ -200,7 +200,7 @@ func (d *Daemon) tmux(m proto.Tmux) (string, error) {
 		}
 		return "", nil
 	case "respawn-pane":
-		if !slices.Contains(pane.Env, "TMUX_PANE="+tmuxshim.ID("%", pane.ID)) {
+		if !tmuxOpened(*pane) {
 			return "", errors.New("respawn-pane: target was not opened by the tmux shim")
 		}
 		if !p.Has('k') && !pane.Exited {
@@ -510,6 +510,11 @@ func tmuxCommand(args []string) []string {
 		return []string{"/bin/sh", "-c", args[0]}
 	}
 	return args
+}
+
+// tmuxOpened reports whether split-window or respawn-pane started p's process.
+func tmuxOpened(p model.Pane) bool {
+	return slices.Contains(p.Env, "TMUX_PANE="+tmuxshim.ID("%", p.ID))
 }
 
 func tmuxEnv(base, shim, extra []string, id string) ([]string, error) {

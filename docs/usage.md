@@ -3583,11 +3583,11 @@ later turn with a verdict, and what it reported before goes along.
 
 Only the pane pitwall started for a stage can end it. A `DONE` from an agent
 split beside it changes nothing, also after a daemon restart. That pane can be
-gone: closed, exited, or a shell since its agent could not resume. A `DONE` from
-any other agent in the tab then stops the chain at `engineer ● (pane unknown)`,
+gone: closed, exited, a shell since its agent could not resume, or restarted
+with `tmux respawn-pane`. A `DONE` from any other agent in the tab then stops the chain at `engineer ● (pane unknown)`,
 whatever the stage, a worker of one stage included, and pitwall tells the
 orchestrator once. The same happens to a hand-off or sign-off that a restart
-finds without its pane. State saved by an older pitwall does not name the pane:
+finds without its pane; the sign-off ends and the stage keeps its spec. State saved by an older pitwall does not name the pane:
 a tab with one agent pane uses that one, and a tab with more stops the same way.
 Check the work, then use **Respawn as** in the fleet view to run the stage
 again, or `pitwall fleet fix` to send it back.

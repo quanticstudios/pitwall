@@ -100,9 +100,10 @@ func (d *Daemon) startedPane(w model.Workspace) model.Pane {
 
 // runsStarted reports whether p still runs the agent of the command pitwall
 // started it with. A resume that fails leaves a shell under the same id, where
-// the user can start any agent.
+// the user can start any agent. tmux respawn-pane keeps the id too, and
+// pitwall starts no stage through the tmux shim.
 func runsStarted(p model.Pane) bool {
-	if len(p.Cmd) == 0 {
+	if len(p.Cmd) == 0 || tmuxOpened(p) {
 		return false
 	}
 	started := agent.Identify("", p.Cmd[0])
@@ -133,15 +134,22 @@ func (d *Daemon) adoptStagePanes() {
 }
 
 // holdNoPane holds w's running stage, whose hand-off or sign-off has no pane to
-// go on from after a restart, and returns the note for w's parent. Callers hold
-// d.mu.
+// go on from after a restart, and returns the note for w's parent. The sign-off
+// ends, since a fix round waits for an open one, and its spec stays on the
+// stage. Callers hold d.mu.
 func (d *Daemon) holdNoPane(w *model.Workspace) []note {
-	if w.Lane.StageHold() == model.HoldNoPane {
+	told := w.Lane.StageHold() == model.HoldNoPane
+	stages := slices.Clone(w.Lane.Stages)
+	step := &stages[w.Lane.StageIndex]
+	step.Hold = model.HoldNoPane
+	if so := w.Lane.SignOff; so != nil {
+		step.Spec = cmp.Or(so.Spec, step.Spec)
+		w.Lane.SignOff = nil
+	}
+	w.Lane.Stages = stages
+	if told {
 		return nil // an earlier restart told it
 	}
-	stages := slices.Clone(w.Lane.Stages)
-	stages[w.Lane.StageIndex].Hold = model.HoldNoPane
-	w.Lane.Stages = stages
 	d.st.Notice = fmt.Sprintf("%s: the pane of its %s stage is gone or not known, so the stage could not go on", d.tabName(w.ID, w.ID), w.Lane.CurrentStage())
 	log.Printf("fleet: tab %s: stage %s held: its pane is gone or not known after a restart", w.ID, w.Lane.CurrentStage())
 	parent := d.workspace(w.Parent)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/skills"
 	"github.com/quanticstudios/pitwall/internal/store"
+	"github.com/quanticstudios/pitwall/internal/tmuxshim"
 	"github.com/quanticstudios/pitwall/internal/vt"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
@@ -858,6 +860,168 @@ func TestStagePhoneMessageOverCrash(t *testing.T) {
 	w := waitWorkspaceStage(t, d2, "eng", 1)
 	cmd := startedPane(t, d2, w.Lane.Stages[1].Pane).Cmd
 	inOrder(t, cmd[len(cmd)-1], "Added cache.", "message from the user]", "From my phone.", "a quoted file")
+}
+
+// designerStage makes the worker's running stage a designer's, with a frontend
+// after it, ends it with DONE and names the open sign-off's spec.
+func designerStage(t *testing.T, d *Daemon) (w model.Workspace, pane string) {
+	t.Helper()
+	w, pane, _ = worker(t, d)
+	d.mu.Lock()
+	d.workspace(w.ID).Lane.Stages = []model.StageStep{{Agent: "designer", Pane: pane}, {Agent: "frontend"}}
+	d.mu.Unlock()
+	w = stageDone(t, d, "Drew the modal.\nDONE", 0)
+	if w.Lane.SignOff == nil {
+		t.Fatalf("no sign-off: %+v", w.Lane)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	so := *w.Lane.SignOff
+	so.Spec = "design/modal.md"
+	d.workspace(w.ID).Lane.SignOff = &so
+	return *d.workspace(w.ID), pane
+}
+
+// TestStageSignOffPaneLost: a sign-off that a restart finds without its stage's
+// pane ends, open, dismissed or answered, so a fix round can run the stage
+// again. The spec stays for the next stage.
+func TestStageSignOffPaneLost(t *testing.T) {
+	for _, tc := range []string{"old state", "dismissed", "build", "shell", "gone"} {
+		t.Run(tc, func(t *testing.T) {
+			d, _, s, senv := chainDaemon(t)
+			w, own := designerStage(t, d)
+			split := addSplit(t, d, w.ID)
+			d.mu.Lock()
+			switch l := &d.workspace(w.ID).Lane; tc {
+			case "dismissed":
+				l.SignOff.Dismissed = true
+			case "build":
+				l.PendingAdvance = &model.StageAdvance{TargetIndex: 1, Spec: l.SignOff.Spec, SignedOff: true}
+			}
+			d.mu.Unlock()
+			st := snapshot(d)
+			st.Panes = slices.Clone(st.Panes)
+			i := slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.ID == own })
+			switch tc {
+			case "shell":
+				st.Panes[i].Cmd, st.Panes[i].Held = nil, false
+			case "gone":
+				st.Panes = slices.Delete(st.Panes, i, i+1)
+			}
+			open, branch := tc != "shell" && tc != "gone", w.Branch
+			d = restartStages(t, st, s, senv, open, func(o *Options) {
+				o.Branch = func(context.Context, string) (string, bool) { return branch, true } // w.Path is no repository
+			})
+			release := holdSends(t, d)
+			d.worktreeJobs.Wait()
+			w, _ = workspaceByName(snapshot(d), "eng")
+			if w.Lane.SignOff != nil || w.Lane.PendingAdvance != nil || w.Lane.StageHold() != model.HoldNoPane || w.Lane.SpecPath() != "design/modal.md" {
+				t.Fatalf("after the restart: %+v", w.Lane)
+			}
+			if formOf(snapshot(d), stageSignOffFormID(w.ID)) != nil {
+				t.Fatal("a form opened over another pane")
+			}
+			if told := queueOf(d, "po"); len(told) != 1 || !strings.Contains(told[0], "pitwall fleet fix") {
+				t.Fatalf("told %q", told)
+			}
+			release()
+			if !open { // the refusal says to close the tab first
+				if _, _, err := d.fixFleet(t.Context(), web.FleetFix{Target: "@" + w.ID, Review: "Again."}); err == nil || !strings.Contains(err.Error(), "close the tab") {
+					t.Fatalf("fix with the pane lost: %v", err)
+				}
+				closeWorker(d, w.ID)
+			}
+			tab, id := fix(t, d, web.FleetFix{Target: "@" + w.ID, Review: "Again.", Force: true})
+			d.mu.Lock()
+			w = *d.workspace(tab)
+			d.mu.Unlock()
+			if w.Lane.StageHold() != "" || w.Lane.Stages[0].Pane != id || open && !slices.ContainsFunc(snapshot(d).Panes, func(p model.Pane) bool { return p.ID == split }) {
+				t.Fatalf("after the fix round: %+v", w.Lane)
+			}
+			_, _, prov := worker(t, d)
+			sendStopHook(t, d, id, prov, "Drew it again.\nDONE")
+			must(t, d.handle(t.Context(), proto.FormAnswer{ID: stageSignOffFormID(tab), Answers: `{"button":"build"}`}))
+			w = waitWorkspaceStage(t, d, "eng", 1)
+			cmd := startedPane(t, d, w.Lane.Stages[1].Pane).Cmd
+			inOrder(t, cmd[len(cmd)-1], "design/modal.md", "Drew it again.")
+		})
+	}
+}
+
+// TestStageSignOffBuildSavesQueue: answering a sign-off with Build it saves the
+// phone messages that wait for the hand-off, before the next agent starts.
+func TestStageSignOffBuildSavesQueue(t *testing.T) {
+	d, _, _, _ := chainDaemon(t)
+	w, own := designerStage(t, d)
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	d.mu.Lock()
+	d.mail.queue[own] = []letter{{text: "From my phone.", plain: true, window: true, phone: 7, owner: d.paneProvider(own)}}
+	d.o.Queues = filepath.Join(t.TempDir(), "queues.json")
+	d.mu.Unlock()
+	stopQueues(t, d)
+	var saved atomic.Bool
+	d.o.DiffStat = func(context.Context, string) (string, error) {
+		for end := time.Now().Add(5 * time.Second); !saved.Load() && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			b, _ := os.ReadFile(d.o.Queues)
+			saved.Store(strings.Contains(string(b), "From my phone."))
+		}
+		return "", nil
+	}
+	must(t, d.handle(t.Context(), proto.FormAnswer{ID: stageSignOffFormID(w.ID), Answers: `{"button":"build"}`}))
+	waitWorkspaceStage(t, d, "eng", 1)
+	if !saved.Load() {
+		t.Fatal("the hand-off ran with the phone message in no file")
+	}
+}
+
+// TestStagePaneRespawnedByTmux: tmux respawn-pane keeps the pane's id, but what
+// it starts is not the stage's: its SHIP neither ends the stage nor releases
+// the merge hold, also after a restart. A respawn by pitwall counts.
+func TestStagePaneRespawnedByTmux(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the tmux shim is Unix only")
+	}
+	for name, cmd := range map[string][]string{"agent": {"claude", "review"}, "shell": {"claude review"}} {
+		for _, old := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, old state %t", name, old), func(t *testing.T) {
+				d, _, s, senv := chainDaemon(t)
+				stageDone(t, d, "Added cache.\nDONE", 1)
+				w, rev, _ := worker(t, d)
+				d.mu.Lock()
+				i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == rev })
+				// why: the shim only respawns panes with this mark, as its own splits have.
+				d.st.Panes[i].Env = append(slices.Clone(d.st.Panes[i].Env), "TMUX_PANE="+tmuxshim.ID("%", rev))
+				d.workspace(w.ID).AutoMerge = model.AutoMerge{On: true, Hold: true, Why: sentBack}
+				d.mu.Unlock()
+				args := append([]string{"respawn-pane", "-kt", tmuxshim.ID("%", rev), "--"}, cmd...)
+				if _, err := d.tmux(proto.Tmux{From: rev, Args: args, Env: []string{"PATH=/bin", "TMUX=/tmp/test,1,0", "PITWALL_SOCKET=/tmp/test"}}); err != nil {
+					t.Fatal(err)
+				}
+				ship := func(when string) {
+					t.Helper()
+					sendStopHook(t, d, rev, model.ProviderClaude, "Verdict: SHIP\nDONE")
+					if w, _, _ = worker(t, d); w.Lane.StageIndex != 1 || w.Lane.StageHold() != model.HoldNoPane || !w.AutoMerge.Hold {
+						t.Fatalf("%s: lane %+v, merge %+v", when, w.Lane, w.AutoMerge)
+					}
+				}
+				saved := snapshot(d)
+				ship("before a restart")
+				d = restartStages(t, saved, s, senv, old)
+				ship("after a restart")
+
+				must(t, d.respawnAs(t.Context(), proto.RespawnAs{Workspace: w.ID, Pane: rev, Preset: w.Lane.Driver}))
+				w, own, prov := worker(t, d)
+				if own == rev || w.Lane.StageHold() != "" {
+					t.Fatalf("after a respawn by pitwall: %+v", w.Lane)
+				}
+				sendStopHook(t, d, own, prov, "Verdict: SHIP\nDONE")
+				if w, _, _ = worker(t, d); w.Lane.CurrentStage() != "done" || w.AutoMerge.Hold {
+					t.Fatalf("its SHIP did not count: lane %+v, merge %+v", w.Lane, w.AutoMerge)
+				}
+			})
+		}
+	}
 }
 
 // claudeReviewer is the worker's pane, made one that runs Claude, whose hooks
