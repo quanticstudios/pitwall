@@ -110,18 +110,19 @@ func TestDevProxyWebSocket(t *testing.T) {
 	defer backend.Close()
 	_, bp, _ := net.SplitHostPort(strings.TrimPrefix(backend.URL, "http://"))
 	port, _ := strconv.Atoi(bp)
-	ln, proxyPort := listen(t)
-	ln.Close()
 	tab := devTab()
 	tab.Ports = model.PortBlock{First: port, Last: port}
 	d := newDaemon(t, (&fakes{statsCalls: map[string]int{}}).options())
-	d.o.DevProxy = config.DevProxySettings{Enabled: true, Port: proxyPort}
+	// why: port 0, never a reserved and closed one: a parallel test's fork
+	// holds the reserving listener open until its child execs.
+	d.o.DevProxy = config.DevProxySettings{Enabled: true, Port: 0}
 	d.st.Workspaces, d.st.Listening = []model.Workspace{tab}, map[string][]int{"w": {port}}
 	stop := d.serveDevProxy()
 	if stop == nil {
 		t.Fatal("proxy did not bind")
 	}
 	defer stop()
+	proxyPort := d.state().DevProxyPort
 	c, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(proxyPort)), time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -165,18 +166,17 @@ func TestDevProxyIPv6(t *testing.T) {
 	backend.Start()
 	defer backend.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
-	reserved, proxyPort := listen(t)
-	reserved.Close()
 	tab := devTab()
 	tab.Ports = model.PortBlock{First: port, Last: port}
 	d := newDaemon(t, (&fakes{statsCalls: map[string]int{}}).options())
-	d.o.DevProxy = config.DevProxySettings{Enabled: true, Port: proxyPort}
+	d.o.DevProxy = config.DevProxySettings{Enabled: true, Port: 0} // see TestDevProxyWebSocket
 	d.st.Workspaces, d.st.Listening = []model.Workspace{tab}, map[string][]int{"w": {port}}
 	stop := d.serveDevProxy()
 	if stop == nil {
 		t.Fatal("proxy did not bind")
 	}
 	defer stop()
+	proxyPort := d.state().DevProxyPort
 	r, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/path?q=1", proxyPort), nil)
 	r.Host = tab.DevHost()
 	client := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{}}
