@@ -86,7 +86,7 @@ step "Building '## $version' from '## Unreleased' and changes/"
 grep -qxF "## $version" CHANGELOG.md && die "CHANGELOG.md already has '## $version'"
 files=':(glob)changes/*.md'
 # why: release.yml ends the release notes at the next '## '.
-bad=$(git grep -n '^## ' -- "$files" || true)
+bad=$(git grep -n -G '^## ' -- "$files" || true)
 [ -z "$bad" ] || die "a '## ' heading under changes/ would cut the release notes short; remove it: $bad"
 skip=0
 notes=

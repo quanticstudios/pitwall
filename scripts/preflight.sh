@@ -6,10 +6,9 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
-changelog=1
-case "${1:-}" in
-    '') ;;
-    --no-changelog) changelog= ;;
+case "$#:${1:-}" in
+    0:) changelog=1 ;;
+    1:--no-changelog) changelog= ;;
     *) echo 'usage: scripts/preflight.sh [--no-changelog]' >&2; exit 2 ;;
 esac
 
@@ -17,48 +16,61 @@ esac
 GOFLAGS="-tags=novulkan,$(cat scripts/ts-tags.txt)"
 export GOFLAGS
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+pids=
+cleanup() {
+    # why: the checks still running write to $tmp, so stop them first.
+    [ -z "$pids" ] || kill $pids 2>/dev/null || true
+    wait
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 start=$(date +%s)
 
-# why: listed by git, so worktrees and clones inside the checkout stay out.
+# why: listed by git, so worktrees and clones inside the checkout stay out. It
+# lists a file deleted but not staged too, which gofmt cannot read.
 check_gofmt() {
-    unformatted=$(git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 gofmt -l) || return 1
+    unformatted=$(git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 sh -c '
+        for f; do
+            shift
+            [ ! -e "$f" ] || set -- "$@" "$f"
+        done
+        [ $# = 0 ] || gofmt -l "$@"' sh) || return 1
     [ -z "$unformatted" ] || { printf 'gofmt needed:\n%s\n' "$unformatted"; return 1; }
 }
 
-# check NAME COMMAND... starts a check; its output and exit code go to $tmp.
+# check NAME COMMAND... starts a check that writes its output to $tmp.
 check() {
     name=$1
     shift
-    names="$names$name
+    "$@" >"$tmp/$name.out" 2>&1 &
+    pids="$pids $!"
+    checks="$checks$! $name
 "
-    {
-        code=0
-        "$@" >"$tmp/$name.out" 2>&1 || code=$?
-        echo "$code" >"$tmp/$name.code"
-    } &
 }
-names=
+checks=
 [ -z "$changelog" ] || check changelog sh scripts/changelog-check.sh
 check gofmt check_gofmt
 check 'go vet' go vet ./...
 check 'go vet for Windows' env GOOS=windows go vet ./...
 check 'TypeScript SDK' node scripts/gen-ts-sdk.mjs --check
-check 'go build' go build -o /dev/null ./cmd/pitwall
-wait
+check 'go build' go build -o "$tmp/pitwall" ./cmd/pitwall
 
-: >"$tmp/failed"
-printf '%s' "$names" | while IFS= read -r name; do
-    # why: a check killed before it wrote a code has failed too.
-    if [ "$(cat "$tmp/$name.code" 2>/dev/null)" = 0 ]; then
+failed=
+while read -r pid name; do
+    [ -n "$pid" ] || continue
+    if wait "$pid"; then
         printf 'ok   %s\n' "$name"
     else
+        failed=1
         printf 'FAIL %s\n' "$name"
-        sed 's/^/     /' "$tmp/$name.out"
-        echo "$name" >>"$tmp/failed"
+        sed 's/^/     /' "$tmp/$name.out" || true
     fi
-done
+done <<EOF
+$checks
+EOF
+pids=
 [ -z "$(git status --porcelain)" ] ||
     echo 'Note: there are uncommitted changes. The changelog check reads commits; the others read the files on disk.'
 echo "Preflight took $(($(date +%s) - start))s."
-[ ! -s "$tmp/failed" ]
+[ -z "$failed" ]

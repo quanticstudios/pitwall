@@ -335,8 +335,10 @@ jobs:
           out=$(sh scripts/changelog-check.sh HEAD^1 2>&1) || code=$?
           printf '%s\n' "$out"
           [ "$code" != 0 ] || exit 0
-          # why: read live, so adding the label and re-running the job skips it.
-          label=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq 'any(.labels[]; .name == "no-changelog")') || label=false
+          # why: 1 is a missing line; the label does not excuse a bad changes/ file or a git error.
+          # Read live, so adding the label and re-running the job skips it.
+          label=false
+          [ "$code" != 1 ] || label=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq 'any(.labels[]; .name == "no-changelog")') || label=false
           if [ "$label" = true ]; then
             echo 'Skipped: the PR has the no-changelog label.'
             exit 0

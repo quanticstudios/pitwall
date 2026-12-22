@@ -39,11 +39,14 @@ passes() {
     git commit --quiet --allow-empty -m "$1"
     out=$(sh "$script" 2>&1) || bad "$1: refused: $out"
 }
+# $2 is the exit code: 1 (default) is a missing line, which CI's no-changelog label excuses; 2 is anything else.
 fails() {
     git add -A
     git commit --quiet --allow-empty -m "$1"
-    if out=$(sh "$script" 2>&1); then
-        bad "$1: passed: $out"
+    code=0
+    out=$(sh "$script" 2>&1) || code=$?
+    if [ "$code" != "${2:-1}" ]; then
+        bad "$1: exited $code, want ${2:-1}: $out"
     elif ! printf '%s' "$out" | grep -qF 'changes/'; then
         bad "$1: the refusal does not name changes/: $out"
     fi
@@ -88,14 +91,19 @@ fails 'files release.sh does not read'
 
 branch i
 printf -- '- New.\n## v9.9.9\n' >changes/ENG-5.md
-fails 'a heading, which would cut the release notes short'
+fails 'a heading, which would cut the release notes short' 2
+git config grep.patternType fixed
+fails 'a heading, with git grep set to fixed strings' 2
+git config --unset grep.patternType
 
 branch j
-sed 's/^- Old\.$/- Old.\n- New./' CHANGELOG.md >c && mv c CHANGELOG.md
+sed 's/^- Old\.$/&\
+- New./' CHANGELOG.md >c && mv c CHANGELOG.md
 passes 'a new line under ## Unreleased'
 
 branch k
-sed 's/^- Released\.$/- Released.\n- New./' CHANGELOG.md >c && mv c CHANGELOG.md
+sed 's/^- Released\.$/&\
+- New./' CHANGELOG.md >c && mv c CHANGELOG.md
 fails 'a line in a released section'
 
 # After a release the top section is a version, until a pull request adds the heading back.
@@ -104,11 +112,24 @@ sed 's/^## Unreleased$/## v0.1.1/' CHANGELOG.md >c && mv c CHANGELOG.md
 git commit --quiet -am release
 git update-ref refs/remotes/origin/main HEAD
 branch l
-sed 's/^- Old\.$/- Old.\n- New./' CHANGELOG.md >c && mv c CHANGELOG.md
+sed 's/^- Old\.$/&\
+- New./' CHANGELOG.md >c && mv c CHANGELOG.md
 fails 'a line merged into the section just released'
 branch m
-sed 's/^## v0\.1\.1$/## Unreleased\n\n- New.\n\n&/' CHANGELOG.md >c && mv c CHANGELOG.md
+sed 's/^## v0\.1\.1$/## Unreleased\
+\
+- New.\
+\
+&/' CHANGELOG.md >c && mv c CHANGELOG.md
 passes 'a new ## Unreleased heading'
+# why: a bad rebase brings back lines main has already released; they are not new.
+branch o
+sed 's/^## v0\.1\.1$/## Unreleased\
+\
+- Old.\
+\
+&/' CHANGELOG.md >c && mv c CHANGELOG.md
+fails 'a released line back under ## Unreleased'
 
 # CI checks the merge commit against its first parent.
 branch n
@@ -123,6 +144,19 @@ git merge --quiet --no-ff -m merge work
 sh "$script" HEAD^1 >/dev/null || bad 'a merge commit against HEAD^1'
 if sh "$script" HEAD^2 >/dev/null 2>&1; then bad 'the base argument is ignored'; fi
 
-if sh "$script" no-such-ref >/dev/null 2>&1; then bad 'an unknown base passed'; fi
+# errors runs the check with $2.. and expects exit code 2 or more, which the label does not excuse.
+errors() {
+    name=$1
+    shift
+    code=0
+    sh "$script" "$@" >/dev/null 2>&1 || code=$?
+    [ "$code" -ge 2 ] || bad "$name exited $code"
+}
+errors 'an unknown base' no-such-ref
+errors 'an extra argument' HEAD^1 HEAD
+[ -z "$(sh "$script" HEAD^2 2>/dev/null)" ] || bad 'the refusal goes to stdout'
+git switch --quiet --orphan alone
+git commit --quiet --allow-empty -m alone
+errors 'a branch with no commit in common with main'
 
 exit "$fail"
