@@ -204,21 +204,22 @@ func TestLinesFlood(t *testing.T) {
 		wrote <- nil
 	}()
 	conn := onlyConn(s)
-	full := false
+	full, frames, size := false, 0, 0
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
 		conn.mu.Lock()
-		frames, size := conn.frames, conn.fbytes
+		frames, size = conn.frames, conn.fbytes
 		conn.mu.Unlock()
 		if frames > maxFrames || size > maxFrameBytes {
 			t.Fatalf("%d replies of %d bytes queued", frames, size)
 		}
-		if frames == maxFrames {
+		// why: the writer takes one reply off the queue and blocks writing it; when it takes it after the reader paused at maxFrames, the reader waits for half and the queue stays at maxFrames-1 (ENG-3977, the Windows failures)
+		if frames >= maxFrames-1 {
 			full = true
 			break
 		}
 	}
 	if !full {
-		t.Fatal("the queue never filled")
+		t.Fatalf("the queue never filled: %d replies queued", frames)
 	}
 	select {
 	case err := <-wrote:
