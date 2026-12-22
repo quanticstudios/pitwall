@@ -558,37 +558,20 @@ func (s *Sidebar) ghostSubs(gtx layout.Context, v *view, id string) int {
 	return y + subsBottom(gtx)
 }
 
-// foldChip is the unified clickable worker fold+count pill on line 2 of a tab
-// with sub-rows: [chevron + icPeople + N], tinted blue when any worker works
-// and subtle muted otherwise.
+// foldChip is the clickable worker fold and count on line 2 of a tab with
+// sub-rows: [chevron + icPeople + N], quiet text with no fill, Fg under the
+// pointer. The row's status says whether they work.
 func (s *Sidebar) foldChip(gtx layout.Context, v *view, id string, base color.NRGBA, ghost bool) layout.Dimensions {
 	th := v.th
 	r := s.row(id)
 	_, l2 := rowLines(gtx, th)
-	n, working := v.workerChip(id)
+	n := len(v.subsOf(id))
 	open := !s.isFolded(v, id)
 	draw := func(gtx layout.Context) layout.Dimensions {
-		hovered := !ghost && r.fold.Hovered()
-		var bg color.NRGBA
-		if working {
-			if hovered {
-				bg = theme.Mix(base, th.Blue, 0.20)
-			} else {
-				bg = theme.Mix(base, th.Blue, 0.12)
-			}
-		} else {
-			if hovered {
-				bg = theme.Mix(base, th.Fg, 0.10)
-			} else {
-				bg = theme.Mix(base, th.Fg, 0.05)
-			}
-		}
-		col := chipColor(th, working, bg)
-		if !working && hovered {
+		col := th.Readable(th.TextQuiet, base)
+		if !ghost && r.fold.Hovered() {
 			col = th.Fg
 		}
-		pl, pr := gtx.Dp(4), gtx.Dp(5)
-		m := op.Record(gtx.Ops)
 		gtx.Constraints.Min = image.Point{}
 		d := hrowFit(gtx, l2, gtx.Dp(3),
 			item{w: func(gtx layout.Context) layout.Dimensions {
@@ -598,42 +581,16 @@ func (s *Sidebar) foldChip(gtx layout.Context, v *view, id string, base color.NR
 				return drawIcon(gtx, icPeople, gtx.Dp(11), col, 0)
 			}},
 			item{w: func(gtx layout.Context) layout.Dimensions {
-				return label(gtx, th, semibold(th.MonoFont), th.Sp(theme.Caption), col, strconv.Itoa(n))
+				return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), col, strconv.Itoa(n))
 			}},
 		)
-		call := m.Stop()
-		sz := image.Pt(d.Size.X+pl+pr, l2)
-		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: sz}, gtx.Dp(5)).Op(gtx.Ops))
-		o := op.Offset(image.Pt(pl, 0)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		o.Pop()
-		return layout.Dimensions{Size: sz}
+		d.Size.X += gtx.Dp(4) // keeps the count apart from the branch
+		return d
 	}
 	if ghost {
 		return draw(gtx)
 	}
 	return clickable(gtx, &r.fold, draw)
-}
-
-// chipColor is the worker chip's color on base: Blue while any of the
-// tab's sub-rows works, else Muted.
-func chipColor(th *theme.Theme, working bool, base color.NRGBA) color.NRGBA {
-	if working {
-		return th.Readable(th.Blue, base)
-	}
-	return th.Readable(th.Muted, base)
-}
-
-// workerChip is how many sub-rows tab id has and whether any works:
-// Working in the foreground, or Connecting.
-func (v *view) workerChip(id string) (n int, working bool) {
-	subs := v.subsOf(id)
-	for _, e := range subs {
-		if a := v.act(e); a != nil && markOf(v.th, *a).loud && model.Tier(a) != model.TierAttention {
-			working = true
-		}
-	}
-	return len(subs), working
 }
 
 // chevron draws a disclosure chevron size px wide in col, turning from

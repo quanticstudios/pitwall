@@ -1,0 +1,2 @@
+- The sidebar's port and worker count are quiet text now, with no blue pill, so tab names and statuses stand out. Both brighten under the pointer and click as before.
+- Upgrading from v0.6.7 refreshes the installed pitwall agent skill again when you have not edited it.

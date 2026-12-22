@@ -312,9 +312,9 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		if port, _ := tabPort(v.st, ws.ID); port > 0 && (s.tabHost(ws.ID) == "" || s.RemoteDevProxyPort > 0) {
 			line = append(line, item{opt: true, w: func(gtx layout.Context) layout.Dimensions {
 				if ghost {
-					return PortChip(gtx, th, port, base)
+					return PortChip(gtx, th, port, base, false)
 				}
-				return clickable(gtx, &r.port, func(gtx layout.Context) layout.Dimensions { return PortChip(gtx, th, port, base) })
+				return clickable(gtx, &r.port, func(gtx layout.Context) layout.Dimensions { return PortChip(gtx, th, port, base, r.port.Hovered()) })
 			}})
 		}
 		if inRepo && hasPR {
