@@ -51,22 +51,20 @@ func (d *Daemon) hasStageState() bool {
 	return false
 }
 
+// stagePaneLocked is the id of the pane pitwall started for w's running stage,
+// "" when that left the tab or is not known, and never another pane's: a
+// hand-off replaces it. See startedPane for whether its agent still runs there.
+// Callers hold d.mu.
 func (d *Daemon) stagePaneLocked(w model.Workspace) string {
-	if own := d.startedPane(w); own.ID != "" {
-		return own.ID
+	i := w.Lane.StageIndex
+	if i < 0 || i >= len(w.Lane.Stages) || w.Lane.Stages[i].Pane == "" {
+		return ""
 	}
-	if paneID := d.agentPane(w); paneID != "" {
-		return paneID
+	id := w.Lane.Stages[i].Pane
+	if !slices.ContainsFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == id && p.WorkspaceID == w.ID }) {
+		return ""
 	}
-	if aps := d.st.AgentPanes(w); len(aps) > 0 {
-		return aps[0].Pane.ID
-	}
-	if len(w.Tabs) > 0 {
-		if ps := layout.Panes(w.Tabs[0].Layout); len(ps) > 0 {
-			return ps[0]
-		}
-	}
-	return ""
+	return id
 }
 
 func (d *Daemon) stageCtx() context.Context {
@@ -129,7 +127,7 @@ func (d *Daemon) noteMergeVerdict(p model.Pane, reply string, status model.Repor
 	// why: p can be an agent split beside the reviewer. Any FIX in the tab
 	// holds the merge, but only the pane pitwall started as the reviewer
 	// may release it.
-	own := slices.ContainsFunc(w.Lane.Stages, func(s model.StageStep) bool { return s.Agent == "reviewer" && s.Pane == p.ID })
+	own := runsStarted(p) && slices.ContainsFunc(w.Lane.Stages, func(s model.StageStep) bool { return s.Agent == "reviewer" && s.Pane == p.ID })
 	switch fleet.ParseReviewVerdict(reply) {
 	case "FIX":
 		d.holdMerge(w)
@@ -228,6 +226,7 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 		Report:      bound(reply, maxStageReport), // the state's short copy: advanceStage reads the file
 		Fix:         isFix,
 	}
+	d.queuesChanged() // why: the file keeps phone messages from here on
 	d.changed()
 	return func() {
 		d.worktreeJobs.Go(func() {
@@ -272,8 +271,8 @@ func (d *Daemon) holdStage(p model.Pane, reply string, status model.ReportStatus
 	switch verdict := fleet.ParseReviewVerdict(reply); {
 	case lost:
 		hold = model.HoldNoPane
-		held = "The pane that pitwall started for this stage is gone or, after a restart, not known, so this DONE does not count."
-		ask = "Check the work, then respawn the stage with Respawn as in the fleet view, or send it back with pitwall fleet fix."
+		held = "The pane that pitwall started for this stage is gone or not known, so this DONE does not count."
+		ask = askNoPane
 	case verdict == "":
 		hold = model.HoldNoVerdict
 		held = "The review has no readable verdict, so it does not count as SHIP."
@@ -334,6 +333,8 @@ func (d *Daemon) restoreStageSignOffs() {
 		}
 		paneID := d.stagePaneLocked(*w)
 		if paneID == "" {
+			notes := d.holdNoPane(w)
+			d.worktreeJobs.Go(func() { d.sendNotes(notes) })
 			continue
 		}
 		if err := d.openStageSignOffLocked(w, paneID, d.st.Ticket(*w), w.Lane.SignOff); err != nil {
@@ -355,9 +356,11 @@ func (d *Daemon) resumeStageAdvances() {
 			w.Lane.PendingAdvance = nil
 			continue
 		}
-		paneID := d.stagePaneLocked(*w)
-		if paneID == "" || d.panes[paneID] == nil {
+		paneID := d.startedPane(*w).ID
+		if d.panes[paneID] == nil {
 			w.Lane.PendingAdvance = nil
+			notes := d.holdNoPane(w)
+			d.worktreeJobs.Go(func() { d.sendNotes(notes) })
 			continue
 		}
 		if d.stageAdvancing == nil {
@@ -784,6 +787,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 				stages[i] = model.StageStep{Agent: stages[i].Agent}
 			}
 		}
+		stages[fromIdx].Hold, stages[targetIdx].Hold = "", ""
 		stages[targetIdx].Pane = id
 		stages[targetIdx].Model = cmp.Or(pa.model, p.Model)
 		stages[targetIdx].Driver = preset.Name

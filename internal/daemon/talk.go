@@ -670,6 +670,9 @@ func (d *Daemon) userDeliver(pane string, l letter) error {
 	dropped = d.dropResume(m.Pane)
 	d.unpark(m.Pane)
 	d.mail.queue[m.Pane] = append(d.mail.queue[m.Pane], l)
+	if d.handingOff(m.Pane) != "" {
+		d.queuesChanged()
+	}
 	d.changed()
 	d.wake(m.Pane, 0)
 	return nil
@@ -1108,7 +1111,7 @@ func (d *Daemon) deliver(pane string) {
 				d.st.Notice = "Message not sent: " + err.Error()
 				d.changed()
 			}
-			if persistableMail(l) {
+			if inQueueFile(l) {
 				d.queuesChanged()
 			}
 			log.Printf("pane %s: message not sent: %q", pane, err)
@@ -1139,7 +1142,7 @@ func (d *Daemon) deliver(pane string) {
 	l.notify = nil
 	if isChat {
 		d.chatSent(pane, nil)
-	} else if persistableMail(l) {
+	} else if inQueueFile(l) {
 		d.queuesChanged()
 	}
 	if l.notice != "" {
@@ -1186,7 +1189,7 @@ func (d *Daemon) dropLetterErrLocked(pane string, i int, err error, event string
 		d.st.Notice = "Message not sent: " + err.Error()
 	}
 	d.changed()
-	if persistableMail(l) {
+	if inQueueFile(l) {
 		d.queuesChanged()
 	}
 	log.Printf("pane %s: dropped queued message: %q", pane, err)
@@ -1237,7 +1240,7 @@ func (d *Daemon) dropQueuedMail(pane, why string, keepChat bool) {
 		if l.phone != 0 {
 			d.notePhoneDropped(pane, l.phone)
 		}
-		if persistableMail(l) {
+		if inQueueFile(l) {
 			persistedDropped++
 			d.emitEventLocked(web.ControlEvent{
 				Event:  "queued.dropped",

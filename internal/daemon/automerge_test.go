@@ -1103,24 +1103,39 @@ func TestMergeWhenGreenSplitVerdict(t *testing.T) {
 	h.wantSaved()
 }
 
-// TestMergeWhenGreenRestartedReviewer: after a restart the daemon no longer
-// knows the reviewer's pane, so no SHIP ends the stage or releases the hold.
+// TestMergeWhenGreenRestartedReviewer: after a restart the reviewer's own
+// SHIP still releases the hold, also asked again once its chain ended, and
+// its FIX still holds. A split's SHIP does not release it.
 func TestMergeWhenGreenRestartedReviewer(t *testing.T) {
 	h, turn, restart := stageHub(t, "engineer")
 	turn("Added cache.\nDONE", 1)
 	turn("FIX: 1 finding\nDONE", 0)
 	turn("Added mutex.\nDONE", 1)
 	restart()
-	for range 2 {
-		turn("SHIP\nDONE", 1)
-		h.wantWhy("SHIP after a restart", sentBack)
+	h.wantWhy("after a restart", sentBack)
+	split := addSplit(t, h.d, h.tab)
+	sendStopHook(t, h.d, split, model.ProviderClaude, "SHIP\nDONE")
+	h.wantWhy("the split's SHIP", sentBack)
+	h.d.mu.Lock()
+	closing := h.d.removePane(split)
+	h.d.mu.Unlock()
+	closeAll(closing)
+	turn("SHIP\nDONE", 2)
+	if am := h.auto(); !am.On || am.Hold {
+		t.Fatalf("after the reviewer's SHIP: %+v", am)
+	}
+	turn("FIX: 1 finding\nDONE", 2)
+	h.wantWhy("FIX after the chain", sentBack)
+	restart()
+	turn("SHIP\nDONE", 2)
+	if am := h.auto(); !am.On || am.Hold {
+		t.Fatalf("after another restart: %+v", am)
 	}
 
-	// Its FIX still holds the merge, although the stage itself is held.
 	h, turn, restart = stageHub(t, "engineer")
 	turn("Added cache.\nDONE", 1)
 	restart()
-	turn("FIX: 1 finding\nDONE", 1)
+	turn("FIX: 1 finding\nDONE", 0)
 	h.wantWhy("FIX after a restart", sentBack)
 }
 

@@ -161,7 +161,7 @@ func (d *Daemon) workerPane(w model.Workspace) model.Pane {
 	replaced := out.Fixes > 0 || len(out.Drivers) > 1
 	var stage string
 	if i := w.Lane.StageIndex; i >= 0 && i < len(w.Lane.Stages) {
-		stage = w.Lane.Stages[i].Pane // "" after a daemon restart
+		stage = w.Lane.Stages[i].Pane // "" in a state an older pitwall saved
 	}
 	for _, t := range w.Tabs {
 		for _, id := range layout.Panes(t.Layout) {
@@ -181,7 +181,7 @@ func (d *Daemon) workerPane(w model.Workspace) model.Pane {
 			}
 			switch {
 			case stage != "":
-				own = id == stage
+				own = id == stage && runsStarted(p)
 			case len(p.Cmd) == 0: // the user started the agent in the tab's shell
 				own = w.Lane.Driver == ""
 			case handOverBrief(prompt), strings.Contains(prompt, stageMiddleLine), strings.Contains(prompt, stageLastLine), strings.Contains(prompt, control.LocalLine):

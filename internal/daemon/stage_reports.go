@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -87,22 +88,81 @@ func boundIn(s string, n int, file string) string {
 }
 
 // startedPane is the pane pitwall started for w's running stage, the zero Pane
-// when that left the tab or, after a daemon restart, is not known. Callers
+// when that left the tab, runs something else now or is not known. Callers
 // hold d.mu.
 func (d *Daemon) startedPane(w model.Workspace) model.Pane {
-	if i := w.Lane.StageIndex; i >= 0 && i < len(w.Lane.Stages) && w.Lane.Stages[i].Pane != "" {
-		if j := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == w.Lane.Stages[i].Pane && p.WorkspaceID == w.ID }); j >= 0 {
-			return d.st.Panes[j]
-		}
+	id := d.stagePaneLocked(w)
+	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == id }); i >= 0 && runsStarted(d.st.Panes[i]) {
+		return d.st.Panes[i]
 	}
 	return model.Pane{}
 }
 
+// runsStarted reports whether p still runs the agent of the command pitwall
+// started it with. A resume that fails leaves a shell under the same id, where
+// the user can start any agent.
+func runsStarted(p model.Pane) bool {
+	if len(p.Cmd) == 0 {
+		return false
+	}
+	started := agent.Identify("", p.Cmd[0])
+	return started == "" || !model.IsAgent(p.Provider) || p.Provider == started
+}
+
+// adoptStagePanes gives the running stage, or the last one of an ended chain,
+// its pane in a state that an older pitwall saved without the id: the tab's
+// agent pane when it has exactly one. With more, any can be a split.
+func (d *Daemon) adoptStagePanes() {
+	for i := range d.st.Workspaces {
+		w := &d.st.Workspaces[i]
+		at := min(w.Lane.StageIndex, len(w.Lane.Stages)-1)
+		if at < 0 || w.Lane.Stages[at].Pane != "" || w.Lane.Stages[at].Hold == model.HoldNoPane {
+			continue
+		}
+		var agents []model.Pane
+		for _, p := range d.st.Panes {
+			if p.WorkspaceID == w.ID && (model.IsAgent(p.Provider) || len(p.Cmd) > 0 && model.IsAgent(agent.Identify("", p.Cmd[0]))) {
+				agents = append(agents, p)
+			}
+		}
+		if len(agents) == 1 && runsStarted(agents[0]) {
+			w.Lane.Stages = slices.Clone(w.Lane.Stages)
+			w.Lane.Stages[at].Pane = agents[0].ID
+		}
+	}
+}
+
+// holdNoPane holds w's running stage, whose hand-off or sign-off has no pane to
+// go on from after a restart, and returns the note for w's parent. Callers hold
+// d.mu.
+func (d *Daemon) holdNoPane(w *model.Workspace) []note {
+	if w.Lane.StageHold() == model.HoldNoPane {
+		return nil // an earlier restart told it
+	}
+	stages := slices.Clone(w.Lane.Stages)
+	stages[w.Lane.StageIndex].Hold = model.HoldNoPane
+	w.Lane.Stages = stages
+	d.st.Notice = fmt.Sprintf("%s: the pane of its %s stage is gone or not known, so the stage could not go on", d.tabName(w.ID, w.ID), w.Lane.CurrentStage())
+	log.Printf("fleet: tab %s: stage %s held: its pane is gone or not known after a restart", w.ID, w.Lane.CurrentStage())
+	parent := d.workspace(w.Parent)
+	if parent == nil || w.RemoteParent {
+		return nil
+	}
+	to := d.agentPane(*parent)
+	if to == "" {
+		return nil
+	}
+	return []note{{pane: to, kind: model.FleetEscalation, text: fmt.Sprintf("pitwall: worker %s could not go on from its %s stage after a restart: the pane that pitwall started for it is gone or not known. %s", d.workerName(*w, ""), w.Lane.CurrentStage(), askNoPane)}}
+}
+
+// askNoPane is what to do about HoldNoPane.
+const askNoPane = "Check the work, then respawn the stage with Respawn as in the fleet view, or send it back with pitwall fleet fix."
+
 // activeStage is the tab whose running stage pane p is, nil when p is none or
 // its stage already waits for a sign-off or a hand-off. Only the pane pitwall
-// started for the stage is it. lost is for the tab's agent when that pane is
-// gone or not known: it can be a split, so it must not end the stage. Callers
-// hold d.mu.
+// started for the stage is it. lost is for any agent of the tab when that pane
+// is gone or not known: it can be a split, so it must not end the stage.
+// Callers hold d.mu.
 func (d *Daemon) activeStage(p model.Pane) (w *model.Workspace, lost bool) {
 	if _, isReview := d.reviews[p.ID]; isReview {
 		return nil, false
@@ -114,7 +174,7 @@ func (d *Daemon) activeStage(p model.Pane) (w *model.Workspace, lost bool) {
 	}
 	own := d.startedPane(*w)
 	lost = own.ID == "" || own.Exited
-	if !lost && own.ID != p.ID || lost && d.agentPane(*w) != p.ID {
+	if !lost && own.ID != p.ID {
 		return nil, false
 	}
 	return w, lost
@@ -206,6 +266,7 @@ func (d *Daemon) replacePane(from, to string, in, out []letter) (closing []Pane,
 		if d.mail.handed == nil {
 			d.mail.handed = map[string]savedQueue{}
 		}
+		d.mail.handed[from] = savedQueue{} // why: savedQueues then keeps from's phone messages too
 		d.mail.handed[from] = d.savedQueues()[from]
 	}
 	var seq uint64
@@ -238,7 +299,11 @@ func (d *Daemon) replacePane(from, to string, in, out []letter) (closing []Pane,
 	log.Printf("pane %s: %d queued message(s) went into the first prompt of pane %s, which replaces it; %d could not", from, len(in), to, len(out))
 	return closing, func() {
 		d.sendNotes(notes)
-		if d.o.Queues == "" || d.saveState(false) != nil {
+		if d.o.Queues == "" {
+			return
+		}
+		d.saveQueues() // why: a phone message may not be in the file yet
+		if d.saveState(false) != nil {
 			return
 		}
 		d.mu.Lock()

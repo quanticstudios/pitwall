@@ -322,7 +322,8 @@ a last line `DONE` or `BLOCKED: <why>`:
 A reviewer stage that ends with `DONE` and no readable verdict ends the wait
 with 2, with or without `--done-line`: `#N <name> blocked: reviewer (no verdict)`,
 or with the reviewer's own reason once it ends with `BLOCKED: <why>`. A wait on
-that one tab, `pitwall wait #N --until done`, exits 2 too.
+that one tab, `pitwall wait #N --until done`, exits 2 too. While a message still
+waits for that reviewer, both keep waiting.
 
 The nudge goes through `send`, from your pane:
 
@@ -735,9 +736,9 @@ A reviewer stage puts `Verdict: SHIP` or `Verdict: FIX` on a line of its own.
 Without one the chain stops there: `stage_chain` reads `reviewer ● (no verdict)`,
 the tab needs you, and pitwall sends you one line. Read the review, then ask
 the reviewer for the verdict line with `pitwall send`. Never treat the missing
-verdict as SHIP. `engineer ● (pane unknown)` means that a daemon restart, or a
-closed pane, left pitwall unable to tell which pane runs the stage, so a `DONE`
-there does not count. Check that work, then send it back with
+verdict as SHIP. `engineer ● (pane unknown)` means that the pane pitwall
+started for the stage is gone, or that an older pitwall saved the state without
+naming it, so a `DONE` from another agent there does not count. Check that work, then send it back with
 `pitwall fleet fix`, or tell the user to respawn it. When a prompt cuts a stage's report, it names the file that
 has all of it.
 

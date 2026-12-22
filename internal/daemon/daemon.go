@@ -791,6 +791,7 @@ func fromState(o Options, st model.State) *Daemon {
 	}
 	d.prs = prPoll{seen: map[string]*prSeen{}, sent: map[string][]string{}, red: map[string]prRed{}, wake: make(chan struct{}, 1)}
 	d.mail = newMail()
+	d.adoptStagePanes()
 	if d.o.Fleet != nil {
 		d.refreshFaces("")
 	}

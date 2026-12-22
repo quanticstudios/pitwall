@@ -577,6 +577,11 @@ type savedMail struct {
 	Notice string              `json:"notice,omitempty"`
 	Owner  model.Provider      `json:"owner,omitempty"`
 	Fleet  *model.FleetMessage `json:"fleet,omitempty"`
+	// Phone, Images and Quoted are a phone message's, which is kept only while
+	// its pane is replaced (savedQueues).
+	Phone  uint64   `json:"phone,omitempty"`
+	Images []string `json:"images,omitempty"`
+	Quoted []string `json:"quoted,omitempty"`
 }
 
 func (m savedMail) fleetMessage() model.FleetMessage {
@@ -591,6 +596,10 @@ func (m savedMail) fleetMessage() model.FleetMessage {
 func persistableMail(l letter) bool {
 	return l.chat == "" && !l.window && l.phone == 0 && l.text != restartLine
 }
+
+// inQueueFile reports whether l may be in Options.Queues, so that its end has
+// to be saved: persistable mail, and a phone message whose pane was replaced.
+func inQueueFile(l letter) bool { return persistableMail(l) || l.phone != 0 }
 
 type savedRow struct {
 	In     session.QueuedInput `json:"in"`
@@ -626,7 +635,9 @@ func (d *Daemon) queuesJSON() ([]byte, uint64) {
 	return append(b, '\n'), d.queueGen
 }
 
-// savedQueues is every pane's queue as queuesJSON keeps it. Callers hold d.mu.
+// savedQueues is every pane's queue as queuesJSON keeps it. A phone message is
+// in it only while its pane is replaced, since the next agent's first prompt
+// gets it. Callers hold d.mu.
 func (d *Daemon) savedQueues() map[string]savedQueue {
 	all := map[string]savedQueue{}
 	for pane, q := range d.mail.chat {
@@ -637,9 +648,11 @@ func (d *Daemon) savedQueues() map[string]savedQueue {
 	}
 	for pane, q := range d.mail.queue {
 		var mail []savedMail
+		_, replaced := d.mail.handed[pane]
+		replaced = replaced || d.handingOff(pane) != ""
 		for _, l := range q {
-			if persistableMail(l) {
-				m := savedMail{From: l.from, Text: l.text, Plain: l.plain, Notice: l.notice, Owner: l.owner}
+			if persistableMail(l) || l.phone != 0 && replaced {
+				m := savedMail{From: l.from, Text: l.text, Plain: l.plain, Notice: l.notice, Owner: l.owner, Phone: l.phone, Images: l.images, Quoted: l.quoted}
 				if fm := l.fleet; fm.ID != "" {
 					fm.Excerpt = "" // Text already holds what the daemon will type.
 					fm.State = model.FleetQueued
@@ -761,7 +774,8 @@ func (d *Daemon) loadQueuesMode(handoff bool) {
 				continue
 			}
 			for _, m := range s.Mail {
-				l := letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner, restored: !handoff}
+				l := letter{from: m.From, text: m.Text, plain: m.Plain, notice: m.Notice, owner: m.Owner, restored: !handoff, phone: m.Phone, images: m.Images, quoted: m.Quoted}
+				d.phoneSeq = max(d.phoneSeq, m.Phone)
 				if d.fleetJournal.path != "" {
 					l.fleet = m.fleetMessage()
 					if l.fleet.ID != "" {

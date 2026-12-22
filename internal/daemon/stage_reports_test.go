@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,7 +178,6 @@ func TestStageNoVerdict(t *testing.T) {
 	if w, _ := workspaceByName(snapshot(d2), "eng"); w.Lane.StageHold() != model.HoldNoVerdict {
 		t.Fatalf("after a restart: %+v", w.Lane)
 	}
-	knowStagePane(d2, "eng")
 	w := stageDone(t, d2, "Verdict: FIX\nDONE", 0)
 	d2.mu.Lock()
 	i := slices.IndexFunc(d2.st.Panes, func(p model.Pane) bool { return p.ID == d2.agentPane(w) || p.ID == w.Lane.Stages[0].Pane })
@@ -195,7 +195,7 @@ func TestStageNoVerdictInBackground(t *testing.T) {
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
 	stageDone(t, d, "Added cache.\nDONE", 1)
-	_, rev, _ := worker(t, d)
+	rev := claudeReviewer(t, d)
 	claudeHook(t, d, rev, `{"hook_event_name":"UserPromptSubmit","session_id":"r","prompt":"x"}`)
 	claudeHook(t, d, rev, `{"hook_event_name":"Stop","session_id":"r","last_assistant_message":"Looks fine.\nDONE","background_tasks":[{"type":"subagent","status":"running","id":"s1"}]}`)
 	if w, _, _ := worker(t, d); w.Lane.StageHold() != "" || len(queueOf(d, "po")) != 0 {
@@ -214,7 +214,7 @@ func TestStageHeldBySubagentStop(t *testing.T) {
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
 	stageDone(t, d, "Added cache.\nDONE", 1)
-	_, rev, _ := worker(t, d)
+	rev := claudeReviewer(t, d)
 	claudeHook(t, d, rev, `{"hook_event_name":"UserPromptSubmit","session_id":"r","prompt":"x"}`)
 	claudeHook(t, d, rev, `{"hook_event_name":"Stop","session_id":"r","last_assistant_message":"Looks fine.\nDONE","background_tasks":[{"type":"subagent","status":"running","id":"s1"}]}`)
 	cards := len(snapshot(d).Reports["po"])
@@ -600,8 +600,8 @@ func TestFleetFixLongAndQueued(t *testing.T) {
 }
 
 // TestStageEndFromSplit: only the pane pitwall started for a stage ends it.
-// When that is gone, or unknown after a restart, another agent's DONE holds
-// the stage and the orchestrator is told, once; a respawn makes it known again.
+// A state file without its id, with a split, leaves it unknown: any DONE then
+// holds the stage and the orchestrator is told, once, until a respawn.
 func TestStageEndFromSplit(t *testing.T) {
 	d, _, s, senv := chainDaemon(t)
 	release := holdSends(t, d)
@@ -624,18 +624,11 @@ func TestStageEndFromSplit(t *testing.T) {
 	}
 	release()
 
-	path := filepath.Join(t.TempDir(), "state.json")
-	must(t, store.Save(path, saved))
-	d = newDaemonFromSavedState(t, path, s, allCLIs, senv)
-	shortSends(t, d)
-	d.mu.Lock()
-	d.setProvider("po", model.ProviderClaude)
-	d.mu.Unlock()
+	d = restartStages(t, saved, s, senv, true)
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
-	for range 2 {
-		sendStopHook(t, d, split, model.ProviderClaude, "Verdict: SHIP\nDONE")
-	}
+	sendStopHook(t, d, rev, prov, "Verdict: SHIP\nDONE")
+	sendStopHook(t, d, split, model.ProviderClaude, "Verdict: SHIP\nDONE")
 	w, _, _ = worker(t, d)
 	if told := queueOf(d, "po"); w.Lane.StageIndex != 1 || w.Lane.StageHold() != model.HoldNoPane || len(told) != 1 || !strings.Contains(told[0], "respawn") {
 		t.Fatalf("after a restart: %+v, told %q", w.Lane, told)
@@ -672,17 +665,210 @@ func TestStagePaneGone(t *testing.T) {
 	}
 }
 
-// knowStagePane records the running stage's pane after a restart, as a respawn
-// does, without starting the stage again.
-func knowStagePane(d *Daemon, name string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for i := range d.st.Workspaces {
-		if w := &d.st.Workspaces[i]; w.Name == name {
-			w.Lane.Stages = slices.Clone(w.Lane.Stages)
-			w.Lane.Stages[w.Lane.StageIndex].Pane = d.agentPane(*w)
+// restartStages is a daemon that starts from st, saved to disk; old drops the
+// stages' pane ids first, as a pitwall that did not save them left it.
+func restartStages(t *testing.T, st model.State, s *config.Settings, senv skills.Env, old bool, edit ...func(*Options)) *Daemon {
+	t.Helper()
+	st.Workspaces = slices.Clone(st.Workspaces)
+	for i := range st.Workspaces {
+		w := &st.Workspaces[i]
+		w.Lane.Stages = slices.Clone(w.Lane.Stages)
+		for j := range w.Lane.Stages {
+			if old {
+				w.Lane.Stages[j].Pane = ""
+			}
 		}
 	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	must(t, store.Save(path, st))
+	d := newDaemonFromSavedState(t, path, s, allCLIs, senv, edit...)
+	shortSends(t, d)
+	d.mu.Lock()
+	d.setProvider("po", model.ProviderClaude)
+	d.mu.Unlock()
+	return d
+}
+
+// TestStageEndAfterRestart: the pane pitwall started for a stage still ends it
+// after a restart, and a split beside it still does not. A state file without
+// the pane's id gives it back only to a tab's one agent pane.
+func TestStageEndAfterRestart(t *testing.T) {
+	for _, stage := range []string{"engineer", "one stage", "reviewer"} {
+		for _, split := range []bool{false, true} {
+			for _, old := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, split %t, old state %t", stage, split, old), func(t *testing.T) {
+					d, _, s, senv := chainDaemon(t)
+					from, msg := 0, "Added cache.\nDONE"
+					switch stage {
+					case "one stage":
+						d.mu.Lock()
+						for i := range d.st.Workspaces {
+							if l := &d.st.Workspaces[i].Lane; len(l.Stages) > 0 {
+								l.Stages = l.Stages[:1]
+							}
+						}
+						d.mu.Unlock()
+					case "reviewer":
+						stageDone(t, d, msg, 1)
+						from, msg = 1, "Verdict: SHIP\nDONE"
+					}
+					w, own, prov := worker(t, d)
+					sendStopHook(t, d, own, prov, "Still at it.") // its session is known, so it resumes
+					other := ""
+					if split {
+						other = addSplit(t, d, w.ID)
+					}
+					d = restartStages(t, snapshot(d), s, senv, old)
+					d.sendMu.Lock()
+					defer d.sendMu.Unlock()
+					if split && !old {
+						sendStopHook(t, d, other, model.ProviderClaude, msg)
+						if w, _, _ := worker(t, d); w.Lane.StageIndex != from || w.Lane.StageHold() != "" {
+							t.Fatalf("the split ended or held the stage: %+v", w.Lane)
+						}
+					}
+					sendStopHook(t, d, own, prov, msg)
+					if split && old {
+						if w, _, _ := worker(t, d); w.Lane.StageIndex != from || w.Lane.StageHold() != model.HoldNoPane {
+							t.Fatalf("not held: %+v", w.Lane)
+						}
+						return
+					}
+					if w := waitWorkspaceStage(t, d, "eng", from+1); w.Lane.StageHold() != "" {
+						t.Fatalf("held: %+v", w.Lane)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestStagePaneReused: a failed resume leaves a shell under the stage's pane
+// id. An agent the user starts there does not end the stage, over another
+// restart too, and neither does one of another kind.
+func TestStagePaneReused(t *testing.T) {
+	for name, reuse := range map[string]func(p *model.Pane){
+		"shell":         func(p *model.Pane) { p.Cmd, p.Held = nil, false },
+		"another agent": func(p *model.Pane) { p.Cmd = []string{"opencode"} },
+	} {
+		for _, old := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, old state %t", name, old), func(t *testing.T) {
+				d, _, s, senv := chainDaemon(t)
+				_, eng, prov := worker(t, d)
+				sendStopHook(t, d, eng, prov, "Still at it.")
+				st := snapshot(d)
+				i := slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.ID == eng })
+				st.Panes = slices.Clone(st.Panes)
+				reuse(&st.Panes[i])
+				d = restartStages(t, st, s, senv, old)
+				sendStopHook(t, d, eng, prov, "All good.\nDONE")
+				if w, _, _ := worker(t, d); w.Lane.StageIndex != 0 || w.Lane.StageHold() != model.HoldNoPane {
+					t.Fatalf("lane %+v", w.Lane)
+				}
+			})
+		}
+	}
+}
+
+// TestStageResumeWithSplit: a hand-off that a restart resumes replaces the
+// stage's own pane and never the split before it. When that pane is gone or
+// not known, the stage is held, the split stays and the parent is told.
+func TestStageResumeWithSplit(t *testing.T) {
+	for _, tc := range []string{"known", "gone", "old state"} {
+		t.Run(tc, func(t *testing.T) {
+			d, _, s, senv := chainDaemon(t)
+			w, eng, prov := worker(t, d)
+			sendStopHook(t, d, eng, prov, "Still at it.")
+			split := addSplit(t, d, w.ID)
+			sendStopHook(t, d, split, model.ProviderClaude, "Hello.")
+			d.mu.Lock()
+			d.workspace(w.ID).Lane.PendingAdvance = &model.StageAdvance{TargetIndex: 1, Report: "Added cache."}
+			d.mu.Unlock()
+			st := snapshot(d)
+			if tc == "gone" {
+				st.Panes = slices.DeleteFunc(slices.Clone(st.Panes), func(p model.Pane) bool { return p.ID == eng })
+			}
+			d = restartStages(t, st, s, senv, tc == "old state")
+			release := holdSends(t, d)
+			defer release()
+			d.worktreeJobs.Wait()
+			st = snapshot(d)
+			w, _ = workspaceByName(st, "eng")
+			has := func(id string) bool {
+				return slices.ContainsFunc(st.Panes, func(p model.Pane) bool { return p.ID == id })
+			}
+			if !has(split) || w.Lane.PendingAdvance != nil {
+				t.Fatalf("the split is there: %t; lane %+v", has(split), w.Lane)
+			}
+			if tc == "known" {
+				if w.Lane.StageIndex != 1 || has(eng) {
+					t.Fatalf("not handed on: %+v", w.Lane)
+				}
+				return
+			}
+			if w.Lane.StageIndex != 0 || w.Lane.StageHold() != model.HoldNoPane || st.WorkerLaneState(w) != model.LaneNeedsYou {
+				t.Fatalf("not held: %+v", w.Lane)
+			}
+			if told := queueOf(d, "po"); len(told) != 1 || !strings.Contains(told[0], "could not go on") {
+				t.Fatalf("told %q", told)
+			}
+		})
+	}
+}
+
+// TestStagePhoneMessageOverCrash: a phone message that went into the next
+// stage's prompt, or waits for the hand-off, is there again after a crash
+// before the new state is saved.
+func TestStagePhoneMessageOverCrash(t *testing.T) {
+	d, _, s, senv := chainDaemon(t)
+	d.o.Queues = filepath.Join(t.TempDir(), "queues.json")
+	stopQueues(t, d)
+	_, eng, prov := worker(t, d)
+	sendStopHook(t, d, eng, prov, "Still at it.")
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+	d.mu.Lock()
+	d.mail.queue[eng] = []letter{{text: "From my phone.", quoted: []string{"a quoted file"}, plain: true, window: true, phone: 7, owner: prov}}
+	d.mu.Unlock()
+	var before model.State // what is on disk when the new state is about to be saved
+	var queues []byte
+	d.saveMu.Lock()
+	d.o.Save = func(st model.State) error {
+		w, _ := workspaceByName(st, "eng")
+		switch {
+		case w.Lane.PendingAdvance != nil:
+			before = st
+		case w.Lane.StageIndex == 1 && queues == nil:
+			queues, _ = os.ReadFile(d.o.Queues)
+		}
+		return nil
+	}
+	d.saveMu.Unlock()
+	d.o.DiffStat = func(context.Context, string) (string, error) { return "", d.saveState(false) }
+	stageDone(t, d, "Added cache.\nDONE", 1)
+	d.saveMu.Lock()
+	defer d.saveMu.Unlock()
+	if before.Workspaces == nil || !strings.Contains(string(queues), "From my phone.") {
+		t.Fatalf("queue file at the save: %s", queues)
+	}
+	file := filepath.Join(t.TempDir(), "queues.json")
+	must(t, os.WriteFile(file, queues, 0o600))
+	d2 := restartStages(t, before, s, senv, false, func(o *Options) { o.Queues = file })
+	stopQueues(t, d2)
+	w := waitWorkspaceStage(t, d2, "eng", 1)
+	cmd := startedPane(t, d2, w.Lane.Stages[1].Pane).Cmd
+	inOrder(t, cmd[len(cmd)-1], "Added cache.", "message from the user]", "From my phone.", "a quoted file")
+}
+
+// claudeReviewer is the worker's pane, made one that runs Claude, whose hooks
+// the test sends.
+func claudeReviewer(t *testing.T, d *Daemon) string {
+	t.Helper()
+	_, rev, _ := worker(t, d)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.st.Panes[slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == rev })].Cmd[0] = "claude"
+	return rev
 }
 
 // addSplit puts another Claude before the stage's pane in tab ws.

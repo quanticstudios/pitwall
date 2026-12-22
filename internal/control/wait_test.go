@@ -15,6 +15,7 @@ func TestWaitHeldStage(t *testing.T) {
 		st.Workspaces[i].Lane = model.Lane{Stages: []model.StageStep{{Agent: "reviewer", Pane: stagePane, Hold: hold}}}
 		return st
 	}
+	mail := func(st model.State) model.State { st.Queued = map[string]int{"p": 1}; return st }
 	for _, tc := range []struct {
 		name string
 		st   model.State
@@ -23,6 +24,8 @@ func TestWaitHeldStage(t *testing.T) {
 		{"no verdict", held(model.StateCompleted, model.HoldNoVerdict, "p"), Outcome{Reason: Blocked, Question: "reviewer (no verdict)"}},
 		{"idle after a restart", held("", model.HoldNoVerdict, ""), Outcome{Reason: Blocked, Question: "reviewer (no verdict)"}},
 		{"its own reason", held(model.StateCompleted, model.HoldBlocked+"no access", "p"), Outcome{Reason: Blocked, Question: "no access"}},
+		{"mail waits", mail(held(model.StateCompleted, model.HoldNoVerdict, "p")), Outcome{}},
+		{"pane unknown", held(model.StateCompleted, model.HoldNoPane, "q"), Outcome{Reason: Blocked, Question: "reviewer (pane unknown)"}},
 		{"asked again", held(model.StateWorking, model.HoldNoVerdict, "p"), Outcome{}},
 		{"another pane of the tab", held(model.StateCompleted, model.HoldNoVerdict, "q"), Outcome{Reason: Reached, State: "done"}},
 	} {

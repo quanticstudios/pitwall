@@ -68,6 +68,9 @@ func (w *Wait) Step(state model.State, pane string, exit func() (int, bool)) Out
 	w.saw = w.saw || st == "working" || st == "blocked"
 	switch why := heldStage(state, state.Panes[i]); {
 	case w.until == "done" && why != "" && Finished(st):
+		if state.Queued[pane] > 0 {
+			return Outcome{} // why: it starts a turn once typed, and until then the stage is still held
+		}
 		return Outcome{Reason: Blocked, Question: why}
 	case st == w.until, w.until == "idle" && (st == "done" || st == "pr-open"),
 		(w.until == "done" || w.until == "idle") && st == "parked", // its turn ended before it parked
@@ -88,10 +91,11 @@ func Finished(st string) bool {
 // heldStage is why the stage that pane p runs is held (Lane.HoldReason), or "".
 func heldStage(state model.State, p model.Pane) string {
 	w := state.Workspace(p.WorkspaceID)
-	if w == nil || w.Lane.StageHold() == "" || state.Queued[p.ID] > 0 { // a queued message starts a turn
+	if w == nil || w.Lane.StageHold() == "" {
 		return ""
 	}
-	if stage := w.Lane.Stages[w.Lane.StageIndex].Pane; stage != "" && stage != p.ID { // "" after a daemon restart
+	// Without the stage's own pane, any of the tab stands for it.
+	if s := w.Lane.Stages[w.Lane.StageIndex]; s.Pane != "" && s.Pane != p.ID && s.Hold != model.HoldNoPane {
 		return ""
 	}
 	return w.Lane.HoldReason()

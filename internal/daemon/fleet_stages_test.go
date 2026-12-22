@@ -466,7 +466,6 @@ func TestStageSurvivesRestartAndOldStateLoads(t *testing.T) {
 	}
 
 	// Frontend reports DONE on restarted2 -> reviewer avoids Gemini (frontend's family)!
-	knowStagePane(restarted2, "eng-3601-restart")
 	fePane := restarted2.agentPane(w2)
 	sendStopHook(t, restarted2, fePane, model.ProviderAntigravity, "Frontend complete.\nDONE")
 	w2 = waitWorkspaceStage(t, restarted2, "eng-3601-restart", 2)
