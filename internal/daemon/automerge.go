@@ -234,11 +234,13 @@ func mergeHold(w model.Workspace) string {
 
 // holdMerge stops tab w's Merge when green, if it is on, after a review sent
 // the work back, and releaseMerge lets it go on after one passed. Callers
-// hold d.mu.
+// hold d.mu. A hold is written once they let go of it, not with the next
+// periodic save: a daemon killed before that would forget it, and merge.
 func (d *Daemon) holdMerge(w *model.Workspace) {
 	if w.AutoMerge.On {
 		w.AutoMerge.Hold, w.AutoMerge.Why = true, sentBack
 		d.changed()
+		d.worktreeJobs.Go(d.save)
 	}
 }
 

@@ -10,12 +10,15 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/store"
@@ -59,7 +62,9 @@ type greenHub struct {
 	calls    []string
 	tab      string
 	onRead   func() // before the fresh check answers; behind sets these two
-	onSave   func()
+	onSave   func(model.State)
+	saveMu   sync.Mutex
+	saved    model.State // behind's last save
 }
 
 func newGreenHub(t *testing.T, config string) *greenHub {
@@ -858,8 +863,11 @@ func (h *greenHub) behind(o *Options) {
 	}
 	o.Save = func(s model.State) error {
 		if h.onSave != nil {
-			h.onSave()
+			h.onSave(s)
 		}
+		h.saveMu.Lock()
+		h.saved = s
+		h.saveMu.Unlock()
 		return save(s)
 	}
 }
@@ -873,6 +881,17 @@ func (h *greenHub) wantWhy(when, why string) {
 		}
 	}
 	h.want()
+}
+
+// wantSaved wants the hold on disk with no periodic save, which no test runs.
+func (h *greenHub) wantSaved() {
+	h.t.Helper()
+	h.d.worktreeJobs.Wait()
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	if w := h.saved.Workspace(h.tab); w == nil || !w.AutoMerge.Hold {
+		h.t.Fatalf("saved without the hold: %+v", w)
+	}
 }
 
 // fixHub is a hub whose tab is fixDaemon's worker.
@@ -894,6 +913,7 @@ func TestMergeWhenGreenHeld(t *testing.T) {
 	if am := h.auto(); !am.Hold || am.Why != sentBack {
 		t.Fatalf("as the round starts: %+v", am)
 	}
+	h.wantSaved()
 	h.pr.Checks = []model.Check{{Name: "ci", State: model.CheckPass}}
 	h.wantWhy("before the push", sentBack)
 	h.pr.Head = "bbbbbbbbbb"
@@ -935,9 +955,13 @@ func TestMergeWhenGreenFixMeanwhile(t *testing.T) {
 			switch at {
 			case "check":
 				h.onRead = start
-				h.onSave = func() { t.Error("saved the commit as tried") }
+				h.onSave = func(s model.State) {
+					if s.Workspace("w").AutoMerge.Tried != "" {
+						t.Error("saved the commit as tried")
+					}
+				}
 			case "save":
-				h.onSave = start
+				h.onSave = func(model.State) { start() }
 			case "merge":
 				h.onMerge = start
 			}
@@ -1040,6 +1064,60 @@ func TestMergeWhenGreenNoVerdict(t *testing.T) {
 	h.want("read", mergeA)
 }
 
+// TestMergeWhenGreenSplitVerdict: an agent split beside the reviewer cannot
+// release the hold, whether or not the reviewer has reported yet, but its FIX
+// holds. The reviewer's own SHIP still counts.
+func TestMergeWhenGreenSplitVerdict(t *testing.T) {
+	h, turn, _ := stageHub(t, "engineer")
+	turn("Added cache.\nDONE", 1)
+	turn("FIX: 1 finding\nDONE", 0)
+	turn("Added mutex.\nDONE", 1)
+	st := snapshot(h.d)
+	reviewer := st.Workspace(h.tab).Lane.Stages[1].Pane
+	must(t, h.d.handle(t.Context(), proto.OpenPane{WorkspaceID: h.tab, Target: reviewer, Dir: layout.Horizontal, Cmd: []string{"claude"}}))
+	st = snapshot(h.d)
+	split := st.Panes[len(st.Panes)-1].ID
+	say := func(pane, reply string) {
+		t.Helper()
+		st := snapshot(h.d)
+		i := slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.ID == pane })
+		sendStopHook(t, h.d, pane, agent.Identify("", st.Panes[i].Cmd[0]), reply)
+		h.d.worktreeJobs.Wait()
+	}
+	say(split, "SHIP\nDONE")
+	h.d.mu.Lock()
+	first := h.d.agentPane(*h.d.workspace(h.tab))
+	h.d.mu.Unlock()
+	if split == reviewer || first != split {
+		t.Fatalf("split %s, reviewer %s, agent pane %s: this proves nothing", split, reviewer, first)
+	}
+	h.wantWhy("the split's SHIP", sentBack)
+	say(split, "SHIP\nDONE")
+	h.wantWhy("the split's second SHIP", sentBack)
+	say(reviewer, "SHIP\nDONE")
+	if am := h.auto(); !am.On || am.Hold {
+		t.Fatalf("after the reviewer's SHIP: %+v", am)
+	}
+	say(split, "FIX: 1 finding")
+	h.wantWhy("the split's FIX", sentBack)
+	h.wantSaved()
+}
+
+// TestMergeWhenGreenRestartedReviewer: after a restart the daemon no longer
+// knows the reviewer's pane, so no SHIP releases the hold, not even once the
+// chain ended.
+func TestMergeWhenGreenRestartedReviewer(t *testing.T) {
+	h, turn, restart := stageHub(t, "engineer")
+	turn("Added cache.\nDONE", 1)
+	turn("FIX: 1 finding\nDONE", 0)
+	turn("Added mutex.\nDONE", 1)
+	restart()
+	for range 2 {
+		turn("SHIP\nDONE", 2)
+		h.wantWhy("SHIP after a restart", sentBack)
+	}
+}
+
 // TestMergeWhenGreenReviewerAlone: a FIX with no author stage to go back to
 // ends the chain and holds the merge, and one without DONE holds it too.
 func TestMergeWhenGreenReviewerAlone(t *testing.T) {
@@ -1049,6 +1127,7 @@ func TestMergeWhenGreenReviewerAlone(t *testing.T) {
 		if am := h.auto(); !am.Hold {
 			t.Errorf("%q: %+v", reply, am)
 		}
+		h.wantSaved()
 		h.pr.Head = "bbbbbbbbbb"
 		h.wantWhy(reply, sentBack)
 	}

@@ -928,7 +928,9 @@ tab says "a review sent this back; waits for a review to pass". A new push does
 not end the hold, and neither does a daemon restart or a review without a
 readable verdict. Two things do: a reviewer stage in the same tab that ends with
 `SHIP` and `DONE`, or you turning the switch off and on again. A worker without
-a reviewer stage needs the second. A review counts only while the switch is on,
+a reviewer stage needs the second. So does a reviewer that was running when the
+daemon restarted, since pitwall no longer knows which pane is the reviewer's;
+an agent split beside it can hold the merge but not release it. A review counts only while the switch is on,
 so turning it on later starts without a hold. `pitwall fleet fix` is refused
 while pitwall is merging that pull request.
 
