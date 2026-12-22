@@ -18,6 +18,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/pane"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
@@ -306,6 +307,72 @@ func TestDeleteBranchPresenceUnknown(t *testing.T) {
 	data, err := x.merge(context.Background(), nil)
 	if err != nil || data["merged"] != true || !strings.Contains(fmt.Sprint(data["branchUnknown"]), "cannot tell whether") || data["branchKept"] != nil || data["branchDeleted"] != nil {
 		t.Fatalf("got %v, %v; want merged with branchUnknown", data, err)
+	}
+}
+
+// TestDeleteBranchEndedLookup: a request that ends while the first
+// ls-remote runs answers branchUnknown, not branchKept: nobody has said
+// the branch is there (ENG-4021).
+func TestDeleteBranchEndedLookup(t *testing.T) {
+	x := newDelRepo(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	x.afterMergeHook = func() {
+		must(t, os.WriteFile(x.hang, nil, 0o600)) // the ls-remote is the first to reach ssh, and hangs there
+		go func() {
+			for ctx.Err() == nil {
+				if _, err := os.Stat(x.sshTouched); err == nil {
+					cancel()
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}()
+	}
+	data, err := x.merge(ctx, nil)
+	if err != nil || data["merged"] != true || !strings.Contains(fmt.Sprint(data["branchUnknown"]), "cannot tell whether") || data["branchKept"] != nil || data["branchDeleted"] != nil {
+		t.Fatalf("got %v, %v; want merged with branchUnknown", data, err)
+	}
+}
+
+// TestDeleteBranchPaneMoved: a tab that changed folder and started a long
+// command keeps its old cached folder until the prompt returns, so the
+// pane is asked for its folder now, in both checks. The cached folder
+// counts too: a command such as make -C has a folder of its own while its
+// shell stays on the branch (ENG-4021).
+func TestDeleteBranchPaneMoved(t *testing.T) {
+	const onBranch, unrelated = "git@github.com:o/a.git", "git@github.com:o/b.git"
+	tab := func(x *delRepo, cached, live string) *fakePane {
+		p := &fakePane{cfg: pane.Config{Cwd: live}}
+		x.h.d.panes["p"] = p
+		x.h.d.st.Panes = append(x.h.d.st.Panes, model.Pane{ID: "p", Cwd: cached})
+		x.h.d.st.Workspaces = append(x.h.d.st.Workspaces, model.Workspace{ID: "v", Label: "busy", Path: cached, Branch: "fix",
+			ActiveTab: "t", Tabs: []model.Tab{{ID: "t", Layout: layout.Leaf("p")}}})
+		return p
+	}
+
+	x := newDelRepo(t)
+	tab(x, cloneOf(t, unrelated), cloneOf(t, onBranch))
+	data, err := x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: busy")
+
+	x = newDelRepo(t)
+	p := tab(x, cloneOf(t, unrelated), cloneOf(t, unrelated))
+	x.list = func() ([]byte, error) {
+		p.cfg.Cwd = cloneOf(t, onBranch)
+		return []byte("[]"), nil
+	}
+	data, err = x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: busy")
+
+	x = newDelRepo(t)
+	tab(x, cloneOf(t, onBranch), cloneOf(t, unrelated))
+	data, err = x.merge(context.Background(), nil)
+	x.wantKept(data, err, "on in other tabs: busy")
+
+	x = newDelRepo(t)
+	tab(x, cloneOf(t, unrelated), cloneOf(t, unrelated))
+	if data, err := x.merge(context.Background(), nil); err != nil || data["branchDeleted"] != true {
+		t.Fatalf("a tab in another repository: %v, %v; want deleted", data, err)
 	}
 }
 

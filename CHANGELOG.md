@@ -38,6 +38,7 @@ takes `--dry-run`.
 - Named agents: the roster ranks Opus 5.6 and Sonnet 5.6. The evidence boards are re-read for 22 December: Artificial Analysis is on v5.1, which scores lower than v5, so every model's figure there changed. Opus 5.6 leads it at 65 and takes the investigator role from Neon; Sonnet's intelligence goes from 7 to 9. The vote boards had no reading for either model, so their UI taste shows "no board, 5" until one does, and MergeReady-Bench is dropped because Sol was the only current model left on it. AA-Briefcase now covers all ten models.
 - Named agents: the reviewer prefers Astra, then Neon. Astra reviews at `medium`, and Neon still reviews what Astra or Sol wrote, since a reviewer comes from another family than the author.
 - Chats, the phone app and the phone page name the `opus` and `sonnet` aliases Opus 5.6 and Sonnet 5.6, and Flow prices both models.
+- Web: `mergePR` with `deleteBranch: true` keeps the branch for a tab that changed folder and started a long command right away: it reads each tab's folder from the running process, not only the one cached at the last prompt. It also finds a clone whose remote spells out the HTTPS port (`https://github.com:443/o/a.git`), no longer takes a branch named `archive/refs/heads/fix` for a deleted `fix`, and answers `branchUnknown`, not `branchKept: cancelled`, when the request ends while pitwall first reads the branch from the remote. (ENG-4021)
 
 ## v0.6.6
 

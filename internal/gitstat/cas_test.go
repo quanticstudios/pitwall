@@ -136,6 +136,34 @@ func TestDeleteRemoteBranchOutcomes(t *testing.T) {
 	}
 }
 
+// TestRemoteBranchExactName: ls-remote's pattern also matches the end of a
+// longer ref, so a branch named archive/refs/heads/fix does not make a
+// deleted fix look present, nor stand in for one that is there.
+func TestRemoteBranchExactName(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	top, r := pinnedRepo(t, root)
+	ctx := context.Background()
+	origin, head := remoteBranch(t, p, root)
+	mustPlain(t, root, "commit", "-q", "--allow-empty", "-m", "longer")
+	mustPlain(t, root, "push", "-q", origin, "HEAD:refs/heads/archive/refs/heads/fix")
+	if on, err := RemoteHasBranch(ctx, origin, "fix"); err != nil || !on {
+		t.Fatalf("RemoteHasBranch = %v, %v, want true", on, err)
+	}
+	mustPlain(t, origin, "config", "receive.denyDeletes", "true")
+	if got, err := DeleteRemoteBranchIf(ctx, top, r, origin, "fix", head); err != nil || got.Kept == "" || got.Kept == "moved" {
+		t.Fatalf("a refused deletion = %+v, %v, want kept with git's words", got, err)
+	}
+	mustPlain(t, origin, "config", "receive.denyDeletes", "false")
+	mustPlain(t, origin, "update-ref", "-d", "refs/heads/fix")
+	if on, err := RemoteHasBranch(ctx, origin, "fix"); err != nil || on {
+		t.Fatalf("RemoteHasBranch of a deleted branch = %v, %v, want false", on, err)
+	}
+	if got, err := DeleteRemoteBranchIf(ctx, top, r, origin, "fix", head); err != nil || got != (RemoteDeletion{Deleted: true}) {
+		t.Fatalf("a branch deleted first = %+v, %v, want deleted", got, err)
+	}
+}
+
 // TestDeleteRefIfSymbolic: a branch made a symbolic ref to another at the
 // same commit is deleted itself, never the branch it points to.
 func TestDeleteRefIfSymbolic(t *testing.T) {
@@ -178,6 +206,8 @@ func TestRemoteTransport(t *testing.T) {
 	for url, want := range map[string]bool{
 		"git@github.com:O/A.git":           true,
 		"https://github.com/o/a":           true,
+		"https://github.com:443/o/a.git":   true,
+		"https://github.com:8443/o/a.git":  false,
 		"git@github.com-work:o/a.git":      true,
 		"git@github.com:o/a-fork.git":      false,
 		"https://gitlab.com/o/a.git":       false,

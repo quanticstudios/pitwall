@@ -88,14 +88,14 @@ func (h chatHub) deleteMerged(ctx context.Context, root *os.Root, trust pinned.R
 	}
 	// why: branchKept says the branch is on the remote; one GitHub already deleted is deleted, whatever would have kept it.
 	switch on, err := gitstat.RemoteHasBranch(ctx, url, branch); {
-	case ctx.Err() != nil:
-		return kept("cancelled")
-	case err != nil:
+	case err != nil: // the request ending during it included
 		data["branchUnknown"] = "pitwall cannot tell whether " + gitstat.RedactURL(url) + " has the branch: " + gitError(err).Error()
 		return data
 	case !on:
 		data["branchDeleted"] = true
 		return data
+	case ctx.Err() != nil:
+		return kept("cancelled")
 	}
 	if why := h.keepLocal(ctx, root, trust, ws, repo, branch, head); why != "" {
 		return kept(why)
@@ -165,20 +165,22 @@ func (h chatHub) deleteMerged(ctx context.Context, root *os.Root, trust pinned.R
 // or the tab's branch has commits past the merged head, which are in no
 // pull request.
 func (h chatHub) keepLocal(ctx context.Context, root *os.Root, trust pinned.Repo, ws, repo, branch, head string) string {
-	type tab struct{ name, dir string }
-	var tabs []tab
 	h.d.mu.Lock()
-	for _, w := range h.d.st.Workspaces {
-		if w.ID != ws {
-			tabs = append(tabs, tab{cmp.Or(w.Label, w.Name, w.ID), h.d.st.LivePath(w)})
-		}
-	}
+	cached, live := h.d.saveSnapshotNoCwd()
 	h.d.mu.Unlock()
-	// why: a tab's cached branch, repository and folder are only as fresh as its last stats, and the PR cache starts empty after a restart, so ask git in every tab's folder, this folder included.
+	now := cached
+	now.Panes = slices.Clone(cached.Panes)
+	fillCwds(&now, live)
+	// why: a tab's cached branch and repository are only as fresh as its last stats, and the PR cache starts empty after a restart, so ask git in every tab's folder, this folder included.
 	var others []string
-	for _, t := range tabs {
-		if gitstat.OnBranchOf(ctx, t.dir, repo, branch) {
-			others = append(others, t.name)
+	for _, w := range cached.Workspaces {
+		if w.ID == ws {
+			continue
+		}
+		// why: the cached folder is the shell's at its last prompt, so a cd before a running command is only in the live one; the live one is that command's, which make -C moves off the shell's.
+		dirs := slices.Compact([]string{now.LivePath(w), cached.LivePath(w)})
+		if slices.ContainsFunc(dirs, func(dir string) bool { return gitstat.OnBranchOf(ctx, dir, repo, branch) }) {
+			others = append(others, cmp.Or(w.Label, w.Name, w.ID))
 		}
 	}
 	if len(others) > 0 {
