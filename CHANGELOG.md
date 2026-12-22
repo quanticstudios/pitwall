@@ -24,7 +24,6 @@ takes `--dry-run`.
 
 ## Unreleased
 
-- The fs commands refuse an account folder or the home folder on the walk's first look at it, so one that moves before the open is refused instead of answered `not-found`. A request whose account folder moves while the guard opens it uses the folder's last known ID instead of failing with `conflict`. The daemon stops only after a chat archived a moment before has its folder in the archive. (ENG-4000)
 - Approval cards show every option the agent's prompt offers, with the URL or file it asks about: Antigravity's six URL choices, its Persist to settings.json rows, Claude's and Codex's extra rows and ACP's options. Number keys 1 to 9 and clicks pick them.
 - Codex questions asked mid-turn, held under "Queued follow-up inputs", now open and answer from the chat card.
 - Tests: mock `skillshare.Default` in `internal/ui/app/main_test.go` so UI tests never invoke the real `skillshare` CLI on `PATH`.
@@ -39,6 +38,7 @@ takes `--dry-run`.
 - TypeScript clients can use `@pitwall/sdk` to send commands and stream the session list and chat deltas over WebSocket. (ENG-3986)
 - Start guarded worktree workers on a schedule, from a local webhook, when PR checks fail or when a tab finishes. See `pitwall automations ls` and [configuration](docs/config.md#automations). (ENG-3987)
 - `pitwall codemode` lets an MCP client call several stdio tools from one sandboxed JavaScript function.
+- The fs commands refuse an account folder or the home folder on the walk's first look at it, so one that moves before the open is refused instead of answered `not-found`. A request whose account folder moves while the guard opens it uses the folder's last known ID instead of failing with `conflict`. The daemon stops only after a chat archived a moment before has its folder in the archive. (ENG-4000)
 
 ## v0.6.5
 
