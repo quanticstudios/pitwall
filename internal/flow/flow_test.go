@@ -675,6 +675,66 @@ func TestLateChildFile(t *testing.T) {
 	}
 }
 
+// lateChildSession is a parent whose one subagent ended before its file
+// appeared, and the path that file will have.
+func lateChildSession(t *testing.T, look time.Duration) (*session, string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	write(t, path, `{"type":"user","timestamp":"2026-10-05T10:00:00Z","message":{"content":"go"}}
+{"type":"assistant","timestamp":"2026-10-05T10:00:01Z","message":{"content":[{"type":"tool_use","id":"a","name":"Agent","input":{"description":"d"}}]}}
+{"type":"user","timestamp":"2026-10-05T10:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"done"}]},"toolUseResult":{"agentId":"x","status":"completed"}}
+`)
+	subs := filepath.Join(dir, "s", "subagents")
+	if err := os.MkdirAll(subs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s := newSession(model.ProviderClaude, path, false, time.Time{})
+	s.look = look
+	return s, filepath.Join(subs, "agent-x.jsonl")
+}
+
+const lateChild = `{"type":"assistant","timestamp":"2026-10-05T10:00:02Z","isSidechain":true,"message":{"content":[{"type":"tool_use","id":"k","name":"Bash","input":{"command":"ls"}}]}}` + "\n"
+
+// A file written after the look ended is not read, even when no poll ran
+// between the end of the look and the write (ENG-4006).
+func TestLateChildAfterLook(t *testing.T) {
+	s, child := lateChildSession(t, 50*time.Millisecond)
+	s.poll()
+	time.Sleep(100 * time.Millisecond)
+	write(t, child, lateChild)
+	s.poll()
+	if f := s.b.feed(); len(f.Subagents[0].Calls) != 0 {
+		t.Fatalf("a file read after the look ended: %+v", f.Subagents)
+	}
+}
+
+// A file written within the look is read, even when the first poll after
+// the write comes after the look ended.
+func TestLateChildPolledAfterLook(t *testing.T) {
+	s, child := lateChildSession(t, 50*time.Millisecond)
+	s.poll()
+	write(t, child, lateChild)
+	time.Sleep(100 * time.Millisecond)
+	s.poll()
+	if f := s.b.feed(); len(f.Subagents[0].Calls) != 1 {
+		t.Fatalf("the late file was not read: %+v", f.Subagents)
+	}
+}
+
+// A poll that finds the file created but not yet written does not count as
+// its read: the lines written next are read (ENG-4006).
+func TestLateChildEmptyFirstRead(t *testing.T) {
+	s, child := lateChildSession(t, time.Minute)
+	write(t, child, "")
+	s.poll()
+	write(t, child, lateChild)
+	s.poll()
+	if f := s.b.feed(); len(f.Subagents[0].Calls) != 1 {
+		t.Fatalf("the late file was not read: %+v", f.Subagents)
+	}
+}
+
 // A TaskCreate result that comes after a TodoWrite replaced the plan does
 // not rename a newer task.
 func TestStaleTaskCreate(t *testing.T) {
