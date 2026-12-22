@@ -33,6 +33,7 @@ takes `--dry-run`.
 - `pitwall codemode`: on Linux, a script that fills the interpreter's memory gets `MemoryLimitExceeded` every time. About 6% of such runs died with a segmentation fault in the Go garbage collector, which keeps a failed allocation at the memory limit and writes through it, and got `InterpreterError`. (ENG-4007)
 - Web worktree removal: the removal check also lists a file as changed when a folder above it turns into a link while pitwall opens it, and, on Windows, when the file was rewritten during the read with its size and modification time put back. (ENG-4014)
 - Tests: the dev proxy tests bind port 0 and read the port the proxy publishes, instead of reserving a port and closing it. A fork in a parallel test could keep the closed listener alive until its exec, so the proxy's bind failed with "address already in use". (ENG-4009)
+- Web: `mergePR` with `deleteBranch: true` finds a tab on the same branch in another clone by asking git in that tab's folder, not the PR cache, which starts empty after a restart. It checks for other tabs and for commits past the merged head again right before the push, and a branch GitHub already deleted answers `branchDeleted` before any keep rule. (ENG-4010)
 
 ## v0.6.6
 
