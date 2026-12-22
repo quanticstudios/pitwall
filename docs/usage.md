@@ -3201,7 +3201,7 @@ Your brief and your `[fleet] contract` still go in as you wrote them.
 a command you pass yourself. On another host, the start check skips the push
 checks. A plan row with `"local": true` does the same
 for the worker started with its `--ticket`. Setting it on a running task
-covers that worker's later stages and respawns, not the prompt it already
+covers that worker's later stages, respawns and fix rounds, not the prompt it already
 has. Once a task's worker is local-only it stays so while its tab is open,
 even if a later `fleet set` leaves the field out.
 
@@ -3293,7 +3293,7 @@ exit disqualifies a branch.
 
 `start` resolves `--from`, or the default branch, to one commit and starts
 two to four workers from it on `<name>-1`, `<name>-2` and so on. Each one
-starts as `pitwall worktree new --as` starts it, so the cast, the contract,
+starts as `pitwall worktree new --as --local` starts it, so the cast, the contract,
 the role's skills and the guard apply. The role is `engineer` unless `--as`
 names another, and `--preset` runs the engineer on a preset you name. Each
 brief has your shared text, that worker's direction, the check, which way
@@ -3356,7 +3356,9 @@ A branch whose check exits nonzero, times out, prints no number or leaves a
 process holding its output open, or whose worktree is gone, is disqualified,
 with the reason. If the base fails, there is no result. pitwall never
 merges, deletes or closes anything here: it prints the `git diff` that
-shows the winner's change, and the rest is up to you. The race is recorded under `races` in pitwall's state folder, so `score` works
+shows the winner's change, and the rest is up to you. The workers are
+[local-only](#local-only-work), so push the winner's branch and open its pull
+request yourself. The race is recorded under `races` in pitwall's state folder, so `score` works
 after the tabs close, as long as the worktrees are still there.
 
 #### Fleet retro

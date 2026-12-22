@@ -21,7 +21,7 @@ caller keeps today's restart path.
   `Hello.Level` to be at least 81. An older receiver would discard those
   identities and could start a retried request twice, so the daemon refuses
   that handoff before freezing any pane. It does the same below 115 while it
-  has fleet plans, below 127 while a worker or task has stages, and below 156
+  has fleet plans, below 127 while a worker or task has stages, and below 157
   while a tab, a closed tab or a planned task is local-only, since an older
   receiver would tell that worker to push.
 - `pane.Pause`, `Resume`, `Save` and `Master` freeze a pane on the old side

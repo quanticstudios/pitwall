@@ -2014,8 +2014,8 @@ one brief; without them the tab opens empty. A lane whose workers start
 on another host is `remote`. `guard` and `parentPane` work as for
 `newTab`, and the tab joins the group of `parentPane`'s tab; without
 `parentPane` it joins the repository's group in `session`, which the
-daemon makes when missing. `local` is `--local`: the worker, its later stages
-and its respawns are told to commit on the branch and not to push or open a
+daemon makes when missing. `local` is `--local`: the worker, its later stages,
+respawns and fix rounds are told to commit on the branch and not to push or open a
 pull request. It needs `agent` or `lane`.
 
 `ticket`, `title` and `stack` name the worker's planned work. A lane may

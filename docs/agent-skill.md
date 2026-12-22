@@ -395,8 +395,8 @@ A worker that must not push or merge gets `--guard`, or every
 then gets a deny with a reason for `git push`, `gh pr merge` and the like,
 and should stop and report instead. When the work should stay on its
 branch, start the worker with `--local` and `--as` or `--lane`: pitwall then
-tells it, its later stages and its respawns to commit and not to push or
-open a pull request, and it reads as done without one. `--preset NAME`
+tells it, its later stages, respawns and fix rounds to commit and not to
+push or open a pull request, and it reads as done without one. `--preset NAME`
 starts one of the user's [agent presets](usage.md#agent-presets), with the
 prompt after `--`.
 
@@ -657,7 +657,7 @@ a number, and it must exit nonzero when the code is broken, so chain the
 tests before it.
 
 - The workers end with `READY TO SCORE`, not `DONE`, so leave out
-  `--done-line`. They commit and don't push.
+  `--done-line`. They start with `--local`, so they commit and don't push.
 - `score` runs the check recorded at the start on the base and on each
   branch in turn. It refuses while a worktree has uncommitted files. Score
   when no worker is busy: load on the machine is noise.
@@ -668,7 +668,8 @@ tests before it.
   one wins.
 - Read the diff the output names before you recommend the winner, above all
   when `changed_check_files` lists a file. pitwall merges and deletes
-  nothing.
+  nothing. To land the winner, push its branch and open the pull request
+  yourself: its worker, and any fix round on it, is told not to.
 
 ### Named agents
 
@@ -717,7 +718,7 @@ can return between stages, so read `stage` and `stage_chain` in
 Pitwall tells any stage with a later stage to commit on the branch without
 pushing or opening a pull request, and tells the last stage (or a standalone
 named agent) to push and open the pull request unless your brief says
-otherwise. With `--local` no stage is told to push. When a stage hands off,
+otherwise. With `--local` no stage or fix round is told to push. When a stage hands off,
 its last reply stays readable with `pitwall read @<pane-id>` until daemon restart or closed-tab history
 eviction, and `pitwall wait --children` lists each finished stage's pane id
 on the worker's line (for example `#2 feat-12 done (engineer @<id>, reviewer @<id>)`).

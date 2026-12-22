@@ -114,8 +114,8 @@ shows what is still queued. To choose a preset yourself, add
 
 When the work should stay on its branch, add `--local` to `worktree new`
 with `--as` or `--lane`, or `"local": true` to the task's row. Pitwall then
-tells the worker, its later stages and its respawns to commit and not to
-push or open a pull request, and the worker reads as done without one.
+tells the worker, its later stages, respawns and fix rounds to commit and
+not to push or open a pull request, and the worker reads as done without one.
 
 ### Named agents
 
@@ -155,7 +155,7 @@ finished. The chain is done when the last stage reported `DONE`. Pitwall
 tells middle stages to commit without pushing or opening a pull request,
 and tells only the last stage (or a standalone named agent) to push and
 open the pull request unless your brief says otherwise. With `--local` no
-stage is told to push. Each handed-off
+stage or fix round is told to push. Each handed-off
 stage's last reply stays readable with `pitwall read @<pane-id>` until
 daemon restart or closed history eviction, and `pitwall wait --children`
 lists each finished stage's pane id (such as `(engineer @<id>, reviewer @<id>)`).

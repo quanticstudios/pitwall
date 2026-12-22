@@ -48,7 +48,7 @@ const worktreeUsage = `usage:
                                 denies the agent pushes and merges. --local (with
                                 --as or --lane) tells it to commit on the branch and
                                 not to push or open a pull request, in every later
-                                stage and respawn too. --lane (fleet mode)
+                                stage, respawn and fix round too. --lane (fleet mode)
                                 runs the lane's preset with the words after -- as one
                                 brief, the worker contract before it, on the lane's host
                                 if it has one. --routing overrides the lane's routing

@@ -291,8 +291,8 @@ type Lane struct {
 	StageIndex            int           `json:",omitempty"`
 	SignOff               *StageSignOff `json:",omitempty"`
 	PendingAdvance        *StageAdvance `json:",omitempty"`
-	// Local is set for work that stays on its branch: each stage and respawn
-	// is told to commit and not to push or open a pull request.
+	// Local is set for work that stays on its branch: each stage, respawn
+	// and fix round is told to commit and not to push or open a pull request.
 	Local bool `json:",omitempty"`
 }
 
