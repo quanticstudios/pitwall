@@ -8,9 +8,8 @@ Two active GitHub rulesets apply to `main`:
   keeps linear history, and blocks force pushes and deletion. It has no
   bypass actors.
 - **main: owner approval and CI** requires one approval, a code owner review,
-  resolved review discussions, and these GitHub Actions checks against
-  current `main`: `linux`, `other (macos-latest)`, and
-  `other (windows-latest)`. New commits dismiss stale approvals. Repository
+  resolved review discussions, and these GitHub Actions checks: `linux`,
+  `other (macos-latest)`, and `other (windows-latest)`. New commits dismiss stale approvals. Repository
   administrators can bypass this ruleset only when merging a pull request.
 
 [CODEOWNERS](../.github/CODEOWNERS) assigns every file to @quanticstudios.
@@ -81,9 +80,10 @@ for checking the version in use.
 ## Publish a release
 
 `scripts/release.sh` runs steps 1 and 3: it opens the release pull request
-from the `## Unreleased` section, named for the next patch of the newest
-release or for the version you pass, `v0.2.0` to start the minor, and `scripts/release.sh --tag` tags the
-merged release commit and pushes the tag once. The steps below are what it
+from the `## Unreleased` lines and the files in `changes/`, which it deletes.
+The section is named for the next patch of the newest release or for the
+version you pass, `v0.2.0` to start the minor. `scripts/release.sh --tag` tags
+the merged release commit and pushes the tag once. The steps below are what it
 does, and what to check around it.
 
 1. Merge the release changes and the matching `## v0.2.N` section in

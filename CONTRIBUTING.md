@@ -43,6 +43,8 @@ mise exec -- go -C third_party/x-vt vet ./...
 mise exec -- go -C third_party/x-vt test -race -timeout 5m ./...
 sh scripts/get_test.sh
 sh scripts/release_test.sh
+sh scripts/changelog-check_test.sh
+sh scripts/preflight_test.sh
 sh scripts/release-check_test.sh
 sh scripts/sandbox_test.sh
 sh scripts/apk_test.sh
@@ -107,13 +109,39 @@ change. Use the standard library first; explain any new dependency. Keep
 copied code's attribution and update [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 when licenses or bundled dependencies change.
 
-Describe a change users will notice in a line under `## Unreleased` at the
-top of [CHANGELOG.md](CHANGELOG.md). Add the heading above the newest version
-if it is missing. CI fails a pull request that changes `cmd/` or `internal/`
-without such a line. For a change users will not notice, such as a refactor or
-a test, ask a maintainer to add the `no-changelog` label, then re-run the
-check. Maintainers release with `scripts/release.sh`, as described at the top
-of CHANGELOG.md.
+### Changelog
+
+Describe a change users will notice in a new file under `changes/`, named
+after its ticket or a short slug, such as `changes/ENG-4028.md` or
+`changes/keep-detached-tabs.md`. Write one or more `- ` lines and no `## `
+headings. Leave [CHANGELOG.md](CHANGELOG.md) alone: a file of your own cannot
+conflict with another pull request's, and `scripts/release.sh` joins the files
+into the release's section and deletes them.
+
+CI fails a pull request that changes `cmd/` or `internal/` without such a
+line. A new line under `## Unreleased` in CHANGELOG.md still counts, for pull
+requests that were already open. For a change users will not notice, such as a
+refactor or a test, ask a maintainer to add the `no-changelog` label, then
+re-run the check.
+
+### Preflight
+
+Commit, then run this before every push:
+
+```sh
+sh scripts/preflight.sh
+```
+
+It runs the changelog check, gofmt, `go vet` for your system and for Windows,
+the TypeScript SDK check and the build at the same time, and prints every
+failure. It takes a few seconds once Go's build cache is warm. It needs Node
+for the SDK check, but no network and no `npm ci`. Pass `--no-changelog` for a
+change that will get the `no-changelog` label. If the SDK check fails, run
+`node scripts/gen-ts-sdk.mjs` and commit `sdk/ts/protocol.ts`.
+
+The changelog check compares your commits with `upstream/main`, or with
+`origin/main` when there is no `upstream` remote, as of your last fetch.
+Preflight does not run the tests.
 
 ### Visual checks
 
@@ -188,14 +216,15 @@ hook stays off unless `pwbench` sets `PITWALL_DRAW_BENCH` and
    behavior, tested OS versions and architectures, Go versions, and build/test
    commands and results. List untested platforms explicitly. Link a related
    issue if one exists.
-3. Open a draft while the change is incomplete. Mark it ready when you have
-   checked the change. Include screenshots for a visible UI change.
+3. Open it as soon as preflight passes, so Windows CI, the slowest check, runs
+   while you review the change locally. Open it as a draft while the change is
+   incomplete, and mark it ready when you have checked it. Include screenshots for a visible UI change.
 4. Reply to review comments and resolve discussions after addressing them.
    New commits dismiss an existing approval, so request another review.
 
 @quanticstudios reviews contributions. Every contributor's pull request needs
 @quanticstudios's approval, resolved review discussions, and the required CI
-checks against current `main`. The owner can merge a pull request using the
+checks. The owner can merge a pull request using the
 owner exception described in [docs/maintainers.md](docs/maintainers.md).
 GitHub blocks direct pushes, force pushes and deletion of `main` for everyone.
 Maintainers squash merges and delete merged branches.

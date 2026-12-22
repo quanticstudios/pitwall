@@ -8,10 +8,12 @@ Before them came `v0.1.1` to `v0.1.15`, `v0.1.0-beta.1` to
 tags. A release is a git tag on `main`; `scripts/install.sh` stamps the
 binary with `git describe`, and `pitwall --version` prints it.
 
-Changes land with their notes under `## Unreleased` at the top. To cut a
-release from an up-to-date, clean `main`, run `sh scripts/release.sh`. It
-renames `## Unreleased` to the next patch of the newest release, such as
-`## v0.2.1` after `v0.2.0`, or to the version you pass, and opens a
+Changes land with their notes in a file of their own under `changes/`, such
+as `changes/ENG-4028.md`. To cut a release from an up-to-date, clean `main`,
+run `sh scripts/release.sh`. It joins the lines under `## Unreleased`, if
+there are any, and every `changes/*.md`, in name order, into a section named
+for the next patch of the newest release, such as `## v0.2.1` after `v0.2.0`,
+or for the version you pass. It deletes those files and opens a
 `Release v0.2.N` pull request. Once that merges, `git pull --ff-only` and
 run `sh scripts/release.sh --tag`. It tags the release commit on `main` and
 pushes the tag once, which starts the release build. It then waits for the

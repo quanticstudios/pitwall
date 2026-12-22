@@ -65,6 +65,12 @@ instead of changing it.
   `main` through a pull request; GitHub blocks direct pushes for everyone.
 - Go 1.27.4 via `mise.toml`. `gofmt`, `go vet ./...` and `go test ./...` pass
   before every commit. Run the affected package tests while editing.
+- A change users will notice adds `changes/<ticket or slug>.md`, such as
+  `changes/ENG-4028.md`, with `- ` lines. Don't edit `CHANGELOG.md`; the
+  release joins the files into it.
+- Run `sh scripts/preflight.sh` before every push. It runs CI's cheap checks in
+  seconds. Open the pull request as soon as it passes, so Windows CI runs
+  while the local review does.
 - Stdlib first. A new dependency needs a reason in the commit message.
 - One runnable test per non-trivial piece of logic. No test frameworks.
 - GUI windows only through `agent-ws` (skill `agent-desktop`): never launch a

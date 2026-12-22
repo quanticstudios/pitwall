@@ -101,6 +101,8 @@ jobs:
           sh -n scripts/get.sh
           sh scripts/get_test.sh
           sh scripts/release_test.sh
+          sh scripts/changelog-check_test.sh
+          sh scripts/preflight_test.sh
           sh scripts/release-check_test.sh
           sh scripts/sandbox_test.sh
           sh -n scripts/core-smoke.sh
@@ -324,29 +326,24 @@ jobs:
           # why: HEAD is the PR merged into its base, so HEAD^1 is the base.
           fetch-depth: 2
           persist-credentials: false
-      - name: Require a CHANGELOG.md entry for cmd/ and internal/ changes
+      - name: Require a changelog line for cmd/ and internal/ changes
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          if git diff --quiet HEAD^1 HEAD -- cmd internal; then
-            echo 'No change under cmd/ or internal/.'
-            exit 0
-          fi
-          # why: read live, so adding the label and re-running the job skips it.
-          label=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq 'any(.labels[]; .name == "no-changelog")') || label=false
+          code=0
+          out=$(sh scripts/changelog-check.sh HEAD^1 2>&1) || code=$?
+          printf '%s\n' "$out"
+          [ "$code" != 0 ] || exit 0
+          # why: 1 is a missing line; the label does not excuse a bad changes/ file or a git error.
+          # Read live, so adding the label and re-running the job skips it.
+          label=false
+          [ "$code" != 1 ] || label=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq 'any(.labels[]; .name == "no-changelog")') || label=false
           if [ "$label" = true ]; then
             echo 'Skipped: the PR has the no-changelog label.'
             exit 0
           fi
-          git show HEAD^1:CHANGELOG.md | awk '/^## /{n++} n==1' > base.md
-          awk '/^## /{n++} n==1' CHANGELOG.md > head.md
-          added=$(grep -vxFf base.md head.md | grep -v '^## ' | grep '[^[:space:]]' || true)
-          if [ -n "$added" ]; then
-            printf 'New in the top CHANGELOG.md section:\n%s\n' "$added"
-            exit 0
-          fi
-          echo "::error file=CHANGELOG.md::This PR changes cmd/ or internal/ but adds no line under the top '## Unreleased' section of CHANGELOG.md. Add one, or ask a maintainer for the no-changelog label and re-run this job."
+          echo "::error::$(printf '%s\n' "$out" | tail -n 1)"
           exit 1
 
   # macOS shards; other below is the check that main requires.
