@@ -1617,7 +1617,7 @@ func TestCrewSubagentRowShowsKnownMetadata(t *testing.T) {
 		return collectPanelSemantics(&r)
 	}
 	labels := strings.Join(frame(), " | ")
-	if !strings.Contains(labels, "Explore · Sonnet 5.5") {
+	if !strings.Contains(labels, "Explore · Sonnet 5.6") {
 		t.Fatalf("subagent row missing explicit model in Triage: %s", labels)
 	}
 	p.crewLandedBtn.Click()
@@ -1630,7 +1630,7 @@ func TestCrewSubagentRowShowsKnownMetadata(t *testing.T) {
 	}
 	p.SetCrewMode(CrewList)
 	listLabels := strings.Join(frame(), " | ")
-	if !strings.Contains(listLabels, "Explore · Sonnet 5.5") || !strings.Contains(listLabels, "general-purpose · Opus high") {
+	if !strings.Contains(listLabels, "Explore · Sonnet 5.6") || !strings.Contains(listLabels, "general-purpose · Opus high") {
 		t.Fatalf("subagent rows missing metadata in List: %s", listLabels)
 	}
 }

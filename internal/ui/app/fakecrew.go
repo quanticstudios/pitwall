@@ -108,7 +108,7 @@ func NewFakeCrew() *FakeCrew {
 		Provider:     model.ProviderClaude,
 		Running:      true,
 		SessionState: session.StateRunning,
-		Model:        str("claude-opus-5-5"),
+		Model:        str("claude-opus-5-6"),
 		Turns: []session.TurnSummary{
 			{ID: "t1", RequestText: "Run the load-strip and freeze-log tickets in parallel", StartedAt: ts(85 * m), CompletedAt: &doneAt, State: session.TurnCompleted},
 			{ID: "t2", RequestText: "Check on the remaining workers and answer any open questions", StartedAt: ts(6 * m), State: session.TurnRunning},

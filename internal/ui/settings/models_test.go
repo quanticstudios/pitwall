@@ -87,7 +87,7 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		"reviewer":     {"neon", "other-family", "astra"},
 		"qa":           {"sol", "auto", ""},
 		"docs":         {"neon", "auto", ""},
-		"investigator": {"neon", "auto", ""},
+		"investigator": {"opus", "auto", ""},
 	}
 	if d, f, r := mv.Cast["designer"].Effort, mv.Cast["frontend"].Effort, mv.Cast["reviewer"].Effort; d != "high" || f != "medium" || r != "high" {
 		t.Errorf("cast effort designer=%q frontend=%q reviewer=%q, want high, medium (astra as doer), high", d, f, r)
@@ -118,13 +118,13 @@ func TestModelsViewAutoCastAndReasons(t *testing.T) {
 		t.Errorf("reviewer excluded reasons = %v", outByModel)
 	}
 
-	// Pull Sol's cost down to 5: qa moves to hydrogen, recording Boards alone = sol with
+	// Pull Sol's cost down to 5: qa moves to sonnet, recording Boards alone = sol with
 	// updated totals; frontend and engineer keep their prefer list (astra), so the reviewer still checks astra.
 	edits := mv.SetScore("sol", AxisCost, 5)
 	if len(edits) != 1 || edits[0].Table != "models.sol" || edits[0].Key != "cost" || edits[0].Value == nil || *edits[0].Value != "5" {
 		t.Fatalf("SetScore(sol, cost, 5) edits = %+v", edits)
 	}
-	for agentName, want := range map[string]string{"qa": "hydrogen"} {
+	for agentName, want := range map[string]string{"qa": "sonnet"} {
 		c := mv.Cast[agentName]
 		if c.Model != want || c.DefaultModel != "sol" || c.PickTotal <= c.DefaultTotal {
 			t.Errorf("after sol cost=5, cast[%s] = %+v, want model=%s default=sol with PickTotal>DefaultTotal", agentName, c, want)
@@ -271,7 +271,7 @@ func TestModelsViewConfigEditsOnlyDefaults(t *testing.T) {
 		}
 	}
 	preview := mv.ConfigPreview()
-	for _, want := range []string{"[models]", "[models.opus]", "ui_taste = 8.5  # boards: 8", "[agents.designer.ranks_by]", "cost = 2", "[agents.designer]"} {
+	for _, want := range []string{"[models]", "[models.opus]", "ui_taste = 8.5  # boards: 5", "[agents.designer.ranks_by]", "cost = 2", "[agents.designer]"} {
 		if !strings.Contains(preview, want) {
 			t.Errorf("ConfigPreview missing %q:\n%s", want, preview)
 		}
@@ -307,8 +307,8 @@ func TestModelsViewSkillSearchAndNoBoard(t *testing.T) {
 
 	// No-board flags from real boards and slider caption text.
 	luna := mv.findModel("luna")
-	if !luna.Scores[AxisUITaste].NoBoard || !luna.Scores[AxisWriting].NoBoard {
-		t.Fatalf("expected luna ui_taste and writing to be NoBoard: %+v", luna.Scores)
+	if !luna.Scores[AxisUITaste].NoBoard || !mv.findModel("opus").Scores[AxisUITaste].NoBoard {
+		t.Fatalf("expected opus and luna ui_taste to be NoBoard: %+v", luna.Scores)
 	}
 	if got := sliderWasText(sliderSpec{value: 5, base: 5, noBoard: true, isScore: true}); got != "no board, default 5" {
 		t.Errorf("no-board unmoved caption = %q", got)

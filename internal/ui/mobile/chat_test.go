@@ -32,16 +32,16 @@ func TestModelName(t *testing.T) {
 		"default":                        "Default",
 		"fable":                          "Fable 5.2",
 		"FABLE":                          "Fable 5.2",
-		"opus":                           "Opus 5.5",
-		"opus[1m]":                       "Opus 5.5 1M",
-		"sonnet":                         "Sonnet 5.5",
-		"sonnet[1M]":                     "Sonnet 5.5 1M",
+		"opus":                           "Opus 5.6",
+		"opus[1m]":                       "Opus 5.6 1M",
+		"sonnet":                         "Sonnet 5.6",
+		"sonnet[1M]":                     "Sonnet 5.6 1M",
 		"haiku":                          "Haiku 5.5",
 		"claude-fable-5-1":               "Fable 5.1",
 		"claude-fable-5-2":               "Fable 5.2",
-		"claude-opus-5-5":                "Opus 5.5",
-		"claude-opus-5-5[1m]":            "Opus 5.5 1M",
-		"Claude-Sonnet-5-5":              "Sonnet 5.5",
+		"claude-opus-5-6":                "Opus 5.6",
+		"claude-opus-5-6[1m]":            "Opus 5.6 1M",
+		"Claude-Sonnet-5-6":              "Sonnet 5.6",
 		"claude-haiku-5-5":               "Haiku 5.5",
 		"sonnet-4-5-20250929":            "Sonnet 4.5",
 		"claude-opus-5-20261111":         "Opus 5",
@@ -92,13 +92,13 @@ for (const [id, want] of Object.entries(JSON.parse(require('node:fs').readFileSy
 		}
 	})
 	for _, c := range []struct{ pick, current, want string }{
-		{"default", "claude-opus-5-5", "what Claude Code starts with"},
+		{"default", "claude-opus-5-6", "what Claude Code starts with"},
 		{"fable", "claude-fable-5-2", "now"},
 		{"fable", "claude-fable-5-1", ""},
-		{"opus", "claude-opus-5-5", "now"},
-		{"opus[1m]", "claude-opus-5-5", "1M context"},
-		{"opus[1m]", "claude-opus-5-5[1m]", "now"},
-		{"sonnet", "claude-opus-5-5", ""},
+		{"opus", "claude-opus-5-6", "now"},
+		{"opus[1m]", "claude-opus-5-6", "1M context"},
+		{"opus[1m]", "claude-opus-5-6[1m]", "now"},
+		{"sonnet", "claude-opus-5-6", ""},
 		{"sonnet", "", ""},
 	} {
 		if got := modelNote(c.pick, c.current); got != c.want {
@@ -245,7 +245,7 @@ func TestCurrentSettings(t *testing.T) {
 	c.data.Model = "claude-haiku-5-5"
 	now := time.Unix(1000, 0)
 	tab := remote.Tab{Model: "opus[1m]", Effort: "high"}
-	if c.cmp.modelShown(c.currentModel(tab)) != "Opus 5.5 1M" || c.cmp.effortShown(tab.Effort) != "high" {
+	if c.cmp.modelShown(c.currentModel(tab)) != "Opus 5.6 1M" || c.cmp.effortShown(tab.Effort) != "high" {
 		t.Fatal("fresh app did not load settings")
 	}
 	pick := func(m, e string) {
@@ -257,16 +257,16 @@ func TestCurrentSettings(t *testing.T) {
 	if next := c.cmp.settle(c.currentModel(tab), tab.Effort, "", now); !next.Equal(now.Add(pickHold)) {
 		t.Errorf("next redraw at %v", next)
 	}
-	if c.cmp.modelShown(c.currentModel(tab)) != "Sonnet 5.5" || c.cmp.effortShown(tab.Effort) != "max" {
+	if c.cmp.modelShown(c.currentModel(tab)) != "Sonnet 5.6" || c.cmp.effortShown(tab.Effort) != "max" {
 		t.Fatal("pick did not show before the session reported it")
 	}
 	// The session reports the pick, then the computer switches back: the
 	// chips follow the session, not the phone's last pick.
-	tab.Model, tab.Effort = "Sonnet 5.5", "max"
+	tab.Model, tab.Effort = "Sonnet 5.6", "max"
 	c.cmp.settle(c.currentModel(tab), tab.Effort, "", now)
 	tab.Model, tab.Effort = "opus[1m]", "high"
 	c.cmp.settle(c.currentModel(tab), tab.Effort, "", now)
-	if got, e := c.cmp.modelShown(c.currentModel(tab)), c.cmp.effortShown(tab.Effort); got != "Opus 5.5 1M" || e != "high" {
+	if got, e := c.cmp.modelShown(c.currentModel(tab)), c.cmp.effortShown(tab.Effort); got != "Opus 5.6 1M" || e != "high" {
 		t.Fatalf("after a change on the computer: %q %q", got, e)
 	}
 	// A pick the session never reports gives way after pickHold.
@@ -278,7 +278,7 @@ func TestCurrentSettings(t *testing.T) {
 	if next := c.cmp.settle(c.currentModel(tab), tab.Effort, "", now.Add(pickHold)); !next.IsZero() {
 		t.Errorf("next redraw at %v after both dropped", next)
 	}
-	if got, e := c.cmp.modelShown(c.currentModel(tab)), c.cmp.effortShown(tab.Effort); got != "Opus 5.5 1M" || e != "high" {
+	if got, e := c.cmp.modelShown(c.currentModel(tab)), c.cmp.effortShown(tab.Effort); got != "Opus 5.6 1M" || e != "high" {
 		t.Fatalf("a pick that did not apply: %q %q", got, e)
 	}
 	if c.currentModel(remote.Tab{}) != c.data.Model || c.cmp.effortShown("") != "" {
@@ -311,7 +311,7 @@ func TestRefusedPickStops(t *testing.T) {
 func TestPickWaitsForIdle(t *testing.T) {
 	api := &fakeAPI{}
 	c := newChat("p1")
-	c.data.Model = "claude-opus-5-5"
+	c.data.Model = "claude-opus-5-6"
 	var later []func()
 	env := chatEnv{Online: true, Tab: remote.Tab{Item: remote.Item{Pane: "p1", State: "working"}},
 		Do: func(call func(context.Context, chatAPI) error, done func(error)) {
@@ -323,7 +323,7 @@ func TestPickWaitsForIdle(t *testing.T) {
 	if len(api.commands) != 0 {
 		t.Fatalf("fired mid-turn: %v", api.commands)
 	}
-	if got := c.cmp.modelShown(c.data.Model); got != "Opus 5.5" {
+	if got := c.cmp.modelShown(c.data.Model); got != "Opus 5.6" {
 		t.Errorf("before the pick goes in, the chip says %q", got)
 	}
 	env.Tab.State = "completed"
@@ -333,7 +333,7 @@ func TestPickWaitsForIdle(t *testing.T) {
 		t.Fatalf("commands = %v", api.commands)
 	}
 	later[0]()
-	if len(c.cmp.picks) != 0 || c.cmp.picking || c.cmp.modelShown(c.data.Model) != "Sonnet 5.5" {
+	if len(c.cmp.picks) != 0 || c.cmp.picking || c.cmp.modelShown(c.data.Model) != "Sonnet 5.6" {
 		t.Errorf("after: picks %v, picking %v, chip %q", c.cmp.picks, c.cmp.picking, c.cmp.modelShown(c.data.Model))
 	}
 	// The next turn reports its own model, which the chip then follows.

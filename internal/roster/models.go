@@ -48,9 +48,9 @@ type Model struct {
 }
 
 var shippedModels = []Model{
-	{ID: "opus", Label: "Opus 5.5", Family: "claude"},
+	{ID: "opus", Label: "Opus 5.6", Family: "claude"},
 	{ID: "fable", Label: "Fable 5.2", Family: "claude", Thinker: true},
-	{ID: "sonnet", Label: "Sonnet 5.5", Family: "claude"},
+	{ID: "sonnet", Label: "Sonnet 5.6", Family: "claude"},
 	{ID: "haiku", Label: "Haiku 5.5", Family: "claude"},
 	{ID: "sol", Label: "GPT-6.2 Sol", Family: "gpt"},
 	{ID: "astra", Label: "GPT-6.3 Astra", Family: "gpt", Thinker: true, DoerEffort: "medium"},
