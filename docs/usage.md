@@ -3088,9 +3088,11 @@ was done, the line reads **report gone** with the reason. Only for an agent
 without a hook that reports its final message (Cursor CLI, Amp, Aider) does
 the report hold the text its screen had when the tab closed. Tickets that no
 tab on this machine took, such as those of workers on another host, are
-named without facts. Below the workers it lists the fleet notes that a
-report brought up again although the worker had them. That check compares
-words, so read it as a hint.
+named without facts. Below the workers it lists the
+[fleet notes](#fleet-notes-and-claims) of the orchestrator's repository that
+a report brought up again although they were there when the worker started. A
+note from a pitwall that saved only its date counts from the next day on. The
+check compares words, so read it as a hint.
 
 Then one headless agent reads those facts and proposes at most five
 changes, each with the tickets that showed it:

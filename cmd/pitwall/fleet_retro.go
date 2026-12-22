@@ -23,6 +23,8 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/daemon"
+	"github.com/quanticstudios/pitwall/internal/fleet"
+	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -66,13 +68,6 @@ type retroProposal struct {
 	Text    string   `json:"text"`
 	Tickets []string `json:"tickets"`
 	Command string   `json:"command,omitempty"` // adds a note, for the user to run; none when no quoting is safe
-}
-
-// fleetNote is one of ENG-4023's notes, as pitwall fleet notes ls --json
-// prints it.
-type fleetNote struct {
-	Date string `json:"date"` // the day it was added
-	Text string `json:"text"`
 }
 
 // repeatedNote is a note that workers reported again.
@@ -270,7 +265,7 @@ func fleetRetro(args []string, out io.Writer) error {
 	if r.Workers, r.Queued, err = collectRetro(st, owner, from, events, func(pane string) (string, error) { return readPane(conn, proto.Read{Pane: pane}) }); err != nil {
 		return err
 	}
-	notes := fleetNotes()
+	notes := fleetNotes(st, owner)
 	r.RepeatedNotes = repeatedNotes(notes, r.Workers)
 
 	text := out
@@ -377,17 +372,43 @@ func retroPreset(name string) (daemon.HeadlessAsk, error) {
 	return a, nil
 }
 
-// fleetNotes are the notes workers got in their first prompt, none when
-// this build has no notes store.
-func fleetNotes() (notes []fleetNote) {
-	var out bytes.Buffer
-	if fleetCommand([]string{"notes", "ls", "--json"}, strings.NewReader(""), &out) != nil || json.Unmarshal(out.Bytes(), &notes) != nil {
+// fleetNotes are the notes of the repository that owner's tab opened in,
+// which its workers got in their first prompt; none when pitwall cannot tell
+// which one that is or it is on another machine.
+func fleetNotes(st model.State, owner string) []fleet.Note {
+	if onHost != "" {
 		return nil
 	}
+	var tab model.Workspace
+	if w := st.Workspace(owner); w != nil {
+		tab = *w
+	} else if i := slices.IndexFunc(st.Closed, func(c model.ClosedTab) bool { return c.Tab.ID == owner }); i >= 0 {
+		tab = st.Closed[i].Tab
+	}
+	common := tab.RepoCommonDir
+	if dir := cmp.Or(tab.RepoRoot, tab.Path); common == "" && dir != "" {
+		common = gitstat.CommonDir(context.Background(), dir)
+	}
+	if common == "" {
+		return nil
+	}
+	notes, _ := fleet.SharedOf(common).Notes() // why: without notes the rest of the facts still stand
 	for i := range notes {
 		notes[i].Text = retroLine(notes[i].Text)
 	}
 	return notes
+}
+
+// hadNote reports whether n was there when w started, so its first prompt
+// carried it. A note without a time was only if its day is an earlier one.
+func hadNote(n fleet.Note, w retroWorker) bool {
+	switch {
+	case w.started.IsZero():
+		return false
+	case !n.Time.IsZero():
+		return n.Time.Before(w.started)
+	}
+	return n.Date != "" && n.Date < w.started.Local().Format(time.DateOnly)
 }
 
 // noteWord is a word that can tell what a note is about.
@@ -399,7 +420,7 @@ var noteWord = regexp.MustCompile(`[\pL\pN_./~-]{4,}`)
 // shortcut: it compares words, not meaning. One paragraph of the report has
 // to hold half of the note's names (TestX, a_b, a/b, 42), or without any,
 // half of its words. Ask the agent instead if that lists too much.
-func repeatedNotes(notes []fleetNote, workers []retroWorker) []repeatedNote {
+func repeatedNotes(notes []fleet.Note, workers []retroWorker) []repeatedNote {
 	words := func(s string) (all, names []string) {
 		for _, w := range noteWord.FindAllString(s, -1) {
 			w = strings.Trim(w, "./-")
@@ -425,8 +446,8 @@ func repeatedNotes(notes []fleetNote, workers []retroWorker) []repeatedNote {
 		}
 		r := repeatedNote{Note: n.Text}
 		for _, w := range workers {
-			if !w.started.IsZero() && n.Date > w.started.Local().Format(time.DateOnly) {
-				continue // added after the worker got its prompt
+			if !hadNote(n, w) {
+				continue
 			}
 			if slices.ContainsFunc(strings.Split(w.Report, "\n\n"), func(para string) bool {
 				have, _ := words(para)
@@ -450,7 +471,7 @@ func repeatedNotes(notes []fleetNote, workers []retroWorker) []repeatedNote {
 
 // retroPrompt asks for proposals. The facts go in as JSON, which escapes <
 // and >, so no report can close the block it is in.
-func retroPrompt(r retroReport, notes []fleetNote) string {
+func retroPrompt(r retroReport, notes []fleet.Note) string {
 	b, _ := json.Marshal(map[string]any{"workers": r.Workers, "known_notes": notes, "notes_reported_again": r.RepeatedNotes})
 	return `You look back at a finished run of coding agents ("workers"), one ticket each, to say what to change before the next run. Below are the facts pitwall recorded and each worker's final report, as JSON.
 

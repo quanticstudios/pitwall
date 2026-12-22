@@ -133,9 +133,10 @@ const (
 // Note is one known quirk of a repository. Number stays the same when
 // another note is removed.
 type Note struct {
-	Number int    `json:"number"`
-	Date   string `json:"date"`
-	Text   string `json:"text"`
+	Number int       `json:"number"`
+	Date   string    `json:"date"`          // the local day it was added
+	Time   time.Time `json:"time,omitzero"` // when, in UTC; zero in a note from before notes had it
+	Text   string    `json:"text"`
 }
 
 // Notes lists the notes, oldest first.
@@ -174,7 +175,8 @@ func (s Shared) AddNote(text string) (n Note, err error) {
 		if len(notes) >= maxNotes {
 			return nil, fmt.Errorf("this repository has %d notes, the most it can have; remove one with pitwall fleet notes rm <number>", len(notes))
 		}
-		n = Note{Number: 1, Date: today(), Text: text}
+		now := time.Now()
+		n = Note{Number: 1, Date: now.Format(time.DateOnly), Time: now.UTC(), Text: text}
 		if len(notes) > 0 {
 			n.Number = notes[len(notes)-1].Number + 1
 		}

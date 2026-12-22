@@ -5,12 +5,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/timelog"
@@ -217,26 +219,65 @@ func TestRetroNoteCommand(t *testing.T) {
 }
 
 func TestRetroRepeatedNotes(t *testing.T) {
-	start := time.Date(2026, 1, 2, 3, 0, 0, 0, time.UTC)
+	start := time.Date(2026, 1, 2, 12, 0, 0, 0, time.Local)
 	workers := []retroWorker{
 		{Ticket: "DEMO-1", started: start, Report: "All done.\n\nTestSlowSocket failed once under load and passed alone."},
-		{Ticket: "DEMO-2", started: start, Report: "Known gap: the shell here is zsh, so a variable before a colon is a modifier."},
+		{Ticket: "DEMO-2", started: start.Add(2 * time.Hour), Report: "Known gap: the shell here is zsh, so a variable before a colon is a modifier.\n\nTestSlowSocket is slow."},
 		{Ticket: "DEMO-3", started: start},
+		{Ticket: "DEMO-4", Report: "TestSlowSocket failed; nobody knows when this worker started."},
 	}
-	notes := []fleetNote{
-		{Text: "TestSlowSocket is flaky; rerun it alone"},
-		{Text: "The shell is zsh: a colon after a variable is a modifier"},
-		{Text: "Chromium sockets need a short TMPDIR"},
-		{Text: "TestSlowSocket flakes, added after they started", Date: "2026-01-03"},
+	note := func(text string, at time.Time) fleet.Note {
+		return fleet.Note{Text: text, Date: at.Format(time.DateOnly), Time: at.UTC()}
 	}
-	got := repeatedNotes(notes, workers)
-	if len(got) != 2 || got[0].Note != notes[0].Text || !slices.Equal(got[0].Tickets, []string{"DEMO-1"}) ||
-		got[1].Note != notes[1].Text || !slices.Equal(got[1].Tickets, []string{"DEMO-2"}) {
-		t.Errorf("repeated notes: %+v", got)
+	for _, tc := range []struct {
+		name string
+		note fleet.Note
+		want []string
+	}{
+		{"before both, the same day", note("TestSlowSocket is flaky; rerun it alone", start.Add(-time.Minute)), []string{"DEMO-1", "DEMO-2"}},
+		{"between them", note("TestSlowSocket is flaky; rerun it alone", start.Add(time.Hour)), []string{"DEMO-2"}},
+		{"after both, the same day", note("TestSlowSocket is flaky; rerun it alone", start.Add(3*time.Hour)), nil},
+		{"words, no names", note("The shell is zsh: a colon after a variable is a modifier", start.Add(-time.Hour)), []string{"DEMO-2"}},
+		{"in no report", note("Chromium sockets need a short TMPDIR", start.Add(-time.Hour)), nil},
+		{"no time, the day before", fleet.Note{Text: "TestSlowSocket is flaky", Date: "2026-01-01"}, []string{"DEMO-1", "DEMO-2"}},
+		{"no time, the start day", fleet.Note{Text: "TestSlowSocket is flaky", Date: "2026-01-02"}, nil},
+		{"no time or date", fleet.Note{Text: "TestSlowSocket is flaky"}, nil},
+	} {
+		got := repeatedNotes([]fleet.Note{tc.note}, workers)
+		if len(tc.want) == 0 && len(got) != 0 || len(tc.want) != 0 && (len(got) != 1 || got[0].Note != tc.note.Text || !slices.Equal(got[0].Tickets, tc.want)) {
+			t.Errorf("%s: %+v, want %q", tc.name, got, tc.want)
+		}
 	}
+}
+
+// TestRetroNotesRepo checks that the notes are those of the orchestrator's
+// repository, whatever the current folder is.
+func TestRetroNotesRepo(t *testing.T) {
 	setHome(t, t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	if got := fleetNotes(); len(got) != 0 {
-		t.Errorf("no notes store, but %+v", got)
+	plan, other, gone := gitRepo(t), gitRepo(t), filepath.Join(t.TempDir(), "gone")
+	for dir, text := range map[string]string{plan: "the plan's note", other: "another repository's note"} {
+		if _, err := fleet.SharedOf(filepath.Join(dir, ".git")).AddNote(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(other)
+	st := model.State{
+		Workspaces: []model.Workspace{{ID: "open", Path: plan}, {ID: "removed", Path: gone, RepoCommonDir: filepath.Join(plan, ".git")}, {ID: "none", Path: gone}},
+		Closed:     []model.ClosedTab{{ID: "c", Tab: model.Workspace{ID: "closed", Path: plan}}},
+	}
+	for owner, want := range map[string]string{"open": "the plan's note", "removed": "the plan's note", "closed": "the plan's note", "none": "", "unknown": ""} {
+		var got []string
+		for _, n := range fleetNotes(st, owner) {
+			got = append(got, n.Text)
+		}
+		if strings.Join(got, "|") != want {
+			t.Errorf("%s: %q, want %q", owner, got, want)
+		}
+	}
+	onHost = "box"
+	defer func() { onHost = "" }()
+	if got := fleetNotes(st, "open"); len(got) != 0 {
+		t.Errorf("another machine's plan got this machine's notes: %+v", got)
 	}
 }

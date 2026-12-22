@@ -159,6 +159,26 @@ func TestNotes(t *testing.T) {
 	if err != nil || n.Number != 1 || n.Text != "TestFlaky fails under load; rerun it alone" || n.Date == "" {
 		t.Fatalf("add: %+v, %v", n, err)
 	}
+	if n.Time.Location() != time.UTC || time.Since(n.Time) > time.Minute || n.Date != n.Time.Local().Format(time.DateOnly) {
+		t.Errorf("note time %v, date %s", n.Time, n.Date)
+	}
+	// A file from before notes had a time.
+	old := SharedOf(t.TempDir())
+	if err := os.MkdirAll(old.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.write(notesFile, []map[string]any{{"number": 3, "date": "2026-01-02", "text": "old"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.AddNote("new"); err != nil {
+		t.Fatal(err)
+	}
+	if notes, err := old.Notes(); err != nil || len(notes) != 2 || notes[0].Date != "2026-01-02" || !notes[0].Time.IsZero() || notes[1].Number != 4 || notes[1].Time.IsZero() {
+		t.Errorf("notes of an old file: %+v, %v", notes, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(old.dir, notesFile)); strings.Count(string(b), `"time"`) != 1 {
+		t.Errorf("the old note got a time: %s", b)
+	}
 	for _, bad := range []string{"", " \n\x1b ", strings.Repeat("é", 301)} {
 		if _, err := s.AddNote(bad); err == nil {
 			t.Errorf("note %q accepted", bad)
