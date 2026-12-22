@@ -91,8 +91,23 @@ func TestReportLifecycle(t *testing.T) {
 		t.Fatal("another label released the agent")
 	}
 	report(t, d, id, agent.Report{Name: "My agent", Release: true})
-	if p := reportedPane(d, id); p.Provider != "" || len(p.ResumeCmd) != 0 || d.stateOf(id) != "" {
+	// The tool still has the foreground, so a poll may already show it as a command.
+	if p := reportedPane(d, id); p.Provider != "" || len(p.ResumeCmd) != 0 {
 		t.Fatalf("release: %+v", p)
+	}
+}
+
+func TestReportReleaseClearsState(t *testing.T) {
+	d, lp, id := unpolledReportPane(t)
+	lp.fgGroup.Store(500) // a tool has the foreground
+	report(t, d, id, agent.Report{Name: "My agent", State: "working"})
+	report(t, d, id, agent.Report{Name: "My agent", Release: true})
+	if a := d.activityOf(id); a.State != "" {
+		t.Fatalf("release kept the agent's activity: %+v", a)
+	}
+	d.detect(t.Context())
+	if a := d.activityOf(id); a.Provider != model.ProviderTerminal || a.State != model.StateTerminalRunning || d.providerOf(id) != "" {
+		t.Fatalf("the poll after a release does not show the tool as a command: %+v", a)
 	}
 }
 
@@ -107,7 +122,10 @@ func TestReportClearsAtShell(t *testing.T) {
 	}
 }
 
-func TestReportRejectsStaleShellRead(t *testing.T) {
+// unpolledReportPane is a shell pane without the liveness loop, so a test
+// decides when a poll runs.
+func unpolledReportPane(t *testing.T) (*Daemon, *livePane, string) {
+	t.Helper()
 	oldSession, oldIdentify, oldComm := sessionOf, identify, commOf
 	sessionOf, identify, commOf = fakeSession, fakeIdentify, fakeComm
 	t.Cleanup(func() { sessionOf, identify, commOf = oldSession, oldIdentify, oldComm })
@@ -118,6 +136,11 @@ func TestReportRejectsStaleShellRead(t *testing.T) {
 	lp.fgGroup.Store(200)
 	d.panes[id] = lp
 	useReportHooks(d)
+	return d, lp, id
+}
+
+func TestReportRejectsStaleShellRead(t *testing.T) {
+	d, lp, id := unpolledReportPane(t)
 	report(t, d, id, agent.Report{Name: "My agent", State: "working"})
 	d.mu.Lock()
 	at := d.live.hookAt[id]
