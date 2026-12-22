@@ -91,7 +91,8 @@ func (h chatHub) deleteMerged(ctx context.Context, root *os.Root, trust pinned.R
 	case ctx.Err() != nil:
 		return kept("cancelled")
 	case err != nil:
-		return kept("pitwall cannot tell whether " + gitstat.RedactURL(url) + " has the branch: " + gitError(err).Error())
+		data["branchUnknown"] = "pitwall cannot tell whether " + gitstat.RedactURL(url) + " has the branch: " + gitError(err).Error()
+		return data
 	case !on:
 		data["branchDeleted"] = true
 		return data
@@ -165,23 +166,16 @@ func (h chatHub) deleteMerged(ctx context.Context, root *os.Root, trust pinned.R
 // pull request.
 func (h chatHub) keepLocal(ctx context.Context, root *os.Root, trust pinned.Repo, ws, repo, branch, head string) string {
 	type tab struct{ name, dir string }
-	var others []string
 	var tabs []tab
 	h.d.mu.Lock()
-	if me := h.d.workspace(ws); me != nil {
-		mine := cmp.Or(me.RepoRoot, me.Path)
-		for _, w := range h.d.st.Workspaces {
-			switch name, dir := cmp.Or(w.Label, w.Name, w.ID), h.d.st.LivePath(w); {
-			case w.ID == ws:
-			case w.Branch == branch && (cmp.Or(w.RepoRoot, w.Path) == mine || strings.EqualFold(urlRepo(h.d.st.PRs[w.ID].URL), repo)):
-				others = append(others, name)
-			case dir != mine && dir != me.Path: // why: this checkout's HEAD is the branch being deleted
-				tabs = append(tabs, tab{name, dir})
-			}
+	for _, w := range h.d.st.Workspaces {
+		if w.ID != ws {
+			tabs = append(tabs, tab{cmp.Or(w.Label, w.Name, w.ID), h.d.st.LivePath(w)})
 		}
 	}
 	h.d.mu.Unlock()
-	// why: the PR cache drops entries and starts empty after a restart, and a tab's branch is only as fresh as its last stats, so ask git.
+	// why: a tab's cached branch, repository and folder are only as fresh as its last stats, and the PR cache starts empty after a restart, so ask git in every tab's folder, this folder included.
+	var others []string
 	for _, t := range tabs {
 		if gitstat.OnBranchOf(ctx, t.dir, repo, branch) {
 			others = append(others, t.name)
