@@ -863,8 +863,9 @@ with `--clear`, it removes the line. `ls --json` gives it as `status`, and
 stayed still for `[agents] quiet_after` (20 minutes), else `null`.
 `repeats` counts a working agent's failed calls in a row that share one
 error signature once there are 5, and `repeating` is that signature; the
-row then says `same error 5×`. A successful call, the end of the turn or
-a key from the user sets `repeats` back to 0. Each `pane_list` entry
+row then says `same error 5×`. Calls a hook refused count as one error for
+each hook and reason. A successful call, a search that found nothing, the
+end of the turn or a key from the user sets `repeats` back to 0. Each `pane_list` entry
 reports its own `repeats` and `repeating`; the top-level fields describe
 the main pane.
 

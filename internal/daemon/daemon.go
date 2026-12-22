@@ -418,6 +418,7 @@ type Daemon struct {
 	lim       limitResumes          // see resume.go
 	quiet     map[string]*quietPane // see quiet.go
 	repeats   map[string]repeatRun  // see repeat.go
+	refusals  refusalScan           // see refusals.go; has its own lock
 	park      parking               // see park.go
 	sendMu    sync.Mutex            // one deliver types at a time
 	// queueMu serializes writes of Options.Queues: queueSaved is the last
@@ -2841,17 +2842,20 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 	if !agySubagent {
 		if f, ok := agent.ToolFailure(m.Provider, m.Payload); ok {
 			kind := errlog.Tool
-			if f.Shell {
+			switch {
+			case f.Refused:
+				kind = errlog.Refusal
+			case f.Shell:
 				kind = errlog.Command
 			}
 			// Trimmed once here: the signature is the one the Agent errors page
 			// groups the stored line under, and Redact never sees megabytes.
 			e := errlog.Trim(errlog.Event{T: now, Pane: p.ID, Provider: string(m.Provider), Kind: kind, Tool: f.Tool,
 				Command: f.Command, Output: f.Output, Exit: f.Exit, Cwd: cmp.Or(f.Cwd, d.where(p).Cwd),
-				Quiet: f.Quiet, Interrupted: f.Interrupted, Ms: f.Ms})
+				Quiet: f.Quiet, Probe: f.Probe, Interrupted: f.Interrupted, Hook: f.Hook, Ms: f.Ms})
 			d.logError(p.WorkspaceID, e)
-			if f.Interrupted {
-				d.dropRepeat(p.ID) // the user stepped in
+			if f.Interrupted || f.Probe != "" {
+				d.dropRepeat(p.ID) // the user stepped in, or a search ran and found nothing
 			} else {
 				d.noteFailure(p.ID, errlog.Signature(e))
 			}
@@ -2861,6 +2865,9 @@ func (d *Daemon) agentEvent(ctx context.Context, m proto.AgentEvent) error {
 		if c, ok := agent.ToolCall(m.Payload); ok {
 			d.turns.Tool(p.ID, c, now)
 		}
+	}
+	if t := agent.Transcript(m.Payload); t != "" && agent.ReadsRefusals(m.Provider) && d.o.Errors != nil {
+		go d.logRefusals(p.ID, p.WorkspaceID, m.Provider, t, agent.SubagentTranscript(m.Payload))
 	}
 	var turnDir, turnWS string // a tab to checkpoint once d.mu is free
 	var pendingCheckpoint *string

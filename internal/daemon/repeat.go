@@ -1,5 +1,7 @@
 package daemon
 
+import "time"
+
 // repeatAfter is how many failed calls in a row, with one errlog.Signature,
 // flag a working pane as repeating an error.
 const repeatAfter = 5
@@ -9,6 +11,9 @@ const repeatAfter = 5
 type repeatRun struct {
 	sig string
 	n   int
+	// since is when the latest run was last ended by a call that worked or
+	// the user: a refusal from before it, found late, is not part of a new one.
+	since time.Time
 }
 
 // noteFailure counts a failed call of pane with signature sig: one more in
@@ -17,7 +22,7 @@ func (d *Daemon) noteFailure(pane, sig string) {
 	r := d.repeats[pane]
 	shown := r.n >= repeatAfter
 	if r.sig != sig {
-		r = repeatRun{sig: sig}
+		r = repeatRun{sig: sig, since: r.since}
 	}
 	r.n++
 	if d.repeats == nil {
@@ -29,11 +34,25 @@ func (d *Daemon) noteFailure(pane, sig string) {
 	}
 }
 
+// noteRefusal counts a call of pane that a hook refused at at, as
+// noteFailure does, unless the run it belonged to is over by now. Callers
+// hold d.mu.
+func (d *Daemon) noteRefusal(pane, sig string, at time.Time) {
+	turn := d.turns.Started(pane)
+	if turn.IsZero() || at.Before(turn) || at.Before(d.repeats[pane].since) {
+		return
+	}
+	d.noteFailure(pane, sig)
+}
+
 // dropRepeat ends pane's run: a call succeeded, the turn ended or the user
 // typed. Callers hold d.mu.
 func (d *Daemon) dropRepeat(pane string) {
 	if d.repeats[pane].n >= repeatAfter {
 		d.changed()
 	}
-	delete(d.repeats, pane)
+	if d.repeats == nil {
+		d.repeats = map[string]repeatRun{}
+	}
+	d.repeats[pane] = repeatRun{since: time.Now()}
 }

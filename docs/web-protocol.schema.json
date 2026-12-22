@@ -9351,7 +9351,8 @@
           "enum": [
             "command",
             "tool",
-            "api"
+            "api",
+            "refusal"
           ]
         },
         "tool": {
@@ -9372,8 +9373,20 @@
         "quiet": {
           "type": "boolean"
         },
+        "probe": {
+          "type": "string",
+          "description": "the search or test that found nothing, for a quiet command"
+        },
         "interrupted": {
           "type": "boolean"
+        },
+        "hook": {
+          "type": "string",
+          "description": "the program that refused the call, for a refusal, when the agent names it"
+        },
+        "call": {
+          "type": "string",
+          "description": "the agent's id for the call, for a refusal"
         },
         "size": {
           "type": "integer"

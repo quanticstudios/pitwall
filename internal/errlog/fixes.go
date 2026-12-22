@@ -66,6 +66,9 @@ var Fixes = []Fix{
 
 // LikelyFix is the fix for g's cause, "" when none is known.
 func LikelyFix(g Group) string {
+	if g.Example.Kind == Refusal {
+		return "" // the hook's reason says what to do
+	}
 	for _, f := range Fixes {
 		if f.Exit != 0 && g.Example.Exit != f.Exit {
 			continue

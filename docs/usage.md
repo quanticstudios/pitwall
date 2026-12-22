@@ -298,8 +298,10 @@ when the text waits.
 A working agent that fails 5 calls in a row with the same error, as the
 Agent errors page groups them, shows **same error 5×** on its row in place
 of the time, with the count going up and the error in its hover card. It is
-probably retrying something that will not work. A successful call, the end
-of the turn or a key you type in the pane clears it.
+probably retrying something that will not work. A successful call, a
+search that found nothing, the end of the turn or a key you type in the
+pane clears it. Calls that a hook refused count too, as one error for each
+hook and reason, whatever the commands were.
 
 A working agent whose screen has not changed for 20 minutes shows
 **quiet 20m** on its row in place of the time, and in its hover card. An
@@ -1301,15 +1303,32 @@ its split changes, and its own tab's size again when you go there.
 ### Agent errors
 
 Settings, Agent errors shows where your agents waste steps and tokens. From
-the hooks, the daemon keeps every tool call that failed and every turn the
-API ended, in `errors.jsonl` in the state folder: its time, agent, command
-or file path, the end of its output, exit code, folder and how long it ran.
+the hooks, the daemon keeps every tool call that failed, every call a hook
+refused and every turn the API ended, in `errors.jsonl` in the state folder:
+its time, agent, command or file path, the end of its output, exit code,
+folder and how long it ran.
 An error inside a turn also carries the turn's start (`turn`), which is the
-`start` of that turn's line in `timing.jsonl`. It skips nothing. A command that exited 1 with no output, as grep finding
-nothing, is marked quiet and a call you stopped is marked interrupted, and
-each of those gets a group of its own. Secrets in the command and output
+`start` of that turn's line in `timing.jsonl`. A call you stopped is marked
+interrupted and gets a group of its own. Secrets in the command and output
 are redacted before the line is written, and at 10 MB the file moves to
 `errors.jsonl.1`.
+
+A shell command that exited 1 because its last part looked for something
+and found nothing is marked quiet, whatever the parts before it printed.
+Those last parts are `grep`, `rg`, `pgrep`, `ls`, `which`, `command -v`,
+`diff`, `cmp`, `git grep`, `git merge-base` and file tests such as
+`[ -f x ]`. So is one that exited 1 with no output, unless it sends output
+to a file. A failing test run is not quiet, nor is a command under
+`set -e` or `pipefail`, where an earlier part may have failed.
+
+A hook refusal is a call that a hook of yours stopped before it ran. It
+keeps the tool, the command, the start of the hook's reason and, for Claude
+Code, the hook's file name (`hook`). No hook event reports a refusal, so on
+each of the agent's hook events the daemon reads what its session file, and
+its subagents' files, gained since the last one. The first look at a file
+reads its last 2 MB, so older refusals in a long session are not found. A
+call is kept once (`call` is its id), also when the session resumes or the
+daemon restarts. A permission you declined is not a hook refusal.
 
 What each agent reports:
 
@@ -1323,12 +1342,26 @@ What each agent reports:
 | OpenCode    | a tool that errors, and shell commands that exit non-zero (pitwall's plugin) | session errors |
 | pi, omp     | every tool result marked an error (pitwall's extension)             | a run that ends in an error |
 
+Hook refusals come from the session files of Claude Code, Codex and Gemini
+CLI. Antigravity's count when agy reports one as a tool's error. For
+OpenCode, pi and omp only refusals by pitwall's own guard are told apart,
+and any other hook's, like Cursor's, count as failed tool calls when the
+agent reports them.
+
+The picker beside the window shows all errors or one kind: commands, tool
+calls, API errors, hook refusals or quiet commands. All errors leaves the
+quiet commands out, and the line under the total says how many of each kind
+it counts and how many quiet ones it does not.
+
 The page groups the errors of the last 7 days, 30 days or all time by the
 line that says what went wrong, with numbers, paths and quoted text set
 aside, so `zsh: no matches found: --include=*.go` and `--include=*.ts` count
 as one. Color codes and zoxide's start-up warning do not count as that line.
 An error with no such line, or only a path or a number, groups by its tool
-and exit code, such as `Bash failed with exit 144`. Each group names its latest error's tab when the log has its name,
+and exit code, such as `Bash failed with exit 144`. Hook refusals group by
+the hook and the first line of its reason, so "load the skill first" is one
+group whatever the commands were, and quiet commands by the part that found
+nothing. Each group names its latest error's tab when the log has its name,
 even after that tab closes. Each group shows how often it happened and about
 how many tokens its commands and output took, at four characters a token; Most frequent and
 Most tokens sort by either. A group with a known cause shows a Likely fix
@@ -1352,7 +1385,8 @@ the agent and folder as for any task.
 
 Above the groups, four tiles give the errors and their causes, the tokens
 they took, the errors on a day that had any, and the top cause's share.
-Errors per day stacks each day's commands, tool calls and API errors; hover
+Errors per day stacks each day's commands, tool calls, API errors and hook
+refusals; hover
 a day for its counts and tokens. Where errors come from splits the window by
 its four most frequent causes and the rest. Hovering a cause shows its count
 and tokens and outlines its group in the list below in the cause's color.

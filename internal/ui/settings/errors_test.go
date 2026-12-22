@@ -33,6 +33,10 @@ func TestErrorsPage(t *testing.T) {
 		l.Add(errlog.Event{T: now.Add(-time.Hour), Provider: "claude", Kind: errlog.Command, Command: "grep -rn x --include=*.go .", Output: "zsh: no matches found: --include=*.go"})
 	}
 	l.Add(errlog.Event{T: now.Add(-time.Minute), Provider: "codex", Kind: errlog.Tool, Tool: "Edit", Command: "/r/a.go", Output: "File has not been read yet."})
+	l.Add(errlog.Event{T: now.Add(-time.Minute), Provider: "claude", Kind: errlog.Command, Command: "ls; grep x f", Output: "f", Exit: 1, Quiet: true, Probe: "grep"})
+	for _, c := range []string{"git commit -m a", "git commit -m b"} {
+		l.Add(errlog.Event{T: now.AddDate(0, 0, -10), Provider: "claude", Kind: errlog.Refusal, Tool: "Bash", Hook: "gate.py", Command: c, Output: "Blocked: load the skill first."})
+	}
 	l.Close(time.Second)
 
 	var r input.Router
@@ -65,7 +69,7 @@ func TestErrorsPage(t *testing.T) {
 	if s.Total != 3 || len(s.Groups) != 2 || s.Groups[0].Count != 2 || s.Kinds[errlog.Command] != 2 {
 		t.Errorf("week %+v", s)
 	}
-	if got, want := errorSplit(s), "2 commands, 1 tool call · Claude Code 2, Codex 1"; got != want {
+	if got, want := errorSplit(s), "2 commands, 1 tool call · Claude Code 2, Codex 1 · 1 quiet command not counted"; got != want {
 		t.Errorf("split %q, want %q", got, want)
 	}
 	days := func(s *errorSum) (n int) {
@@ -77,8 +81,23 @@ func TestErrorsPage(t *testing.T) {
 	if len(s.Days) != 8 || days(s) != 3 {
 		t.Errorf("week days %+v", s.Days)
 	}
-	if s := sum(month); s.Total != 4 || s.Kinds[errlog.API] != 1 || days(s) != 4 {
+	if s := sum(month); s.Total != 6 || s.Kinds[errlog.API] != 1 || s.Kinds[errlog.Refusal] != 2 || days(s) != 6 {
 		t.Errorf("month %+v", s)
+	}
+	p.er.kind = errlog.Refusal
+	if s := sum(month); s.Total != 2 || s.Quiet != 0 || len(s.Groups) != 1 || errorSplit(s) != "2 hook refusals · Claude Code 2" || plural(s.Total, s.noun()) != "2 hook refusals" {
+		t.Errorf("refusals %+v", s)
+	}
+	if s := sum(week); errorsNote(s, true, false, week) != "No hook refusals in the last 7 days." {
+		t.Errorf("no refusals: %+v", s)
+	}
+	p.er.kind = errlog.Command
+	if s := sum(week); s.Total != 2 {
+		t.Errorf("commands %+v", s)
+	}
+	p.er.kind = quietKind
+	if s := sum(week); s.Total != 1 || s.Groups[0].Sig != "No matches from grep" {
+		t.Errorf("quiet %+v", s)
 	}
 	if got := errorsNote(&errorSum{}, true, false, week); got != "No errors in the last 7 days." {
 		t.Errorf("empty week note %q", got)

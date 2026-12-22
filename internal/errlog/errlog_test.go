@@ -1,6 +1,7 @@
 package errlog
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -305,6 +306,84 @@ func TestShellFailureSignatures(t *testing.T) {
 		e := Event{Kind: Command, Tool: "Bash", Command: tc.cmd, Output: tc.output, Exit: tc.exit}
 		if got := Signature(e); got != tc.want {
 			t.Errorf("Signature(%q, %d, %q) = %q, want %q", tc.cmd, tc.exit, tc.output, got, tc.want)
+		}
+	}
+}
+
+// TestRefusalGroups: refusals group by hook and reason, not by command,
+// and keep the start of the reason, where it says what is wrong.
+func TestRefusalGroups(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "errors.jsonl")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	add := func(s int, hook, cmd, reason string) {
+		l.Add(Event{T: t0.Add(time.Duration(s) * time.Second), Kind: Refusal, Tool: "Bash", Hook: hook, Command: cmd, Output: reason, Call: cmd})
+	}
+	skill := "Blocked: the git:commit skill has not been invoked this session.\n" + strings.Repeat("Load it, then retry. ", 60)
+	add(3, "skill-gate", "git commit -m one", skill)
+	add(1, "skill-gate", "git commit -m two", skill)
+	add(2, "skill-gate", "gh api -H 'Authorization: Bearer abcdefghijklmnop1234' x", "Blocked: use `gh pr` for 'x'.")
+	add(4, "other.py", "git commit -m three", skill)
+	add(5, "", "x", "issue-guard:\n\n- 2 criteria are unchecked")
+	add(6, "", "y", "issue-guard:\n\n- 3 criteria are unchecked")
+	add(7, "", "z", "")
+	// A line from before refusals and probes had fields of their own.
+	l.Add(Event{T: t0, Kind: Command, Command: "grep x f", Exit: 1, Quiet: true})
+	l.Close(time.Second)
+	evs, err := Read(path, time.Time{})
+	if err != nil || len(evs) != 8 {
+		t.Fatalf("read %v, %v", evs, err)
+	}
+	for i := 1; i < len(evs); i++ {
+		if evs[i].T.Before(evs[i-1].T) {
+			t.Fatalf("not oldest first: %v", evs)
+		}
+	}
+	got := map[string]int{}
+	for _, g := range Groups(evs) {
+		got[g.Sig] = g.Count
+		if LikelyFix(g) != "" {
+			t.Errorf("%q has a likely fix", g.Sig)
+		}
+	}
+	want := map[string]int{
+		"Refused by a hook: skill-gate: Blocked: the git:commit skill has not been invoked this session.": 2,
+		"Refused by a hook: other.py: Blocked: the git:commit skill has not been invoked this session.":   1,
+		"Refused by a hook: skill-gate: Blocked: use <str> for <str>.":                                    1,
+		"Refused by a hook: issue-guard: - N criteria are unchecked":                                      2,
+		"Refused by a hook: no reason given":                                                              1,
+		"No matches from grep":                                                                            1,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("groups %v\nwant %v", got, want)
+	}
+	if r := evs[1].Output; len([]rune(r)) > outputLen || !strings.HasPrefix(r, "Blocked: the git:commit skill") {
+		t.Errorf("reason does not keep its start: %q", r)
+	}
+	for _, e := range evs {
+		if strings.Contains(e.Command, "abcdefghijklmnop1234") {
+			t.Errorf("secret kept: %+v", e)
+		}
+		if Trim(e) != e {
+			t.Errorf("trimming twice changed %+v", e)
+		}
+	}
+	if r := Report(Groups(evs), 15, "all time", "most frequent first"); !strings.Contains(r, "the hook's reason:\n```\nBlocked: the git:commit skill") {
+		t.Errorf("report lacks the reason:\n%s", r)
+	}
+}
+
+// TestProbeSignature: a command whose last part found nothing groups by
+// that part, whatever ran before it.
+func TestProbeSignature(t *testing.T) {
+	for probe, want := range map[string]string{
+		"grep": "No matches from grep", "git grep": "No matches from git grep", "[": "Exit 1 from a check with [", "which": "Exit 1 from a check with which",
+	} {
+		if got := Signature(Event{Kind: Command, Command: "make; x", Output: "error: earlier", Exit: 1, Quiet: true, Probe: probe}); got != want {
+			t.Errorf("Signature(probe %s) = %q, want %q", probe, got, want)
 		}
 	}
 }
