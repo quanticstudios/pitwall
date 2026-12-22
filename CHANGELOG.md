@@ -28,6 +28,7 @@ takes `--dry-run`.
 - `pitwall codemode`: a script that runs the interpreter out of memory gets `MemoryLimitExceeded` as soon as the runtime reports it. The proxy used to wait for the interpreter to exit, and on Windows that exit can hang once the job's commit limit is used up, so the script waited out its whole deadline and got `Timeout`. (ENG-4005)
 - Flow: a subagent's file that appears after the subagent ended counts only if it was written within the look, judged by the file's mtime rather than by when a poll ran, and a poll that catches the file created but not yet written no longer counts as its read, so its lines still show. This fixes the Windows `TestLateChildFile` flake. (ENG-4006)
 - Web: `mergePR` with `deleteBranch: true` keeps the branch while another tab is on it, in the same folder or another clone, and while the tab's branch has commits past the merged head, and says why in `branchKept`. (ENG-4004)
+- Web worktree removal: a removal interrupted by a restart, whose trash or tree cannot be opened, stays `removing` and is retried at the next start instead of turning `lost`. The daily size of a trashed tree counts the entries below it, not the tree itself, checks it is the tree pitwall moved, and keeps the last good measure when part of the tree cannot be read; a measure time in the future no longer postpones the next one. The removal preview no longer lists a file as changed when only its executable bit differs under `core.fileMode=false`, or when only git's line-end conversion separates it from the index. (ENG-3996)
 
 ## v0.6.6
 

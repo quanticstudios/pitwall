@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -301,7 +302,7 @@ func TestWebRemoveBranch(t *testing.T) {
 	chat2, tree2 := f.worktree(t, "wt2")
 	branch2 := gitIn(t, tree2, "symbolic-ref", "HEAD")
 	removeAt = func(step int) bool {
-		if step == 6 {
+		if step == stepBranch {
 			gitIn(t, f.repo, "update-ref", branch2, gitIn(t, f.repo, "commit-tree", "-m", "moved", "HEAD^{tree}"))
 		}
 		return false
@@ -340,7 +341,7 @@ func TestWebRemoveByIdentity(t *testing.T) {
 	f := newRemoveFixture(t, "")
 	aside := f.tree + ".aside"
 	removeAt = func(step int) bool {
-		if step == 3 {
+		if step == stepMove {
 			os.Rename(f.tree, aside)
 			os.Mkdir(f.tree, 0o755)
 			os.WriteFile(filepath.Join(f.tree, "impostor"), nil, 0o644)
@@ -378,7 +379,7 @@ func TestWebRemoveGitfileRedirect(t *testing.T) {
 				before[n], _ = os.ReadFile(filepath.Join(otherAdmin, n))
 			}
 			removeAt = func(step int) bool {
-				if step == 4 {
+				if step == stepAdmin {
 					trash := filepath.Join(f.repo, ".worktrees", ".trash")
 					ents, _ := os.ReadDir(trash)
 					g := filepath.Join(trash, ents[0].Name(), ".git")
@@ -409,11 +410,12 @@ func TestWebRemoveGitfileRedirect(t *testing.T) {
 }
 
 // TestWebRemoveRestartAt: the removal stops after the record turns
-// removing, and after steps 3 to 6; a new daemon, from the saved state and
-// the records file, reaches trashed, or owned when the rename had not run,
-// and a second one changes nothing (Sol wt-s2, wt-s4).
+// removing, before each of steps 3 to 7, and after step 7 before the
+// trashed record is saved; a new daemon, from the saved state and the
+// records file, reaches trashed, or owned when the rename had not run, and
+// a second one changes nothing (Sol wt-s2, wt-s4).
 func TestWebRemoveRestartAt(t *testing.T) {
-	for _, stop := range []int{3, 4, 5, 6, 7} {
+	for _, stop := range []int{stepMove, stepAdmin, stepRecovery, stepBranch, stepTab, stepTrashed} {
 		t.Run(strings.Repeat("s", stop), func(t *testing.T) {
 			f := newRemoveFixture(t, "")
 			gitIn(t, f.tree, "switch", "--detach")
@@ -431,7 +433,7 @@ func TestWebRemoveRestartAt(t *testing.T) {
 			f.d.recoverRemovals(t.Context())
 			rec := f.record(t, "wt")
 			want := treeTrashed
-			if stop == 3 {
+			if stop == stepMove {
 				want = treeOwned
 			}
 			if rec.State != want {
@@ -687,7 +689,7 @@ func TestWebRemoveSameSizeEdit(t *testing.T) {
 func TestWebRemoveHeadSwitchedKeepsBranch(t *testing.T) {
 	f := newRemoveFixture(t, "")
 	removeAt = func(step int) bool {
-		if step == 4 {
+		if step == stepAdmin {
 			moved, _ := filepath.Glob(filepath.Join(f.repo, ".worktrees", ".trash", "wt-*"))
 			gitIn(t, moved[0], "switch", "-c", "other")
 			gitIn(t, moved[0], "commit", "--allow-empty", "-m", "B")
@@ -763,7 +765,7 @@ func (f *removeFixture) editTab(t *testing.T, dir string, edit func(*model.Works
 func TestWebRemoveLateSwitchSameCommit(t *testing.T) {
 	f := newRemoveFixture(t, "")
 	removeAt = func(step int) bool {
-		if step == 4 {
+		if step == stepAdmin {
 			moved, _ := filepath.Glob(filepath.Join(f.repo, ".worktrees", ".trash", "wt-*"))
 			gitIn(t, moved[0], "switch", "-c", "other")
 		}
@@ -1032,7 +1034,7 @@ func TestWebRemoveCwdAfterCheck(t *testing.T) {
 	f := newRemoveFixture(t, "")
 	localTab(t, f.gui, f.d, t.TempDir())
 	removeAt = func(step int) bool {
-		if step == 3 { // a real process's folder follows the rename; the fake's is set where it lands
+		if step == stepMove { // a real process's folder follows the rename; the fake's is set where it lands
 			rec := f.record(t, "wt")
 			f.fk.moveTo(filepath.Join(rec.trashDir(), rec.Trash))
 		}
@@ -1051,7 +1053,7 @@ func TestWebRemoveCwdAfterCheck(t *testing.T) {
 func TestWebRemoveTabDuringRemoval(t *testing.T) {
 	f := newRemoveFixture(t, "")
 	removeAt = func(step int) bool {
-		if step == 4 {
+		if step == stepAdmin {
 			f.gui.request(proto.NewSession{Cwd: f.tree})
 		}
 		return false
@@ -1112,7 +1114,7 @@ func TestTrashPurgeRetryMovedAdmin(t *testing.T) {
 // another branch. The replay keeps the previewed branch (B5).
 func TestWebRemoveReplaySwitchedKeepsBranch(t *testing.T) {
 	f := newRemoveFixture(t, "")
-	removeAt = func(step int) bool { return step == 5 }
+	removeAt = func(step int) bool { return step == stepRecovery }
 	t.Cleanup(func() { removeAt = nil })
 	req := web.WorktreeRequest{SessionID: f.chat, RemoveBranch: true}
 	req.Confirm = f.preview(t, req)
@@ -1138,7 +1140,7 @@ func TestWebRemoveMovedTabKeepsBaseRef(t *testing.T) {
 	gitIn(t, f.repo, "update-ref", base, "HEAD")
 	elsewhere := t.TempDir()
 	removeAt = func(step int) bool {
-		if step == 7 {
+		if step == stepTab {
 			f.editTab(t, f.tree, func(w *model.Workspace) { w.Path = elsewhere })
 		}
 		return false
@@ -1149,4 +1151,216 @@ func TestWebRemoveMovedTabKeepsBaseRef(t *testing.T) {
 		t.Fatalf("warning %q, tab open %v", w, f.d.workspaceExists(ws.ID))
 	}
 	gitIn(t, f.repo, "rev-parse", "--verify", base)
+}
+
+// TestWebRemoveTabAroundLiveCheck: a tab opened in the tree just before
+// the live-folder check makes the confirm answer conflict, and the tree
+// stays; one opened after the check and before the rename is in movedFrom
+// once the tree is in the trash (W7, W8).
+func TestWebRemoveTabAroundLiveCheck(t *testing.T) {
+	t.Run("before", func(t *testing.T) {
+		f := newRemoveFixture(t, "")
+		removeAt = func(step int) bool {
+			if step == stepLiveUsers {
+				localTab(t, f.gui, f.d, f.tree)
+			}
+			return false
+		}
+		t.Cleanup(func() { removeAt = nil })
+		req := web.WorktreeRequest{SessionID: f.chat}
+		req.Confirm = f.preview(t, req)
+		if _, err := f.remove(req); codeOfErr(err) != "conflict" || !strings.Contains(err.Error(), "panes") || !exists(f.tree) {
+			t.Fatalf("confirm with a tab opened before the check: %v", err)
+		}
+	})
+	t.Run("after", func(t *testing.T) {
+		f := newRemoveFixture(t, "")
+		before := livePanes(f.d)
+		removeAt = func(step int) bool {
+			if step == stepMove {
+				localTab(t, f.gui, f.d, f.tree)
+				rec := f.record(t, "wt")
+				f.fk.moveTo(filepath.Join(rec.trashDir(), rec.Trash)) // a real process's folder follows the rename
+			}
+			return false
+		}
+		t.Cleanup(func() { removeAt = nil })
+		out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+		added := slices.DeleteFunc(livePanes(f.d), func(id string) bool { return slices.Contains(before, id) })
+		if moved, _ := at(out, "removal.movedFrom").([]string); len(added) != 1 || !slices.Equal(moved, added) || exists(f.tree) {
+			t.Fatalf("movedFrom %v, panes opened %v", at(out, "removal.movedFrom"), added)
+		}
+	})
+}
+
+func livePanes(d *Daemon) []string {
+	var ids []string
+	for _, p := range snapshot(d).Panes {
+		ids = append(ids, p.ID)
+	}
+	return ids
+}
+
+// TestWebRemoveRecoverInaccessible: a removing record whose trash cannot
+// be opened stays removing, and nothing is marked lost; once it can be
+// opened, the next start finishes the removal.
+func TestWebRemoveRecoverInaccessible(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode")
+	}
+	f := newRemoveFixture(t, "")
+	removeAt = func(step int) bool { return step == stepAdmin }
+	t.Cleanup(func() { removeAt = nil })
+	f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	removeAt = nil
+	trash := f.record(t, "wt").trashDir()
+	must(t, os.Chmod(trash, 0o000))
+	t.Cleanup(func() { os.Chmod(trash, 0o700) })
+	f.d.recoverRemovals(t.Context())
+	if got := f.record(t, "wt").State; got != treeRemoving {
+		t.Fatalf("record %s with the trash unreadable, want removing", got)
+	}
+	must(t, os.Chmod(trash, 0o700))
+	f.d.recoverRemovals(t.Context())
+	if got := f.record(t, "wt").State; got != treeTrashed {
+		t.Fatalf("record %s once readable, want trashed", got)
+	}
+}
+
+// TestTrashExcludedFromSearch: a file in a trashed tree is not found by a
+// search of the repo, though the same text at the repo's top is (Opus
+// rw-6).
+func TestTrashExcludedFromSearch(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	os.WriteFile(filepath.Join(f.tree, "gone.txt"), []byte("needle-in-trash\n"), 0o644)
+	os.WriteFile(filepath.Join(f.repo, "here.txt"), []byte("needle-in-trash\n"), 0o644)
+	f.removed(t, web.WorktreeRequest{SessionID: f.chat, Force: true})
+	mainChat := startIn(t, f.g, map[string]any{"dir": f.repo})
+	r := fsCall(f.g, "fsSearchContent", mainChat, "", "query", "needle-in-trash")
+	ms, _ := at(r, "data.matches").([]any)
+	var paths []string
+	for _, m := range ms {
+		paths = append(paths, fmt.Sprint(m.(map[string]any)["path"]))
+	}
+	if r["ok"] != true || !slices.Equal(paths, []string{"here.txt"}) {
+		t.Fatalf("search found %v: %v", paths, r)
+	}
+}
+
+// TestTrashPurgeKeepsCommitBeforeAdminMove: something commits in the moved
+// tree after the purge's first check and before it moves the admin folder;
+// the check run once the folder moved keeps that commit under a recovery
+// ref before anything is deleted.
+func TestTrashPurgeKeepsCommitBeforeAdminMove(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	trash := at(out, "removal.trash").(string)
+	var late string
+	removeAt = func(step int) bool {
+		if step == stepPurgeAdmin {
+			gitIn(t, trash, "commit", "--allow-empty", "-m", "late")
+			late = gitIn(t, trash, "rev-parse", "HEAD")
+		}
+		return false
+	}
+	t.Cleanup(func() { removeAt = nil })
+	f.d.sweepTrash(t.Context(), f.record(t, "wt").RemovedAt.Add(trashFor))
+	if late == "" || exists(trash) {
+		t.Fatalf("hook ran %v, trash left %v", late != "", exists(trash))
+	}
+	if refs := gitIn(t, f.repo, "for-each-ref", "--points-at", late, "refs/pitwall/removed/"); refs == "" {
+		t.Fatal("the commit made before the admin folder moved has no recovery ref")
+	}
+}
+
+// measured is the record of the fixture's tree after a sweep at now.
+func (f *removeFixture) measured(t *testing.T, now time.Time) treeRecord {
+	t.Helper()
+	f.d.sweepTrash(t.Context(), now)
+	return f.record(t, "wt")
+}
+
+// trashCount is what find, not pitwall, counts below dir: entries, and
+// bytes in regular files.
+func trashCount(t *testing.T, dir string) (files int, size int64) {
+	t.Helper()
+	out, err := exec.Command("find", dir, "-mindepth", "1", "-printf", "%y %s\n").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(out)) {
+		var kind string
+		var n int64
+		fmt.Sscanf(line, "%s %d", &kind, &n)
+		files++
+		if kind == "f" {
+			size += n
+		}
+	}
+	return files, size
+}
+
+// TestTrashMeasuredExact: the measure counts the entries below the trashed
+// tree, not the tree itself, and the bytes of each, the last before the cap
+// included.
+func TestTrashMeasuredExact(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	os.WriteFile(filepath.Join(f.tree, "big"), make([]byte, 4096), 0o644)
+	os.WriteFile(filepath.Join(f.tree, "zz-last"), make([]byte, 100), 0o644)
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat, Force: true})
+	files, size := trashCount(t, at(out, "removal.trash").(string))
+	if r := f.measured(t, time.Now()); r.Files != files || r.Size != size {
+		t.Fatalf("measured %d entries, %d bytes; find counts %d, %d", r.Files, r.Size, files, size)
+	}
+	old := maxMeasured
+	maxMeasured = files
+	t.Cleanup(func() { maxMeasured = old })
+	if r := f.measured(t, time.Now().Add(25*time.Hour)); r.Files != files || r.Size != size {
+		t.Fatalf("at a cap of %d: measured %d entries, %d bytes, want %d", files, r.Files, r.Size, size)
+	}
+}
+
+// TestTrashMeasureKeepsGoodSample: a walk that cannot read part of the
+// tree, then an entry that is not the tree pitwall moved, leave the last
+// good sample as it was.
+func TestTrashMeasureKeepsGoodSample(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores the mode")
+	}
+	f := newRemoveFixture(t, "")
+	out := f.removed(t, web.WorktreeRequest{SessionID: f.chat, Force: true})
+	trash := at(out, "removal.trash").(string)
+	start := time.Now()
+	good := f.measured(t, start)
+	if good.MeasuredAt.IsZero() {
+		t.Fatal("not measured")
+	}
+	shut := filepath.Join(trash, "shut")
+	must(t, os.MkdirAll(filepath.Join(shut, "inner"), 0o755))
+	must(t, os.WriteFile(filepath.Join(trash, "more"), make([]byte, 4096), 0o644))
+	must(t, os.Chmod(shut, 0o000))
+	t.Cleanup(func() { os.Chmod(shut, 0o755) })
+	if r := f.measured(t, start.Add(25*time.Hour)); r.Size != good.Size || r.Files != good.Files || !r.MeasuredAt.Equal(good.MeasuredAt) {
+		t.Fatalf("a walk error replaced %d entries, %d bytes at %v with %d, %d at %v", good.Files, good.Size, good.MeasuredAt, r.Files, r.Size, r.MeasuredAt)
+	}
+	must(t, os.Chmod(shut, 0o755))
+	must(t, os.Rename(trash, trash+".away"))
+	must(t, os.Mkdir(trash, 0o755))
+	if r := f.measured(t, start.Add(50*time.Hour)); r.Size != good.Size || !r.MeasuredAt.Equal(good.MeasuredAt) {
+		t.Fatalf("an impostor's measure replaced %d bytes at %v with %d at %v", good.Size, good.MeasuredAt, r.Size, r.MeasuredAt)
+	}
+}
+
+// TestTrashMeasuredAtFuture: a measuredAt in the future (the clock went
+// back) does not postpone the next measure.
+func TestTrashMeasuredAtFuture(t *testing.T) {
+	f := newRemoveFixture(t, "")
+	f.removed(t, web.WorktreeRequest{SessionID: f.chat})
+	rec := f.record(t, "wt")
+	now := time.Now()
+	rec.MeasuredAt = now.Add(48 * time.Hour)
+	must(t, f.d.treePut(rec))
+	if r := f.measured(t, now); !r.MeasuredAt.Equal(now) {
+		t.Fatalf("measuredAt %v, want %v", r.MeasuredAt, now)
+	}
 }

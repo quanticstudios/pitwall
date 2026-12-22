@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +18,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -27,7 +25,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/pinned"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/session"
-	"github.com/quanticstudios/pitwall/internal/store"
 	"github.com/quanticstudios/pitwall/internal/web"
 )
 
@@ -37,203 +34,6 @@ import (
 // reachable, and leaves the bytes to the trash sweeper, trashFor later.
 // Which trees it may move is the daemon's own record of the trees it made,
 // keyed by pinned.ID, never git's registration or the ownership mark.
-
-// trashFor is how long a trashed tree is kept before the sweeper purges
-// it. shortcut: fixed, not [worktrees] trash_days yet; read it from
-// config.toml only when it comes, never from a repo's worktree.toml, which
-// an agent writes.
-const trashFor = 7 * 24 * time.Hour
-
-// Tree record states (worktrees.md, "The removal record and recovery").
-const (
-	treeOwned    = "owned"    // at its name; a web removal may preview it
-	treeRemoving = "removing" // the rename may or may not have happened
-	treeTrashed  = "trashed"  // in the trash; the sweeper owns it
-	treePurging  = "purging"  // the sweeper started deleting its bytes
-	treeLost     = "lost"     // at neither name: listed, nothing deleted
-)
-
-// treeRecord is the daemon's record of a worktree it made. Paths are the
-// ones Trust resolved once; IDs decide.
-type treeRecord struct {
-	Repo     string    // the main checkout
-	RepoID   pinned.ID //
-	Name     string    // the tree is <Repo>/.worktrees/<Name>
-	Tree     pinned.ID
-	Admin    string // <Common>/worktrees/<id>
-	AdminID  pinned.ID
-	Common   string // <Repo>/.git
-	CommonID pinned.ID
-	State    string
-	treeRemoval
-}
-
-// treeRemoval is what a removal adds to its record; an owned record has
-// none, so going back to owned clears it as one.
-type treeRemoval struct {
-	Trash        string    `json:",omitempty"` // the entry's name in .worktrees/.trash
-	RecoveryRef  string    `json:",omitempty"`
-	KeepCommits  bool      `json:",omitempty"` // make RecoveryRef: the preview found unreached commits, or the branch goes
-	Head         string    `json:",omitempty"` // HEAD the token bound
-	BranchRef    string    `json:",omitempty"`
-	BranchCommit string    `json:",omitempty"`
-	RemoveBranch bool      `json:",omitempty"`
-	Tab          string    `json:",omitempty"`
-	ClientTab    bool      `json:",omitempty"`
-	RemovedAt    time.Time `json:",omitzero"`
-	BranchKept   string    `json:",omitempty"`
-	HeadNow      string    `json:",omitempty"` // HEAD's commit when the tree moved, read before step 4 detached it
-	HeadRefNow   string    `json:",omitempty"` // the branch HEAD named then, "" detached
-	PurgeAdmin   string    `json:",omitempty"` // the name the purge moves the admin folder to, recorded before it moves
-	PurgeTrash   string    `json:",omitempty"` // the same for the trash entry
-	Problem      string    `json:",omitempty"` // the last purge's error
-	Size         int64     `json:",omitempty"` // bytes in the trash entry, measured by the sweeper
-	Files        int       `json:",omitempty"` // entries counted, at most maxMeasured
-	MeasuredAt   time.Time `json:",omitzero"`
-}
-
-// trashDir is the folder trashed trees of r's repo are in.
-func (r treeRecord) trashDir() string { return filepath.Join(r.Repo, ".worktrees", ".trash") }
-
-// treePath is where the tree was made, the path its lease is taken on.
-func (r treeRecord) treePath() string { return filepath.Join(r.Repo, ".worktrees", r.Name) }
-
-// trees is the daemon's record of the worktrees it made, in Options.Trees.
-// Memory changes only once the file holds the change.
-type trees struct {
-	mu      sync.Mutex
-	loaded  bool
-	loadErr error // the file could not be read: it is never overwritten
-	list    []treeRecord
-	locks   map[pinned.ID]*sync.Mutex // one confirm of a tree at a time
-}
-
-func (d *Daemon) treesLoad() {
-	if d.trees.loaded {
-		return
-	}
-	d.trees.loaded = true
-	if d.o.Trees == "" {
-		return
-	}
-	b, err := os.ReadFile(d.o.Trees)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err == nil {
-		err = json.Unmarshal(b, &d.trees.list)
-	}
-	if err != nil {
-		d.trees.list, d.trees.loadErr = nil, err
-		log.Printf("worktree records: %v; web removal is off until the file is fixed", err)
-	}
-}
-
-// treesSave writes list, through a temporary file, flushed, and a rename
-// whose folder is flushed too; callers hold d.trees.mu.
-func (d *Daemon) treesSave(list []treeRecord) error {
-	switch {
-	case d.o.Trees == "":
-		return errors.New("this pitwall keeps no worktree records")
-	case d.trees.loadErr != nil:
-		return fmt.Errorf("the worktree records could not be read, so pitwall does not overwrite them: %w", d.trees.loadErr)
-	}
-	b, err := json.MarshalIndent(list, "", "\t")
-	if err != nil {
-		return err
-	}
-	return store.WriteAtomic(d.o.Trees, b)
-}
-
-// treeEdit saves edit's result and keeps it only when the save worked.
-func (d *Daemon) treeEdit(edit func([]treeRecord) []treeRecord) error {
-	d.trees.mu.Lock()
-	defer d.trees.mu.Unlock()
-	d.treesLoad()
-	list := edit(slices.Clone(d.trees.list))
-	if err := d.treesSave(list); err != nil {
-		return err
-	}
-	d.trees.list = list
-	return nil
-}
-
-// treeGet is the record of tree id.
-func (d *Daemon) treeGet(id pinned.ID) (treeRecord, bool) {
-	d.trees.mu.Lock()
-	defer d.trees.mu.Unlock()
-	d.treesLoad()
-	i := slices.IndexFunc(d.trees.list, func(r treeRecord) bool { return r.Tree == id })
-	if i < 0 {
-		return treeRecord{}, false
-	}
-	return d.trees.list[i], true
-}
-
-// treePut stores r, replacing the record of its tree.
-func (d *Daemon) treePut(r treeRecord) error {
-	return d.treeEdit(func(list []treeRecord) []treeRecord {
-		return append(slices.DeleteFunc(list, func(o treeRecord) bool { return o.Tree == r.Tree }), r)
-	})
-}
-
-// treeDrop forgets tree id's record.
-func (d *Daemon) treeDrop(id pinned.ID) error {
-	return d.treeEdit(func(list []treeRecord) []treeRecord {
-		return slices.DeleteFunc(list, func(r treeRecord) bool { return r.Tree == id })
-	})
-}
-
-// treeRecords is a copy of every record.
-func (d *Daemon) treeRecords() []treeRecord {
-	d.trees.mu.Lock()
-	defer d.trees.mu.Unlock()
-	d.treesLoad()
-	return slices.Clone(d.trees.list)
-}
-
-// treeLock serializes the confirms of tree id.
-func (d *Daemon) treeLock(id pinned.ID) func() {
-	d.trees.mu.Lock()
-	if d.trees.locks == nil {
-		d.trees.locks = map[pinned.ID]*sync.Mutex{}
-	}
-	m := d.trees.locks[id]
-	if m == nil {
-		m = &sync.Mutex{}
-		d.trees.locks[id] = m
-	}
-	d.trees.mu.Unlock()
-	m.Lock()
-	return m.Unlock
-}
-
-// recordTree records the worktree the daemon just made at path, before any
-// tab or client can see it: only a linked worktree at
-// <repo>/.worktrees/<name> whose common dir is the git folder of the main
-// checkout <repo>.
-func (d *Daemon) recordTree(path string) error {
-	if d.o.Trees == "" {
-		return nil
-	}
-	t, err := pinned.Trust(path)
-	if err != nil {
-		return err
-	}
-	wts := filepath.Dir(t.Path)
-	repo := filepath.Dir(wts)
-	if filepath.Base(wts) != ".worktrees" || t.GitDir == t.CommonDir {
-		return fmt.Errorf("%s is not a linked worktree under .worktrees", t.Path)
-	}
-	m, err := pinned.Trust(repo)
-	if err != nil {
-		return err
-	}
-	if m.GitDir != m.CommonDir || m.GitDirID != t.CommonDirID || m.GitDir != t.CommonDir {
-		return fmt.Errorf("%s is not a worktree of the main checkout %s", t.Path, repo)
-	}
-	return d.treePut(treeRecord{Repo: repo, RepoID: m.ID, Name: filepath.Base(t.Path), Tree: t.ID, Admin: t.GitDir, AdminID: t.GitDirID, Common: t.CommonDir, CommonID: t.CommonDirID, State: treeOwned})
-}
 
 // isUnsupported reports whether err is pinned's "not on this OS".
 func isUnsupported(err error) bool {
@@ -300,9 +100,9 @@ func openExact(root *os.Root, name string) (*os.Root, error) {
 	return sub, nil
 }
 
-// openTrash opens the trash of r's repo through m, the main checkout's
+// openTrashDir opens the trash of r's repo through m, the main checkout's
 // handle, making it when make is set.
-func openTrash(m *os.Root, make bool) (*os.Root, error) {
+func openTrashDir(m *os.Root, make bool) (*os.Root, error) {
 	wts, err := openExact(m, ".worktrees")
 	if err != nil {
 		return nil, err
@@ -316,15 +116,53 @@ func openTrash(m *os.Root, make bool) (*os.Root, error) {
 	return openExact(wts, ".trash")
 }
 
+// openTrash opens rec's entry in the trash, through handles, and checks it
+// is the tree pitwall moved there.
+func openTrash(rec treeRecord) (*os.Root, error) {
+	m, _, err := mainRepo(rec)
+	if err != nil {
+		return nil, err
+	}
+	defer m.Close()
+	trash, err := openTrashDir(m, false)
+	if err != nil {
+		return nil, err
+	}
+	defer trash.Close()
+	tree, err := openExact(trash, rec.Trash)
+	if err != nil {
+		return nil, err
+	}
+	if id, err := pinned.RootID(tree); err != nil || id != rec.Tree {
+		tree.Close()
+		return nil, chatError{"conflict", filepath.Join(rec.trashDir(), rec.Trash) + " is not the tree pitwall moved"}
+	}
+	return tree, nil
+}
+
 func randomSuffix() string {
 	b := make([]byte, 4)
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
-// removeAt is a test hook: it runs at each removal step's start (3 to 7)
-// and, answering true, stops the removal there, as a daemon killed then
-// would.
+// The confirm's steps (worktrees.md#removeworktree), and the points the
+// test hook removeAt runs at.
+const (
+	stepLease      = 1 + iota // the checkout lease
+	stepLiveUsers             // live pane folders
+	stepMove                  // the rename into the trash, the commit point
+	stepAdmin                 // git's admin files for the moved tree
+	stepRecovery              // the recovery ref
+	stepBranch                // the branch, with removeBranch
+	stepTab                   // the tab closes
+	stepTrashed               // after step 7: the trashed record's save
+	stepPurgeAdmin            // a purge's move of the admin folder, after its first preserve
+)
+
+// removeAt is a test hook: it runs at the start of each step from
+// stepLiveUsers on and, answering true, stops the removal there, as a
+// daemon killed then would. At stepPurgeAdmin its answer is ignored.
 var removeAt func(step int) bool
 
 var errStopped = errors.New("stopped by a test")
@@ -529,6 +367,9 @@ func (d *Daemon) confirmRemove(ctx context.Context, req web.WorktreeRequest, t r
 		return nil, chatError{"conflict", fmt.Sprintf("%s has changes (%s): send force to move them to the trash with it", t.trust.Path, strings.Join(again.Changed, ", "))}
 	}
 	// 2. Live pane folders, Unix only (on Windows the rename refuses).
+	if stopAt(stepLiveUsers) {
+		return nil, errStopped
+	}
 	if runtime.GOOS != "windows" {
 		if users := d.liveUsers(t.trust.Path); len(users) > 0 {
 			return nil, chatError{"conflict", fmt.Sprintf("panes %v are in %s", users, t.trust.Path)}
@@ -546,7 +387,7 @@ func (d *Daemon) confirmRemove(ctx context.Context, req web.WorktreeRequest, t r
 	if err := d.treePut(rec); err != nil {
 		return nil, fmt.Errorf("record the removal: %w", err)
 	}
-	if stopAt(3) {
+	if stopAt(stepMove) {
 		return nil, errStopped
 	}
 	// 3. The rename, the commit point (README B9).
@@ -673,7 +514,7 @@ func moveToTrash(rec treeRecord) error {
 		return err
 	}
 	defer wts.Close()
-	trash, err := openTrash(m, true)
+	trash, err := openTrashDir(m, true)
 	if err != nil {
 		return err
 	}
@@ -711,10 +552,10 @@ func (d *Daemon) finishRemoval(ctx context.Context, rec treeRecord) (treeRecord,
 		n   int
 		run func() error
 	}{
-		{4, func() error { return d.writeAdmin(ctx, &rec, save) }},
-		{5, func() error { return keepRecovery(ctx, &rec, save) }},
-		{6, func() error { return deleteBranch(ctx, &rec) }},
-		{7, func() error { return d.closeRemovedTab(ctx, rec) }},
+		{stepAdmin, func() error { return d.writeAdmin(ctx, &rec, save) }},
+		{stepRecovery, func() error { return keepRecovery(ctx, &rec, save) }},
+		{stepBranch, func() error { return deleteBranch(ctx, &rec) }},
+		{stepTab, func() error { return d.closeRemovedTab(ctx, rec) }},
 	}
 	var warn string
 	for _, s := range steps {
@@ -725,6 +566,9 @@ func (d *Daemon) finishRemoval(ctx context.Context, rec treeRecord) (treeRecord,
 			warn = fmt.Sprintf("step %d: %v", s.n, err)
 			break
 		}
+	}
+	if warn == "" && stopAt(stepTrashed) {
+		return rec, errStopped.Error()
 	}
 	if warn == "" {
 		rec.State = treeTrashed
@@ -746,25 +590,12 @@ var commitRe = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 // and branch are saved in the record before HEAD is detached, so a restart
 // still knows which branch the tree was on.
 func (d *Daemon) writeAdmin(ctx context.Context, rec *treeRecord, save func() error) error {
-	m, _, err := mainRepo(*rec)
-	if err != nil {
-		return err
-	}
-	defer m.Close()
-	trash, err := openTrash(m, false)
-	if err != nil {
-		return err
-	}
-	defer trash.Close()
-	moved := filepath.Join(rec.trashDir(), rec.Trash)
-	tree, err := openExact(trash, rec.Trash)
+	tree, err := openTrash(*rec)
 	if err != nil {
 		return err
 	}
 	defer tree.Close()
-	if id, err := pinned.RootID(tree); err != nil || id != rec.Tree {
-		return chatError{"conflict", moved + " is not the tree pitwall moved"}
-	}
+	moved := filepath.Join(rec.trashDir(), rec.Trash)
 	if err := pinned.CheckGitDir(tree, pinned.Repo{Path: moved, GitDir: rec.Admin, GitDirID: rec.AdminID, CommonDir: rec.Common, CommonDirID: rec.CommonID}); err != nil {
 		return chatError{"conflict", "the moved tree's .git does not lead to its admin folder: " + err.Error()}
 	}
@@ -980,22 +811,34 @@ func (d *Daemon) recoverRemovals(ctx context.Context) {
 			log.Printf("worktree %s: removal not finished: a git command or a turn runs there", rec.Name)
 			continue
 		}
-		at := func(dir, name string) bool {
-			root, _, err := pinned.Open(filepath.Join(dir, name))
-			if err != nil {
-				return false
+		// at reports whether the tree is at dir/name; an error is no answer,
+		// so the record stays removing for the next start.
+		at := func(dir, name string) (bool, error) {
+			root, id, err := pinned.Open(filepath.Join(dir, name))
+			var pe *pinned.Error
+			if errors.As(err, &pe) && pe.Code() == "not-found" {
+				return false, nil
 			}
-			id, err := pinned.RootID(root)
+			if err != nil {
+				return false, err
+			}
 			root.Close()
-			return err == nil && id == rec.Tree
+			return id == rec.Tree, nil
 		}
-		var err error
+		inTrash, err := at(rec.trashDir(), rec.Trash)
+		atName := false
+		if err == nil && !inTrash {
+			atName, err = at(filepath.Join(rec.Repo, ".worktrees"), rec.Name)
+		}
 		switch {
-		case at(rec.trashDir(), rec.Trash):
+		case err != nil:
+			log.Printf("worktree %s: removal not finished: %v", rec.Name, err)
+			err = nil
+		case inTrash:
 			if _, warning := d.finishRemoval(ctx, rec); warning != "" {
 				log.Printf("worktree %s: %s", rec.Name, warning)
 			}
-		case at(filepath.Join(rec.Repo, ".worktrees"), rec.Name):
+		case atName:
 			rec.State, rec.treeRemoval = treeOwned, treeRemoval{}
 			err = d.treePut(rec)
 		default:
@@ -1005,286 +848,6 @@ func (d *Daemon) recoverRemovals(ctx context.Context) {
 		release()
 		if err != nil {
 			log.Printf("worktree %s: record: %v", rec.Name, err)
-		}
-	}
-}
-
-// sweepTrash purges each trashed tree trashFor after its removal: the
-// commits only it reaches made sure of, then its admin folder and its
-// bytes deleted through handles. Only recorded entries are touched; a
-// removedAt in the future (the clock went back) restarts at now. The ones
-// it keeps are measured, once a day.
-func (d *Daemon) sweepTrash(ctx context.Context, now time.Time) {
-	for _, rec := range d.treeRecords() {
-		if rec.State != treeTrashed && rec.State != treePurging {
-			continue
-		}
-		if rec.RemovedAt.After(now) {
-			rec.RemovedAt = now
-			d.treePut(rec)
-			continue
-		}
-		if rec.State == treeTrashed && now.Sub(rec.RemovedAt) < trashFor {
-			if now.Sub(rec.MeasuredAt) >= 24*time.Hour {
-				d.measure(rec, now)
-			}
-			continue
-		}
-		if err := d.purge(ctx, rec); err != nil {
-			if cur, ok := d.treeGet(rec.Tree); ok {
-				cur.Problem = err.Error()
-				d.treePut(cur)
-			}
-			log.Printf("worktree %s: purge incomplete: %v", rec.Name, err)
-		}
-	}
-}
-
-// maxMeasured bounds the entries the sweeper counts in one trash entry.
-const maxMeasured = 1_000_000
-
-// measure records the size of rec's trash entry, read through handles,
-// stopping at maxMeasured entries.
-func (d *Daemon) measure(rec treeRecord, now time.Time) {
-	m, _, err := mainRepo(rec)
-	if err != nil {
-		return
-	}
-	defer m.Close()
-	trash, err := openTrash(m, false)
-	if err != nil {
-		return
-	}
-	defer trash.Close()
-	tree, err := openExact(trash, rec.Trash)
-	if err != nil {
-		return
-	}
-	defer tree.Close()
-	var size int64
-	files := 0
-	fs.WalkDir(tree.FS(), ".", func(_ string, e fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if files++; files >= maxMeasured {
-			return fs.SkipAll
-		}
-		if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
-			size += fi.Size()
-		}
-		return nil
-	})
-	if cur, ok := d.treeGet(rec.Tree); ok && cur.State == treeTrashed {
-		cur.Size, cur.Files, cur.MeasuredAt = size, files, now
-		d.treePut(cur)
-	}
-}
-
-func (d *Daemon) purge(ctx context.Context, rec treeRecord) error {
-	save := func() error { return d.treePut(rec) }
-	// On every run, a purge retried included: something in the moved tree
-	// may have committed since the last.
-	if err := preserve(ctx, &rec, save); err != nil {
-		return err
-	}
-	if rec.State == treeTrashed {
-		rec.State, rec.Problem = treePurging, ""
-		if err := save(); err != nil {
-			return err
-		}
-	}
-	common, id, err := pinned.Open(rec.Common)
-	if err != nil {
-		return err
-	}
-	defer common.Close()
-	if id != rec.CommonID {
-		return errors.New(rec.Common + " is not the repo's git folder")
-	}
-	if wts, err := openExact(common, "worktrees"); err == nil {
-		// Once moved, no git in the tree finds its admin folder: what HEAD
-		// holds then is final, and is kept before the folder goes.
-		moved := func() error { return preserve(ctx, &rec, save) }
-		err = removeBound(wts, filepath.Base(rec.Admin), &rec.PurgeAdmin, rec.AdminID, save, moved)
-		wts.Close()
-		if err != nil && !errors.Is(err, errNotOurs) { // another worktree took the admin name: not this tree's
-			return err
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	m, _, err := mainRepo(rec)
-	if err != nil {
-		return err
-	}
-	defer m.Close()
-	trash, err := openTrash(m, false)
-	if errors.Is(err, fs.ErrNotExist) {
-		return d.treeDrop(rec.Tree)
-	}
-	if err != nil {
-		return err
-	}
-	defer trash.Close()
-	if err := removeBound(trash, rec.Trash, &rec.PurgeTrash, rec.Tree, save, nil); err != nil {
-		return err
-	}
-	return d.treeDrop(rec.Tree)
-}
-
-// preserve makes sure a recovery ref holds the commit the trashed tree's
-// HEAD is at, when no other ref reaches it.
-func preserve(ctx context.Context, rec *treeRecord, save func() error) error {
-	head, err := adminHead(ctx, *rec)
-	if err != nil {
-		return err
-	}
-	head = cmp.Or(head, rec.HeadNow, rec.Head)
-	if head == "" {
-		return nil
-	}
-	if c, err := refCommit(ctx, *rec, head); err != nil || c == "" {
-		return err // "": no such commit any more, so nothing to keep
-	}
-	m, mr, err := mainRepo(*rec)
-	if err != nil {
-		return err
-	}
-	unreached, err := gitstat.UnreachedPinned(ctx, m, mr, head, "")
-	m.Close()
-	if err != nil || len(unreached) == 0 {
-		return err
-	}
-	rec.KeepCommits, rec.HeadNow = true, head
-	return keepRecovery(ctx, rec, save)
-}
-
-// adminHead is the commit the trashed tree's admin HEAD is at now, ""
-// when its admin folder or HEAD is gone. Something in the moved tree may
-// have committed since the removal. A purge cut short may have moved the
-// folder to PurgeAdmin already, so that name is read first.
-func adminHead(ctx context.Context, rec treeRecord) (string, error) {
-	paths := []string{rec.Admin}
-	if rec.PurgeAdmin != "" {
-		paths = []string{filepath.Join(filepath.Dir(rec.Admin), rec.PurgeAdmin), rec.Admin}
-	}
-	for _, p := range paths {
-		admin, id, err := pinned.Open(p)
-		if err != nil {
-			var pe *pinned.Error
-			if errors.As(err, &pe) && pe.Code() == "not-found" {
-				continue
-			}
-			return "", err
-		}
-		var commit string
-		if id == rec.AdminID { // else another tree's: this one's is not here
-			commit, _, err = resolveHead(ctx, rec, admin)
-		}
-		admin.Close()
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			// a purge that stopped part way took HEAD
-		case err != nil || commit != "":
-			return commit, err
-		}
-	}
-	return "", nil
-}
-
-var errNotOurs = errors.New("not the folder pitwall moved")
-
-// removeBound deletes name in dir only once it is want: it first moves it,
-// with MoveAside, to a fresh name only pitwall knows, recorded in *gone
-// and saved before the move, so a purge cut short at any point finds it
-// again. Then it runs moved, when not nil, and empties that folder
-// through its own handle and removes it, which fails if anything was put
-// in its place with something in it.
-func removeBound(dir *os.Root, name string, gone *string, want pinned.ID, save, moved func() error) error {
-	f, err := dir.Open(".")
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if *gone == "" {
-		*gone = ".pitwall-purge-" + randomSuffix()
-		if err := save(); err != nil {
-			return err
-		}
-	}
-	id, err := pinned.IDAt(f, *gone)
-	switch {
-	case err == nil && id != want:
-		return fmt.Errorf("%s: %w", *gone, errNotOurs)
-	case err == nil: // moved by an earlier run
-	case !errors.Is(err, fs.ErrNotExist):
-		return err
-	default:
-		id, err := pinned.IDAt(f, name)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			return nil // removed by an earlier run
-		case err != nil:
-			return err
-		case id != want:
-			return fmt.Errorf("%s: %w", name, errNotOurs)
-		}
-		if err := pinned.MoveAside(f, name, f, *gone, want); err != nil {
-			return err
-		}
-	}
-	if moved != nil {
-		if err := moved(); err != nil {
-			return err
-		}
-	}
-	return removeIn(dir, f, *gone, want)
-}
-
-// removeIn deletes the folder name in dir, which must be want, by its
-// entries through its own handle, then the empty folder.
-func removeIn(dir *os.Root, f *os.File, name string, want pinned.ID) error {
-	sub, err := openExact(dir, name)
-	if err != nil {
-		return err
-	}
-	defer sub.Close()
-	if id, err := pinned.RootID(sub); err != nil || id != want {
-		return fmt.Errorf("%s: %w", name, errNotOurs)
-	}
-	top, err := sub.Open(".")
-	if err != nil {
-		return err
-	}
-	ents, err := top.ReadDir(-1)
-	top.Close()
-	if err != nil {
-		return err
-	}
-	for _, e := range ents {
-		if err := sub.RemoveAll(e.Name()); err != nil {
-			return err
-		}
-	}
-	// shortcut: Root.Remove would also take a file or an empty folder put
-	// at this private name after the check; no data can be in either.
-	if id, err := pinned.IDAt(f, name); err != nil || id != want {
-		return fmt.Errorf("%s: %w", name, errNotOurs)
-	}
-	return dir.Remove(name)
-}
-
-// trashLoop finishes interrupted removals and runs the sweeper, at start
-// and once a day.
-func (d *Daemon) trashLoop(ctx context.Context) {
-	for {
-		d.recoverRemovals(ctx)
-		d.sweepTrash(ctx, time.Now())
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(24 * time.Hour):
 		}
 	}
 }

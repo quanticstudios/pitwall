@@ -3,8 +3,10 @@ package gitstat
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,4 +83,203 @@ func TestReadTreeStatePinnedSameStat(t *testing.T) {
 	if want := []string{"a.txt", "sub"}; !slices.Equal(st.Changed, want) {
 		t.Fatalf("changed %q, want %q", st.Changed, want)
 	}
+}
+
+// TestReadTreeStatePinnedFileMode: with core.fileMode=false a file whose
+// executable bit alone changed is not listed, as git status says; with it
+// on, it is.
+func TestReadTreeStatePinnedFileMode(t *testing.T) {
+	// git reads 0x1 and 1k as true too.
+	for _, mode := range []string{"false", "true", "0x1", "1k"} {
+		t.Run(mode, func(t *testing.T) {
+			p := newProbes(t)
+			root := pinRepo(t, p, "")
+			a := filepath.Join(root, "a.sh")
+			os.WriteFile(a, []byte("echo a\n"), 0o644)
+			mustPlain(t, root, "add", "a.sh")
+			mustPlain(t, root, "commit", "-q", "-m", "a")
+			mustPlain(t, root, "config", "core.fileMode", mode)
+			os.Chmod(a, 0o755)
+			top, r := pinnedRepo(t, root)
+			st, err := ReadTreeStatePinned(context.Background(), top, r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := mode != "false"; slices.Contains(st.Changed, "a.sh") != want {
+				t.Fatalf("changed %q with core.fileMode=%s", st.Changed, mode)
+			}
+		})
+	}
+}
+
+// TestReadTreeStatePinnedEOL: a touched file checked out with CRLF that
+// git stores with LF, by an eol attribute or by core.autocrlf, is not
+// listed; a file git does not convert whose LFs became CRLFs is, and so is
+// one a filter would convert, which pitwall does not run (README B7).
+func TestReadTreeStatePinnedEOL(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	for name, text := range map[string]string{
+		".gitattributes": "attr.txt text eol=crlf\nplain.txt -text\nfilt.txt filter=probe text eol=crlf\n",
+		"attr.txt":       "one\ntwo\n", "auto.txt": "one\ntwo\n", "plain.txt": "one\ntwo\n", "filt.txt": "one\ntwo\n",
+	} {
+		os.WriteFile(filepath.Join(root, name), []byte(text), 0o644)
+	}
+	mustPlain(t, root, "add", ".")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	mustPlain(t, root, "config", "core.autocrlf", "true")
+	feat := filepath.Join(root, ".worktrees", "feat")
+	mustPlain(t, root, "worktree", "add", "-q", "-b", "feat", feat)
+	later := time.Now().Add(time.Hour)
+	for _, name := range []string{"attr.txt", "auto.txt", "filt.txt"} {
+		b, _ := os.ReadFile(filepath.Join(feat, name))
+		if string(b) != "one\r\ntwo\r\n" {
+			t.Fatalf("%s checked out as %q", name, b)
+		}
+		os.Chtimes(filepath.Join(feat, name), later, later)
+	}
+	os.WriteFile(filepath.Join(feat, "plain.txt"), []byte("one\r\ntwo\r\n"), 0o644)
+	top, r := pinnedRepo(t, feat)
+	st, err := ReadTreeStatePinned(context.Background(), top, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"filt.txt", "plain.txt"}; !slices.Equal(st.Changed, want) {
+		t.Fatalf("changed %q, want %q", st.Changed, want)
+	}
+	if ran := p.ran(); len(ran) > 0 {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+// TestReadTreeStatePinnedLiteralSet: check-attr prints text=set and
+// crlf=set as it prints bare text and crlf, but git converts no line ends
+// for the string set, so with core.autocrlf off LFs made CRLFs are a
+// change, as git status says.
+func TestReadTreeStatePinnedLiteralSet(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	for name, text := range map[string]string{
+		".gitattributes": "text.txt text=set\ncrlf.txt crlf=set\n",
+		"text.txt":       "one\ntwo\n", "crlf.txt": "one\ntwo\n",
+	} {
+		os.WriteFile(filepath.Join(root, name), []byte(text), 0o644)
+	}
+	mustPlain(t, root, "add", ".")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	for _, name := range []string{"text.txt", "crlf.txt"} {
+		os.WriteFile(filepath.Join(root, name), []byte("one\r\ntwo\r\n"), 0o644)
+	}
+	want := []string{"crlf.txt", "text.txt"}
+	if got := porcelainNames(t, root); !slices.Equal(got, want) {
+		t.Fatalf("git status lists %q, want %q", got, want)
+	}
+	top, r := pinnedRepo(t, root)
+	st, err := ReadTreeStatePinned(context.Background(), top, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(st.Changed, want) {
+		t.Fatalf("changed %q, want %q", st.Changed, want)
+	}
+}
+
+// TestReadTreeStatePinnedFilterNames: filter= picks the driver named "",
+// and check-attr prints a driver named unspecified as no filter at all,
+// so a file under either, whose bytes differ only in line ends, counts as
+// changed: pitwall runs no driver to know.
+func TestReadTreeStatePinnedFilterNames(t *testing.T) {
+	p := newProbes(t)
+	root := pinRepo(t, p, "")
+	for name, text := range map[string]string{
+		".gitattributes": "empty.txt filter= text eol=crlf\nplain.txt text eol=crlf\n",
+		"empty.txt":      "one\ntwo\n", "plain.txt": "one\ntwo\n",
+	} {
+		os.WriteFile(filepath.Join(root, name), []byte(text), 0o644)
+	}
+	mustPlain(t, root, "add", ".")
+	mustPlain(t, root, "commit", "-q", "-m", "files")
+	for _, name := range []string{"empty.txt", "plain.txt"} {
+		os.WriteFile(filepath.Join(root, name), []byte("one\r\ntwo\r\n"), 0o644)
+	}
+	read := func() []string {
+		top, r := pinnedRepo(t, root)
+		st, err := ReadTreeStatePinned(context.Background(), top, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Changed
+	}
+	if got, want := read(), []string{"empty.txt"}; !slices.Equal(got, want) {
+		t.Fatalf("changed %q, want %q", got, want)
+	}
+	mustPlain(t, root, "config", "filter.unspecified.clean", p.script("clean"))
+	if got, want := read(), []string{"empty.txt", "plain.txt"}; !slices.Equal(got, want) {
+		t.Fatalf("with a driver named unspecified, changed %q, want %q", got, want)
+	}
+	if ran := p.ran(); len(ran) > 0 {
+		t.Fatalf("ran %v", ran)
+	}
+}
+
+// TestReadSmallSameFile: the second read refuses a path that no longer is
+// the file the first one looked at: a link to an unchanged copy, or a link
+// to the very file moved aside.
+func TestReadSmallSameFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("one\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("a.txt")
+	write("copy.txt")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	fi, err := root.Lstat("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := readSmall(root, "a.txt", fi); err != nil || string(b) != "one\n" {
+		t.Fatalf("the same file: %q, %v", b, err)
+	}
+	os.Remove(filepath.Join(dir, "a.txt"))
+	if err := os.Symlink("copy.txt", filepath.Join(dir, "a.txt")); err != nil {
+		t.Skip(err)
+	}
+	if _, err := readSmall(root, "a.txt", fi); err == nil {
+		t.Fatal("read a link to a copy as the file")
+	}
+	os.Remove(filepath.Join(dir, "a.txt"))
+	write("a.txt")
+	if fi, err = root.Lstat("a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	os.Rename(filepath.Join(dir, "a.txt"), filepath.Join(dir, "aside.txt"))
+	os.Symlink("aside.txt", filepath.Join(dir, "a.txt"))
+	if _, err := readSmall(root, "a.txt", fi); err == nil {
+		t.Fatal("read a link to the moved file as the file")
+	}
+}
+
+// porcelainNames are the paths git status --porcelain lists in dir.
+func porcelainNames(t *testing.T, dir string) []string {
+	t.Helper()
+	cmd := exec.Command("git", "status", "--porcelain", "-z")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for rec := range strings.SplitSeq(string(out), "\x00") {
+		if len(rec) > 3 {
+			names = append(names, rec[3:])
+		}
+	}
+	slices.Sort(names)
+	return names
 }

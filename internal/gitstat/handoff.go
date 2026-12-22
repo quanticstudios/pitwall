@@ -376,11 +376,22 @@ func (x *exporter) base(branchRef string) (string, error) {
 // readConfig reads core.autocrlf, core.filemode and core.symlinks, as git
 // add would see them.
 func (x *exporter) readConfig() error {
-	x.autocrlf, x.filemode, x.symlinks = "false", true, true
-	out, err := x.outBytes(nil, nil, "config", "-z", "--get-regexp", `^core\.(autocrlf|filemode|symlinks)$`)
+	out, err := x.outBytes(nil, nil, coreConfigArgs...)
 	if err != nil && exitCode(err) != 1 {
 		return err
 	}
+	x.autocrlf, x.filemode, x.symlinks = parseCoreConfig(out)
+	return nil
+}
+
+// coreConfigArgs reads the keys parseCoreConfig takes, each bool as git
+// parses it (0x1 and 1k are true), printed as true or false.
+var coreConfigArgs = []string{"config", "-z", "--type=bool-or-str", "--get-regexp", `^core\.(autocrlf|filemode|symlinks)$`}
+
+// parseCoreConfig reads the output of coreConfigArgs: autocrlf as false,
+// input or true, and git's defaults for the keys not set.
+func parseCoreConfig(out []byte) (autocrlf string, filemode, symlinks bool) {
+	autocrlf, filemode, symlinks = "false", true, true
 	for _, kv := range bytes.Split(out, []byte{0}) {
 		if len(kv) == 0 {
 			continue
@@ -392,28 +403,17 @@ func (x *exporter) readConfig() error {
 		value = strings.ToLower(value)
 		switch key {
 		case "core.autocrlf":
-			x.autocrlf = "false"
-			if value == "input" {
-				x.autocrlf = "input"
-			} else if gitBool(value) {
-				x.autocrlf = "true"
+			autocrlf = "false"
+			if value == "input" || value == "true" {
+				autocrlf = value
 			}
 		case "core.filemode":
-			x.filemode = gitBool(value)
+			filemode = value != "false" // a value git takes for no bool counts as on, so an exec-bit change still shows
 		case "core.symlinks":
-			x.symlinks = gitBool(value)
+			symlinks = value == "true"
 		}
 	}
-	return nil
-}
-
-func gitBool(v string) bool {
-	switch v {
-	case "true", "yes", "on":
-		return true
-	}
-	n, err := strconv.Atoi(v)
-	return err == nil && n != 0
+	return autocrlf, filemode, symlinks
 }
 
 // headTree is HEAD's entries by path, its gitlinks listed in h.
