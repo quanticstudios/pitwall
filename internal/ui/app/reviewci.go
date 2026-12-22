@@ -226,11 +226,7 @@ func (u *ui) sendCI(st *model.State, pr int, anns []forge.Annotation, now time.T
 		r.status = "The tab has no agent to send to"
 		return
 	}
-	text := forge.AnnotationsPrompt(pr, anns)
-	if ws.Lane.Local {
-		text = forge.ForLocal(text)
-	}
-	r.enqueue(p.ID, text, nil)
+	r.enqueue(p.ID, forge.ForLocal(forge.AnnotationsPrompt(pr, anns), ws.Lane.Local), nil)
 	r.status = "Queued until " + agentName(p) + " waits for input"
 	u.deliver(st, now)
 }

@@ -813,7 +813,11 @@ func (h chatHub) Prompt(ctx context.Context, ws, what string) (string, error) {
 		act = "send_failures"
 	}
 	text, err := forge.SendPrompt(ctx, dir, pr.Number, act, h.d.o.Failures, h.d.o.Reviews)
-	return text, forgeError(err)
+	h.d.mu.Lock()
+	w := h.d.workspace(ws)
+	local := w != nil && w.Lane.Local
+	h.d.mu.Unlock()
+	return forge.ForLocal(text, local), forgeError(err)
 }
 
 // forgeError is a failed gh call as the web answers it: code forge, with

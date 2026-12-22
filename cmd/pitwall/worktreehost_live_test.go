@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
+	"github.com/quanticstudios/pitwall/internal/control"
 	"github.com/quanticstudios/pitwall/internal/daemon"
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -258,6 +259,28 @@ host = "box"
 	}
 	if !strings.Contains(warned.String(), "pitwall: box: no claude login in "+configDir) {
 		t.Errorf("no login warning: %q", warned.String())
+	}
+
+	// A local-only row of the plan here reaches its worker on box, in the
+	// flag and in the command this machine prepared.
+	var planned bytes.Buffer
+	if err := fleetCommand([]string{"set"}, strings.NewReader(`[{"ticket":"T-1","local":true},{"ticket":"T-2"}]`), &planned); err != nil {
+		t.Fatal(err)
+	}
+	for ticket, local := range map[string]bool{"T-1": true, "T-2": false} {
+		if code, _, errOut := worktreeOutput("new", ticket, "--lane", "small", "--repo", "box/app", "--ticket", ticket, "--", "Fix it."); code != 0 {
+			t.Fatalf("%s: %d %q", ticket, code, errOut)
+		}
+		bs = box()
+		i := slices.IndexFunc(bs.Workspaces, func(w model.Workspace) bool { return w.Name == ticket })
+		if i < 0 {
+			t.Fatalf("no %s on box", ticket)
+		}
+		w := bs.Workspaces[i]
+		cmd := bs.Panes[slices.IndexFunc(bs.Panes, func(p model.Pane) bool { return p.WorkspaceID == w.ID })].Cmd
+		if w.Lane.Local != local || strings.Contains(strings.Join(cmd, " "), control.LocalLine) != local {
+			t.Errorf("%s on box: local %v, command %q; want local %v", ticket, w.Lane.Local, cmd, local)
+		}
 	}
 
 	// A person's shell has a session but no parent tab on either machine.

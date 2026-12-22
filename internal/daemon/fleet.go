@@ -263,10 +263,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 	if d.o.Failures != nil && !e.asked {
 		cctx, cancel := context.WithTimeout(ctx, autoSendTimeout)
 		if checks, err := d.o.Failures(cctx, e.dir); err == nil && len(checks) > 0 {
-			failures = forge.FailuresPrompt(e.pr.Number, checks)
-			if local {
-				failures = forge.ForLocal(failures)
-			}
+			failures = forge.ForLocal(forge.FailuresPrompt(e.pr.Number, checks), local)
 		}
 		cancel()
 	}

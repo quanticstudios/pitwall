@@ -130,6 +130,36 @@ func TestTriageGroupsOrder(t *testing.T) {
 	}
 }
 
+// TestLocalLaneCard: the card of a local-only lane promises no pull request,
+// until someone opened one for its branch.
+func TestLocalLaneCard(t *testing.T) {
+	l := &graph.Lane{Stage: graph.StageWorking, State: model.LaneDone}
+	if got := StateText(l); got != "Working" {
+		t.Errorf("a done lane that still owes a pull request reads %q", got)
+	}
+	l.Local = true
+	if got := StateText(l); got != "Done" {
+		t.Errorf("a done local-only lane reads %q", got)
+	}
+	l.State = model.LaneWorking
+	if got := StateText(l); got != "Working" {
+		t.Errorf("a working local-only lane reads %q", got)
+	}
+	for _, tc := range []struct {
+		ring *graph.Ring
+		want string
+	}{
+		{nil, "Local only, stays on its branch"},
+		{&graph.Ring{}, "Local only, stays on its branch"},
+		{&graph.Ring{PR: 7}, "PR #7 into main"},
+	} {
+		l.Ring = tc.ring
+		if got := Lands(l, "main"); got != tc.want {
+			t.Errorf("Lands with ring %+v = %q, want %q", tc.ring, got, tc.want)
+		}
+	}
+}
+
 func TestStateLines(t *testing.T) {
 	f := fakeTriage(shotNow)
 	done, _ := findLane(f.Graph, "w09")

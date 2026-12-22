@@ -141,7 +141,7 @@ func TestLocalOnlyTask(t *testing.T) {
 
 	set(model.FleetTask{ID: "T-4", Local: true})
 	err := d.newWorkspace(t.Context(), proto.NewWorkspace{Root: repo, ParentPane: "po", ParentTab: "orch", Task: "T-4", Name: "T-4", Cmd: []string{"claude", "Build it."}})
-	if err == nil || !strings.Contains(err.Error(), "--as or --lane") {
+	if err == nil || !strings.Contains(err.Error(), "needs a named agent or a lane") {
 		t.Errorf("a raw command for a local task: %v, want a refusal", err)
 	}
 }

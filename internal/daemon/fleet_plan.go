@@ -234,10 +234,11 @@ func (d *Daemon) fleetTaskStart(m *proto.NewWorkspace) (replay bool, err error) 
 		}
 	}
 	p := d.st.Fleet[m.ParentTab]
-	if t := p.Task(m.Task); t != nil {
+	t := p.Task(m.Task)
+	if t != nil {
 		m.Local = m.Local || t.Local
 	}
-	if t := p.Task(m.Task); t != nil && t.Workspace != "" {
+	if t != nil && t.Workspace != "" {
 		open := d.workspace(t.Workspace) != nil
 		if !open && d.recordedTabStart(t.Workspace) {
 			return false, control.ClosedFleetTask(m.Task)

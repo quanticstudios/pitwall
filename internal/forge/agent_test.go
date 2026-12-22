@@ -132,6 +132,27 @@ func TestFailuresPrompt(t *testing.T) {
 	}
 }
 
+// TestForLocal: a local-only worker's message ends without an order to push
+// and still fits MaxPrompt; any other text stays as it is.
+func TestForLocal(t *testing.T) {
+	log := strings.Repeat("x\n", MaxPrompt)
+	for _, name := range []string{"a", strings.Repeat("n", MaxPrompt)} { // the logs' budget, then the hard cap
+		prompt := FailuresPrompt(9, []FailedCheck{{Name: name, Log: log}})
+		got := ForLocal(prompt, true)
+		if len(got) > MaxPrompt || strings.Contains(got, "and push") || !strings.HasSuffix(got, "Don't push: this task is local-only.") {
+			t.Errorf("%d bytes, ends %q", len(got), got[len(got)-100:])
+		}
+		if ForLocal(prompt, false) != prompt {
+			t.Error("a worker that pushes got another prompt")
+		}
+	}
+	for _, other := range []string{"", "a note"} {
+		if got := ForLocal(other, true); got != other {
+			t.Errorf("ForLocal(%q) = %q", other, got)
+		}
+	}
+}
+
 // TestReviews keeps unresolved threads, an outdated one at its old line,
 // and only the reviews requesting changes that say something.
 func TestReviews(t *testing.T) {

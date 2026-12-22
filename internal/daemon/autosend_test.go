@@ -207,8 +207,6 @@ func TestAutoSendReviews(t *testing.T) {
 	}
 }
 
-// A failed/empty fetch and a stale GitHub answer do not consume a send.
-// An overlapping request cannot start a second fetch.
 // TestAutoSendLocal: failures on a pull request someone else opened reach a
 // local-only worker without leaving it told to push.
 func TestAutoSendLocal(t *testing.T) {
@@ -233,6 +231,8 @@ func TestAutoSendLocal(t *testing.T) {
 	}
 }
 
+// A failed/empty fetch and a stale GitHub answer do not consume a send.
+// An overlapping request cannot start a second fetch.
 func TestAutoSendRetryAndBusy(t *testing.T) {
 	for _, mode := range []string{"error", "empty", "head moved", "poll error", "busy"} {
 		t.Run(mode, func(t *testing.T) {

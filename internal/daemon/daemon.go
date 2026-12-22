@@ -1929,7 +1929,7 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 		}
 	}
 	if m.Local && m.Agent == "" && m.Lane == "" && len(m.Cmd) > 0 {
-		return errors.New("a local-only worker starts with --as or --lane, so pitwall can write its prompt")
+		return errors.New("a local-only worker needs a named agent or a lane, so pitwall can write its prompt")
 	}
 	unlock, err := d.lockTabStart(ctx, m.ID)
 	if err != nil {
