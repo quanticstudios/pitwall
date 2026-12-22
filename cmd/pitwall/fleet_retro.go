@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -89,7 +88,7 @@ type retroWorker struct {
 	RedCI          int    `json:"red_ci_commits"`
 	RedCIMore      bool   `json:"red_ci_more"` // checks failed on a commit pitwall could not name too
 	Respawns       int    `json:"respawns"`
-	ReviewRounds   *int   `json:"review_rounds"`    // null when pitwall recorded none
+	ReviewRounds   int    `json:"review_rounds"`
 	FirstPRSeconds *int64 `json:"first_pr_seconds"` // null when unknown
 	Report         string `json:"report"`
 	ReportGone     string `json:"report_gone,omitempty"` // why there is no report
@@ -149,7 +148,7 @@ func collectRetro(st model.State, owner string, since time.Time, events []timelo
 			}
 		}
 		w.PR, w.Result = pr.Number, retroResult(plan, t, out, pr)
-		w.RedCI, w.RedCIMore, w.Respawns, w.ReviewRounds = len(out.FailingHeads), out.UnknownCI, out.Respawns, reviewRounds(out)
+		w.RedCI, w.RedCIMore, w.Respawns, w.ReviewRounds = len(out.FailingHeads), out.UnknownCI, out.Respawns, out.Fixes
 		if !out.Started.IsZero() && out.FirstPR.After(out.Started) {
 			s := int64(out.FirstPR.Sub(out.Started) / time.Second)
 			w.FirstPRSeconds = &s
@@ -184,18 +183,6 @@ func retroResult(plan model.FleetPlan, t model.FleetTask, out model.FleetOutcome
 		return string(model.PROpen)
 	}
 	return "none"
-}
-
-// reviewRounds is how many review rounds out records, nil when this build's
-// FleetOutcome has no field for them.
-func reviewRounds(out any) *int {
-	// shortcut: reads Fixes by name because ENG-4024 adds it, use the field once both are on main.
-	f := reflect.ValueOf(out).FieldByName("Fixes")
-	if !f.IsValid() || !f.CanInt() {
-		return nil
-	}
-	n := int(f.Int())
-	return &n
 }
 
 // retroText is text another program wrote, safe to print and send: no
@@ -588,10 +575,6 @@ func printRetroFacts(out io.Writer, r retroReport) {
 		if w.FirstPRSeconds != nil {
 			first = (time.Duration(*w.FirstPRSeconds) * time.Second).String()
 		}
-		rounds := "not recorded"
-		if w.ReviewRounds != nil {
-			rounds = strconv.Itoa(*w.ReviewRounds)
-		}
 		red := strconv.Itoa(w.RedCI)
 		if w.RedCIMore {
 			red = "at least " + strconv.Itoa(max(1, w.RedCI))
@@ -599,7 +582,7 @@ func printRetroFacts(out io.Writer, r retroReport) {
 		fmt.Fprintf(out, "\n%s\n", strings.TrimSpace(w.Ticket+"  "+w.Title))
 		fmt.Fprintf(out, "  role %s, model %s, preset %s, tab %s\n", cmp.Or(w.Role, "none"), cmp.Or(w.Model, "unknown"), cmp.Or(w.Preset, "none"), w.Tab)
 		fmt.Fprintf(out, "  %s; first pull request after: %s\n", result, first)
-		fmt.Fprintf(out, "  red CI commits: %s; respawns: %d; review rounds: %s\n", red, w.Respawns, rounds)
+		fmt.Fprintf(out, "  red CI commits: %s; respawns: %d; review rounds: %d\n", red, w.Respawns, w.ReviewRounds)
 		if w.ReportGone != "" {
 			fmt.Fprintf(out, "  report gone: %s\n", w.ReportGone)
 			continue

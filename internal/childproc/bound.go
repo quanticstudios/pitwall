@@ -23,3 +23,9 @@ func Bound(cmd *exec.Cmd) {
 func Start(cmd *exec.Cmd) (release func(), err error) {
 	return start(cmd)
 }
+
+// StopRest kills what cmd left running in its group (its job on Windows)
+// once cmd itself has ended, which its Cancel refuses to do on Unix. Call
+// it after Wait and before Start's release. A descendant that made a
+// session or group of its own escapes it on Unix.
+func StopRest(cmd *exec.Cmd) { stopRest(cmd) }

@@ -23,7 +23,8 @@ const fleetUsage = `usage:
   pitwall fleet set [--session <name>] [--tab <tab>] [<file>|-]
                           add or update tasks from a fleet map on stdin or in a file
   pitwall fleet ls [--session <name>] [--json]
-                          list the session's fleet plans and selected orchestrator
+                          list the session's fleet plans, selected orchestrator
+                          and workers whose branches change the same files
   pitwall fleet choose [--session <name>] <tab>|all
                           select an orchestrator, or show all in the session
   pitwall fleet cast [--session <name>] [--tab <tab>] (<agent>=<model>... | --clear)
@@ -32,6 +33,10 @@ const fleetUsage = `usage:
                           drop a plan without closing its workers
   pitwall fleet ask [--session <name>] <worker>
                           ask a worker for its status (tab address, @pane or ticket)
+  pitwall fleet fix [--session <name>] <worker> --review <file>|- [--rejected <text>]...
+                    [--preset <name>] [--force]
+                          start a fresh agent on a worker's branch with a review, also
+                          after its tab closed; --force replaces one that is mid-turn
   pitwall fleet notes [ls] [--json]
                           list this repository's notes, which every fleet worker's first prompt carries
   pitwall fleet notes add "<text>" | rm <number> | clear
@@ -67,6 +72,9 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	}
 	if command == "retro" {
 		return fleetRetro(args[1:], out)
+	}
+	if command == "fix" {
+		return fleetFix(args[1:], in, out)
 	}
 	flags := flag.NewFlagSet("fleet "+command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -191,6 +199,9 @@ func fleetCommand(args []string, in io.Reader, out io.Writer) error {
 	defer client.Close()
 	data, err := client.call(req, 30*time.Second)
 	if err != nil || command != "ls" {
+		return err
+	}
+	if data["overlaps"], err = fleetOverlaps(data); err != nil {
 		return err
 	}
 	if jsonOut {
@@ -321,8 +332,10 @@ func printFleet(out io.Writer, data map[string]any) error {
 		return err
 	}
 	if len(plans) == 0 {
-		_, err := fmt.Fprintln(out, "No fleet plans.")
-		return err
+		if _, err := fmt.Fprintln(out, "No fleet plans."); err != nil {
+			return err
+		}
+		return printOverlaps(out, data["overlaps"])
 	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	for _, id := range slices.Sorted(maps.Keys(plans)) {
@@ -362,5 +375,8 @@ func printFleet(out io.Writer, data map[string]any) error {
 			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, t.Stack, t.Branch, t.Onto, t.Lane, t.Driver, tab, strings.Join(waits, ", "), t.Title)
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	return printOverlaps(out, data["overlaps"])
 }

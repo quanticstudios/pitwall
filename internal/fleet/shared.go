@@ -239,6 +239,11 @@ func NotesFor(dir, commonDir string) string {
 // another machine can.
 func HasNotes(brief string) bool { return strings.Contains(brief, notesIntro) }
 
+var notesBlock = regexp.MustCompile(regexp.QuoteMeta(notesIntro) + `\n(?:- .*(?:\n|$))*\n?|` + regexp.QuoteMeta(NotesPointer))
+
+// WithoutNotes is a worker's prompt without its NotesBlock or NotesPointer.
+func WithoutNotes(prompt string) string { return notesBlock.ReplaceAllLiteralString(prompt, "") }
+
 // leadingSkills are the /skill words a brief starts with.
 var leadingSkills = regexp.MustCompile(`^\s*(?:/[A-Za-z0-9][A-Za-z0-9_.:-]*(?:\s+|$))+`)
 

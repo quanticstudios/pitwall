@@ -957,7 +957,9 @@ review view on it. The first time two tabs share a file while one of them has an
 "billing and acme-api both edit src/server/router.ts"; it comes back only for
 a new file or a new conflict. pitwall checks when it refreshes the branch
 stats, at most every 30 seconds, and only while tabs sit on two or more
-branches. Set `conflict_radar = false` under `[git]` to turn it off.
+branches. Set `conflict_radar = false` under `[git]` to turn it off. In
+[Fleet mode](#fleet-mode), an orchestrator also hears of conflicts between
+its workers before any pull request opens.
 
 A soft green broadcast mark under a tab's agent icon means you can drive
 that agent from another device: Claude Code with `/remote-control` on.
@@ -2979,6 +2981,28 @@ the old one keeps running and the parent tab gets the line instead. `off`
 turns escalation and its two-send limit off, so a worker gets every
 failing commit's checks as any tab does.
 
+When two workers of one orchestrator have commits that would conflict on
+merge, the orchestrator's agent gets a line from pitwall once its turn ends:
+
+```text
+pitwall: worker #4.1 fix-login (FEAT-12) and worker #5.1 logout (FEAT-13) would conflict in internal/proto/proto.go. Stack one branch on the other, or rebase the upper one if they are stacked already, or give one worker the file.
+```
+
+It needs no pull request. A worker belongs to the tab whose plan holds its
+task, else to the tab that started it. When a worker's pull request, or its
+task in the plan, has the other's branch as its base, the line says which
+branch to rebase instead. Each pair and file is told once per pair of tabs,
+a daemon restart included: two workers that move to new branches and
+conflict in the same file again send nothing. One check that finds several
+conflicts sends one line. Sharing a file that merges cleanly sends nothing, nor does
+uncommitted work, which can still change, or a worker whose pull request
+merged, or two workers of one [race](#races). `conflict_exclude` lists path globs to leave out, for files nearly
+every branch changes; it is `["CHANGELOG.md"]` until you set it.
+`pitwall fleet ls` lists every overlap between workers, uncommitted ones and
+excluded files included. The line needs fleet mode, and `conflict_radar =
+false` under `[git]` turns it off. An orchestrator in a chat, or on another
+machine than its workers, gets no line.
+
 When a worker starts, pitwall records the preset it picked and why, and
 the presets auto routing skipped, each with its reason. Routing happens
 only at launch: pitwall never switches a running worker's preset because
@@ -3094,8 +3118,9 @@ names a host. Otherwise, as for a start sent to another host or an unknown
 ticket, the ticket is only recorded on the tab, and the map shows it
 there. Starting a task again returns its open worker tab. Once that tab
 closes, or when the task points at a missing tab with no recorded start,
-starting the task again is refused: remove the task and add it again to
-start another worker. The removal must leave a valid plan, so change other
+starting the task again is refused: run a [fix round](#fix-rounds) to go
+on with its branch, or remove the task and add it again to start another
+worker. The removal must leave a valid plan, so change other
 tasks' waits on it in the same `fleetSet` patch.
 
 `waits_for` names tasks by ticket, each a string or an object such as
@@ -3115,6 +3140,151 @@ else by branch, in the orchestrator's repository. Closing the orchestrator
 stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
 worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
+
+#### Fix rounds
+
+When a review sends work back, `pitwall fleet fix` starts a fresh agent on
+the worker's branch instead of filling the old agent's context further:
+
+```sh
+pitwall fleet fix FEAT-12 --review review.md --rejected "Keep the redirect target in a cookie"
+```
+
+The worker is a tab address, `@pane` or ticket. Its tab may have closed, as
+finished workers do after `close_done_workers`. pitwall then opens the tab
+again in its worktree, which must still exist and be on the worker's branch.
+pitwall keeps the newest 200 closed tabs, for 30 days; past that the
+command says so and names the worktree when it finds it. The new agent gets
+the worker's preset, role, skills, guard and account profile, and
+`--preset` picks another preset. Another agent split beside the worker is
+left alone. In a chain of [stages](#stages) the round goes to the last stage
+that wrote code, and the stages after it run again. `--review -` reads the
+review from stdin.
+
+The new agent's first prompt has the contract and the role's brief, and then:
+
+1. the original task
+2. the previous agent's last report, from the reply `pitwall read` keeps or
+   from the stored Claude Code or Codex session
+3. the review
+4. the branch's diff stat
+5. the rejected approaches, a line each
+6. what to do: fix the findings, say which ones it rejects and why, then
+   commit, or commit and push when no later stage follows
+
+pitwall cuts the task to 24 KiB, the report to 12, the review to 32, the
+diff stat to 6 and the rejected approaches to 8, and marks each cut. On
+Windows, where a command line holds about 32,000 characters, it cuts them
+further until the prompt fits. When it has no text for a part, the prompt
+says so. It has no original task for a worker that got its task by a
+message, or whose agent was already replaced before this command existed.
+
+`--rejected` takes one approach and repeats. pitwall keeps them with the
+task, and with the worker's tab once no plan has the task, so later rounds
+list them without passing them again. Each round
+restarts the lane's timebox and counts as a review round, apart from the
+respawns for failed CI. The new agent gets its own two sends of failed
+checks, and a task still escalates once.
+
+A worker that is mid-turn, waits on you or has a background task running is
+refused unless you pass `--force`. One waiting for a sign-off, or between
+two stages, is always refused. If the new agent cannot start, the old one
+keeps running, or its tab stays closed, and the command exits 1 with the
+reason. Only the tab that owns the worker may run a round, or your own
+shell: a pane without an agent, in a tab no other tab started. pitwall goes
+by `$PITWALL_PANE`, so a command run without it counts as your shell. A
+worker started without a preset needs `--preset`, and a worker on another
+host needs the command run there.
+
+#### Races
+
+When a command can measure a problem and there are several ways to attack
+it, race them: each worker takes one direction from the same commit, and
+the check's numbers pick the winner.
+
+```sh
+pitwall race start parse-speed --check "sh bench/parse.sh" --lower -- \
+  "Make the markdown parser faster. All tests must still pass." \
+  "Cache the inline parse per block." \
+  "Replace the regular expressions with a hand-written scanner."
+pitwall race score parse-speed      # when every worker has committed
+pitwall race ls
+```
+
+Don't race without a number. When the result is a matter of taste, when
+the task has one obvious approach, or when the number is only part of what
+you want, start one worker instead: a race costs two to four times as much
+and answers only what its check asks. Put what must not break in the check
+itself, such as `go test ./... >&2 && sh bench/parse.sh`, because a nonzero
+exit disqualifies a branch.
+
+`start` resolves `--from`, or the default branch, to one commit and starts
+two to four workers from it on `<name>-1`, `<name>-2` and so on. Each one
+starts as `pitwall worktree new --as` starts it, so the cast, the contract,
+the role's skills and the guard apply. The role is `engineer` unless `--as`
+names another, and `--preset` runs the engineer on a preset you name. Each
+brief has your shared text, that worker's direction, the check, which way
+is better, and the rule not to edit the check or what it measures. It also
+tells the worker not to push, and to end with `READY TO SCORE` instead of
+`DONE`, because `DONE` would hand its tab to the role's next
+[stage](#stages). Wait for the workers with
+`pitwall wait --children --until idle`.
+
+**The score.** The check runs with `sh` at the top of the worktree. Its
+score is the last line of its stdout that is a number and nothing else,
+such as `1532`, `0.84` or `1.2e6`. `12 ms` and `NaN` don't count, and
+stderr is ignored. pitwall records the command at the start and always runs
+that copy. It compares each branch with the base commit and flags a branch
+that changed a file the command names, also through `$PWD/` or another
+folder only the shell knows. It can't see files that `make`,
+`npm` or a script reads, so name the script that measures.
+
+**The runs.** `score` runs one check at a time, the base first in every
+round: base, 1, 2, base, 1, 2. A machine that slows down then slows them
+all. The base runs in a temporary worktree under `.worktrees`, which
+pitwall removes afterwards, also after an error or Ctrl+C. It is a plain
+checkout without your `[worktrees]` setup or copied files, so let the check
+install or build what it needs. Each branch runs in its own worktree at its
+last commit, and `score` refuses to start while one has uncommitted files,
+including files a check left behind that git doesn't ignore. A branch that
+gets a commit or an edit while it is scored is disqualified. Each run gets
+10 minutes; `--timeout` changes that. When a run ends, pitwall kills what
+the check left running, so it can't disturb the next one. On Linux and
+macOS that misses a process that moved to a session of its own, as
+`setsid` does, so let the check stop those itself. On Windows the check
+needs `sh` on the PATH, which Git for Windows has. Score when the machine
+is quiet.
+
+**The winner.** A branch beats the base only when both hold:
+
+- its median is better by more than the larger of the two spreads, where
+  the spread is the interquartile range (the middle half of the runs), and
+- its worst run is better than the base's median.
+
+When several branches beat the base, the same rule compares them. One that
+beats all the others wins, and otherwise the best ones tie. Each side needs
+at least 5 runs, since fewer don't show how much the check varies; the
+default is 7. No clear winner is a normal result and exits 0.
+
+Noise can still win now and then. These are the odds that at least one
+branch that changed nothing beats the base, simulated with normally
+distributed noise:
+
+| Runs        | 1 branch | 2 branches | 4 branches |
+| ----------- | -------- | ---------- | ---------- |
+| 5           | 3.7%     | 6.6%       | 10.8%      |
+| 7 (default) | 1.1%     | 2.1%       | 4.0%       |
+| 10          | 0.2%     | 0.3%       | 0.8%       |
+
+Use `--runs 10` for a noisy check, or when a small gain matters. Scoring
+again until something wins brings the odds back up.
+
+A branch whose check exits nonzero, times out, prints no number or leaves a
+process holding its output open, or whose worktree is gone, is disqualified,
+with the reason. If the base fails, there is no result. pitwall never
+merges, deletes or closes anything here: it prints the `git diff` that
+shows the winner's change, and the rest is up to you. The race is recorded under `races` in pitwall's state folder, so `score` works
+after the tabs close, as long as the worktrees are still there.
 
 #### Fleet retro
 

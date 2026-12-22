@@ -97,6 +97,7 @@ func (d *Daemon) scanRadar(ctx context.Context) {
 	// waits for the next change that shows; drop the check if that misses
 	// overlaps.
 	if sig.String() == d.radar.last {
+		d.warnConflicts()
 		return
 	}
 
@@ -112,6 +113,7 @@ func (d *Daemon) scanRadar(ctx context.Context) {
 	}
 	d.radar.last = sig.String()
 
+	defer d.warnConflicts() // once d.mu is free
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	changed := len(got) > 0 || len(d.st.Overlaps) > 0

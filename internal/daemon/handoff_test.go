@@ -323,6 +323,24 @@ func TestFleetMessageSequenceHandoff(t *testing.T) {
 	}
 }
 
+// TestFleetConflictHandoff: the daemon that takes over, as pitwall update
+// does, knows which conflicts orchestrators were told about.
+func TestFleetConflictHandoff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "told.json")
+	must(t, os.WriteFile(path, []byte(`[{"Owner":"p","A":"w1","B":"w2","File":"a.go"}]`), 0o600))
+	f := &fakes{statsCalls: map[string]int{}}
+	_, sock, stopOld := runDaemon(t, f, func(o *Options) { o.FleetConflicts = path })
+	defer stopOld()
+	o := f.options()
+	o.FleetConflicts = path
+	d, ln, err := Takeover(sock, o)
+	must(t, err)
+	defer ln.Close()
+	if !d.conflicts.files[newToldConflict("p", "w1", "w2", "a.go")] {
+		t.Fatalf("told after the handoff: %v", d.conflicts.files)
+	}
+}
+
 func testHandoff(t *testing.T, fault string) {
 	// why: t.TempDir holds the test name, which can push the socket path
 	// past sockaddr_un's 104 bytes on macOS.

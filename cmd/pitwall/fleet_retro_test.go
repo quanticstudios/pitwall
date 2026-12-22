@@ -45,7 +45,7 @@ func retroState(start time.Time) model.State {
 			Tasks: []model.FleetTask{
 				{ID: "DEMO-1", Ticket: "DEMO-1", Title: "First", Workspace: "w1", Outcome: &model.FleetOutcome{
 					Started: start, FirstPR: start.Add(23 * time.Minute), FailingHeads: []string{"a", "b"}, Drivers: []string{"Sol", "Sol"},
-					Agent: "engineer", Respawns: 1, Result: model.PRMerged}},
+					Agent: "engineer", Respawns: 1, Fixes: 2, Result: model.PRMerged}},
 				{ID: "DEMO-2", Ticket: "DEMO-2", Title: "Second", Workspace: "w2", Outcome: &model.FleetOutcome{Started: start.Add(time.Hour), UnknownCI: true}},
 				{ID: "DEMO-3", Ticket: "DEMO-3", Workspace: "w3", Stack: "st", Outcome: &model.FleetOutcome{Started: start, Agent: "qa", Drivers: []string{"Neon"}}},
 				{ID: "DEMO-4", Ticket: "DEMO-4", Workspace: "w4"},
@@ -77,7 +77,7 @@ func TestRetroCollect(t *testing.T) {
 	}
 	one := ws[0]
 	if one.Ticket != "DEMO-1" || one.Title != "First" || one.Role != "engineer" || one.Model != "sol" || one.Preset != "Sol" || one.Tab != "closed" ||
-		one.RedCI != 2 || one.Respawns != 1 || one.FirstPRSeconds == nil || *one.FirstPRSeconds != 23*60 || one.Result != "merged" || one.PR != 11 {
+		one.RedCI != 2 || one.Respawns != 1 || one.ReviewRounds != 2 || one.FirstPRSeconds == nil || *one.FirstPRSeconds != 23*60 || one.Result != "merged" || one.PR != 11 {
 		t.Errorf("closed worker: %+v", one)
 	}
 	if strings.Contains(one.Report, secret) || strings.ContainsRune(one.Report, '\x1b') || !strings.Contains(one.Report, "Fixed.") || !strings.HasSuffix(one.Report, "ENGINEER FINISHED") {
@@ -95,13 +95,6 @@ func TestRetroCollect(t *testing.T) {
 	}
 	if four := ws[3]; four.Model != "" || four.Result != "none" || !strings.Contains(four.ReportGone, "closed") {
 		t.Errorf("worker closed without a report: %+v", four)
-	}
-
-	if n := reviewRounds(struct{ Fixes int }{2}); n == nil || *n != 2 {
-		t.Errorf("review rounds: %v", n)
-	}
-	if n := reviewRounds(struct{}{}); n != nil {
-		t.Errorf("review rounds without the field: %d", *n)
 	}
 
 	ws, _, err = collectRetro(retroState(start), "w0", start.Add(time.Minute), nil, read)
