@@ -307,7 +307,7 @@ var errorWords = []string{"error", "not found", "does not exist", "no such", "no
 var (
 	quoted = regexp.MustCompile(`"[^"]*"|'[^']*'|` + "`[^`]*`")
 	glob   = regexp.MustCompile(`\S*\*\S*`)
-	path   = regexp.MustCompile(`(^|[\s=:(\[])(?:~?/[^\s:,;()\]]+|[\w.@+-]+(?:/[\w.@+-]+)+)`)
+	path   = regexp.MustCompile(`(^|[\s=:(\[])(?:(?:~?/|[A-Za-z]:[\\/])[^\s:,;()\]]+|[\w.@+-]+(?:/[\w.@+-]+)+)`)
 	hex    = regexp.MustCompile(`\b(?:0x)?[0-9a-fA-F]{7,}\b`)
 	digits = regexp.MustCompile(`(^|[^A-Za-z\d])\d+`)
 	shell  = regexp.MustCompile(`^(\w+):N:`)

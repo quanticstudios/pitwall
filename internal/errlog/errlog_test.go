@@ -330,12 +330,14 @@ func TestRefusalGroups(t *testing.T) {
 	add(5, "", "x", "issue-guard:\n\n- 2 criteria are unchecked")
 	add(6, "", "y", "issue-guard:\n\n- 3 criteria are unchecked")
 	add(7, "", "z", "")
+	add(9, "gate.exe", "a", `C:\Users\u\repo\a.go is generated`)
+	add(10, "gate.exe", "b", `C:\Users\u\repo\b.go is generated`)
 	add(8, "leaky", "w", "Blocked: the call has TOKEN=hunter2hunter2 in it")
 	// A line from before refusals and probes had fields of their own.
 	l.Add(Event{T: t0, Kind: Command, Command: "grep x f", Exit: 1, Quiet: true})
 	l.Close(time.Second)
 	evs, err := Read(path, time.Time{})
-	if err != nil || len(evs) != 9 {
+	if err != nil || len(evs) != 11 {
 		t.Fatalf("read %v, %v", evs, err)
 	}
 	for i := 1; i < len(evs); i++ {
@@ -355,6 +357,7 @@ func TestRefusalGroups(t *testing.T) {
 		"Refused by a hook: other.py: Blocked: the git:commit skill has not been invoked this session.":   1,
 		"Refused by a hook: skill-gate: Blocked: use <str> for <str>.":                                    1,
 		"Refused by a hook: issue-guard: - N criteria are unchecked":                                      2,
+		"Refused by a hook: gate.exe: <path> is generated":                                                2,
 		"Refused by a hook: no reason given":                                                              1,
 		"Refused by a hook: leaky: Blocked: the call has TOKEN=[redacted] in it":                          1,
 		"No matches from grep": 1,

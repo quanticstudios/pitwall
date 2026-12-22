@@ -2,7 +2,9 @@ package agent
 
 import (
 	"bytes"
+	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -56,11 +58,18 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestSubagentTranscript(t *testing.T) {
+	// Only a path that is absolute on this OS counts, which on Windows has a drive.
+	main, sub := "/home/u/.claude/projects/p/s1.jsonl", "/home/u/.claude/projects/p/s1/subagents/agent-a1b2.jsonl"
+	if runtime.GOOS == "windows" {
+		main, sub = `C:\Users\u\.claude\projects\p\s1.jsonl`, `C:\Users\u\.claude\projects\p\s1\subagents\agent-a1b2.jsonl`
+	}
+	path := fmt.Sprintf(`"transcript_path":%q`, main)
 	for in, want := range map[string]string{
-		`{"hook_event_name":"PreToolUse","agent_id":"a1b2","transcript_path":"/p/s1.jsonl"}`:    "/p/s1/subagents/agent-a1b2.jsonl",
-		`{"hook_event_name":"PreToolUse","transcript_path":"/p/s1.jsonl"}`:                      "",
-		`{"hook_event_name":"PreToolUse","agent_id":"../../x","transcript_path":"/p/s1.jsonl"}`: "",
-		`{"hook_event_name":"PreToolUse","agent_id":"a1b2","transcript_path":null}`:             "",
+		`{"hook_event_name":"PreToolUse","agent_id":"a1b2",` + path + `}`:           sub,
+		`{"hook_event_name":"PreToolUse",` + path + `}`:                             "",
+		`{"hook_event_name":"PreToolUse","agent_id":"../../x",` + path + `}`:        "",
+		`{"hook_event_name":"PreToolUse","agent_id":"..\\..\\x",` + path + `}`:      "",
+		`{"hook_event_name":"PreToolUse","agent_id":"a1b2","transcript_path":null}`: "",
 	} {
 		if got := SubagentTranscript([]byte(in)); got != want {
 			t.Errorf("SubagentTranscript(%s) = %q, want %q", in, got, want)
