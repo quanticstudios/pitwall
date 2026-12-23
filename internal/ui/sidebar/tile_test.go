@@ -123,7 +123,7 @@ func TestTileStyle(t *testing.T) {
 	}
 }
 
-// TestSeenDone: a finished turn reads Done until the user has looked at it,
+// TestSeenDone: a finished turn reads Done or PR open until the user has looked at it,
 // and other states stay.
 func TestSeenDone(t *testing.T) {
 	for _, tc := range []struct {
@@ -133,6 +133,8 @@ func TestSeenDone(t *testing.T) {
 	}{
 		{"unseen", model.Activity{State: model.StateCompleted, Unseen: true}, "Done"},
 		{"seen", model.Activity{State: model.StateCompleted}, ""},
+		{"unseen PR", model.Activity{State: model.StatePROpen, Unseen: true}, "PR open"},
+		{"seen PR", model.Activity{State: model.StatePROpen}, ""},
 		{"seen, resumes", model.Activity{State: model.StateCompleted, Resumes: time.Now().Add(time.Hour)}, "Resumes"},
 		{"working", model.Activity{State: model.StateWorking}, "Working"},
 		{"seen error", model.Activity{State: model.StateError}, "Error"},
@@ -146,7 +148,7 @@ func TestSeenDone(t *testing.T) {
 		h.frame()
 		got := ""
 		for _, l := range semanticLabels(&h.r) {
-			for _, word := range []string{"Done", "Resumes", "Working", "Error"} {
+			for _, word := range []string{"Done", "PR open", "Resumes", "Working", "Error"} {
 				if strings.HasPrefix(l, word) {
 					got = word
 				}

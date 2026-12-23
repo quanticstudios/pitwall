@@ -1,1 +1,1 @@
-- **Done** in the sidebar is a notification now: it goes once you open the tab, and stays gone after a restart.
+- **Done** and **PR open** in the sidebar are notifications now: they go once you open the tab, and stay gone after a restart. The pull request number stays.

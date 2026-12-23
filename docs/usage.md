@@ -146,14 +146,14 @@ Each sidebar row shows a tab's state:
 | Input    | The agent asked you a question                                             |
 | Approval | The agent wants permission to run a tool                                   |
 | Plan     | The agent finished a plan and waits for approval                           |
-| PR open  | The agent finished its turn, and the tab's branch has an open pull request |
+| PR open  | As Done, and the tab's branch has an open pull request                     |
 | Done     | The agent finished its turn, and you have not looked at it yet             |
 | Error    | The turn failed                                                            |
 | `go`     | A terminal is running that command                                         |
 
-Done goes once you open the tab: looking at the agent's pane in a focused
-window marks the turn seen, and the row then shows only its time. The hover
-card still says Done.
+Done and PR open go once you open the tab: looking at the agent's pane in a
+focused window marks the turn seen, and the row then shows only its time and
+pull request number. The hover card still says the state.
 
 A tab running an agent pitwall knows always shows it, idle or busy: the
 agent's logo replaces the row icon. The logo goes when the agent exits back
