@@ -28,6 +28,13 @@ func finished(a *model.Activity) bool {
 	return a == nil || a.State == model.StateCompleted || a.State == model.StateParked
 }
 
+// seenDone reports whether a, the state of row id (a tab or an agent pane),
+// is a finished turn the user has looked at. Its row shows no state: Done
+// is news, and that is over. A turn that resumes by itself still says when.
+func (v *view) seenDone(id string, a *model.Activity) bool {
+	return a.State == model.StateCompleted && !a.Unseen && v.unseen[id] == nil && a.Resumes.IsZero()
+}
+
 // cardAccent returns the accent color of an elevated action card (Error,
 // PendingApproval, AwaitingInput, PlanReady) and true, or false for flat rows.
 func cardAccent(th *theme.Theme, a *model.Activity) (color.NRGBA, bool) {

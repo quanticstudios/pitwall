@@ -259,3 +259,39 @@ func TestSeePaneFocusByLevel(t *testing.T) {
 	}
 	t.Fatalf("GUI focus %q, want only the new GUI's", focus)
 }
+
+// A finished turn seen before a restart stays seen, and one the user never
+// looked at stays unseen.
+func TestSeenSurvivesRestart(t *testing.T) {
+	f := &fakes{saved: restoreState(t)}
+	now := time.Now()
+	for i := range f.saved.Workspaces {
+		switch w := &f.saved.Workspaces[i]; w.ID {
+		case "old-a":
+			w.FocusedAt = now
+		case "old-b":
+			w.FocusedAt = now.Add(-time.Hour)
+		}
+	}
+	for _, id := range []string{"old-a", "old-b"} {
+		f.saved.Activities = append(f.saved.Activities, model.Activity{PaneID: id, WorkspaceID: id,
+			Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: now.Add(-time.Minute)})
+	}
+	d, err := NewWith(f.options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.shutdown()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	got := map[string]bool{}
+	for _, a := range d.snapshot().Activities {
+		got[a.PaneID] = a.Unseen
+	}
+	if unseen, ok := got["old-a"]; !ok || unseen {
+		t.Errorf("the turn seen before the restart: unseen %v, listed %v", unseen, ok)
+	}
+	if !got["old-b"] {
+		t.Error("the turn nobody looked at came back seen")
+	}
+}

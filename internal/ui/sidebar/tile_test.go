@@ -1,7 +1,9 @@
 package sidebar
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -118,5 +120,40 @@ func TestTileStyle(t *testing.T) {
 	}
 	if drawerFill(th, amberFill) == amberFill {
 		t.Error("drawer fill does not deepen card fill")
+	}
+}
+
+// TestSeenDone: a finished turn reads Done until the user has looked at it,
+// and other states stay.
+func TestSeenDone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    model.Activity
+		want string // "" for no state on the row
+	}{
+		{"unseen", model.Activity{State: model.StateCompleted, Unseen: true}, "Done"},
+		{"seen", model.Activity{State: model.StateCompleted}, ""},
+		{"seen, resumes", model.Activity{State: model.StateCompleted, Resumes: time.Now().Add(time.Hour)}, "Resumes"},
+		{"working", model.Activity{State: model.StateWorking}, "Working"},
+		{"seen error", model.Activity{State: model.StateError}, "Error"},
+	} {
+		tc.a.PaneID, tc.a.WorkspaceID, tc.a.Provider = "p", "u2", model.ProviderClaude
+		h := &dragHarness{t: t, now: time.Unix(1e9, 0), st: model.State{
+			Workspaces: []model.Workspace{{ID: "u1", Name: "u1"}, {ID: "u2", Name: "u2"}},
+			Panes:      []model.Pane{{ID: "p", WorkspaceID: "u2", Provider: model.ProviderClaude}},
+			Activities: []model.Activity{tc.a},
+		}}
+		h.frame()
+		got := ""
+		for _, l := range semanticLabels(&h.r) {
+			for _, word := range []string{"Done", "Resumes", "Working", "Error"} {
+				if strings.HasPrefix(l, word) {
+					got = word
+				}
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s: the row says %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
