@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"time"
@@ -61,10 +62,50 @@ func (d *Daemon) patchFleetPlan(owner string, patch model.FleetPatch) error {
 	return d.putFleetPlan(owner, old.Apply(patch))
 }
 
-// clearFleetPlan removes owner's plan, the only thing that does.
+// clearFleetPlan removes owner's plan.
 func (d *Daemon) clearFleetPlan(owner string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.dropFleetPlan(owner)
+}
+
+// takeFleetPlan merges the plan of closed tab old into the plan of tab id,
+// which takes its workers over. id's own fields win for a task both have,
+// but a task it only queued gets the worker old started. Plans that do not
+// merge into a valid one stay as they are. Callers hold d.mu.
+func (d *Daemon) takeFleetPlan(old, id string) {
+	from, ok := d.st.Fleet[old]
+	if !ok {
+		return
+	}
+	from, p := from.Clone(), d.st.Fleet[id].Clone()
+	for _, s := range from.Stacks {
+		if !slices.ContainsFunc(p.Stacks, func(o model.FleetStack) bool { return o.Name == s.Name }) {
+			p.Stacks = append(p.Stacks, s)
+		}
+	}
+	for _, t := range from.Tasks {
+		if mine := p.Task(t.ID); mine == nil {
+			p.Tasks = append(p.Tasks, t)
+		} else if mine.Queued() {
+			mine.Workspace, mine.QueuedAt = t.Workspace, t.QueuedAt
+		}
+	}
+	if p.Cast == nil {
+		p.Cast = from.Cast
+	}
+	if err := p.Validate(); err != nil {
+		log.Printf("fleet plan of closed tab %s not taken over by %s: %v", old, id, err)
+		return
+	}
+	d.dropFleetPlan(old) // first: a tab runs a task of one plan, and its lane keeps the outcome
+	if err := d.putFleetPlan(id, p); err != nil {
+		log.Printf("fleet plan of closed tab %s not taken over by %s: %v", old, id, err)
+	}
+}
+
+// dropFleetPlan is clearFleetPlan with d.mu held.
+func (d *Daemon) dropFleetPlan(owner string) {
 	if _, ok := d.st.Fleet[owner]; !ok {
 		return
 	}

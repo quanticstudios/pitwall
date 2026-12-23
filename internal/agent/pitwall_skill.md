@@ -110,7 +110,10 @@ pitwall worktree new feat-12 --lane small --host local --ticket FEAT-12 -- "<bri
 The plan does not start or route anything. Pass `--lane` yourself, and
 start the next task when what it waits for is done. `pitwall fleet ls`
 shows what is still queued. To choose a preset yourself, add
-`--driver <preset> --reason "<why>"`.
+`--driver <preset> --reason "<why>"`. When the user stops the fleet or
+drops the rest of the plan, run `pitwall fleet clear`: until then the user
+sees every task you did not start as queued. Plan only tasks you start
+with `pitwall worktree new`, not your built-in subagents.
 
 When the work should stay on its branch, add `--local` to `worktree new`
 with `--as` or `--lane`, or `"local": true` to the task's row. Pitwall then
@@ -324,6 +327,9 @@ lost their parent and take them:
 pitwall ls --orphans
 pitwall adopt --all
 ```
+
+The plan of the tab that is gone comes with them, so its started tasks
+don't queue again.
 
 ## Asking the user
 
