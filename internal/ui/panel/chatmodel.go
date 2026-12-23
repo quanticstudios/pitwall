@@ -50,18 +50,23 @@ type block struct {
 // it up to the next prompt or a change of turn are one turn, and a
 // system line outside a turn stands alone. An answered question splits
 // its turn: its Answered line sits where it was asked, and the work after
-// it is a block of its own below; so does each of cuts, the item before
-// which a line answered in this window goes.
+// it is a block of its own below. An answer with no work before it stands
+// alone above the turn, as a prompt does. Each of cuts, the item before
+// which a line answered in this window goes, splits a turn too.
 func blocks(content []session.Item, out []block, cuts ...int) []block {
 	out = out[:0]
 	for i := range content {
 		it := &content[i]
 		turn := deref(it.TurnID)
 		n := len(out)
-		inTurn := n > 0 && out[n-1].hi == i && (out[n-1].kind == blockTurn || out[n-1].kind == blockAsk) && (turn == "" || out[n-1].turn == "" || turn == out[n-1].turn)
+		inTurn := n > 0 && out[n-1].hi == i && (out[n-1].kind == blockTurn || out[n-1].kind == blockAsk && out[n-1].from < out[n-1].lo) && (turn == "" || out[n-1].turn == "" || turn == out[n-1].turn)
 		switch {
-		case inTurn && askItem(it) && it.Tool.Output != "":
-			out = append(out, block{kind: blockAsk, lo: i, hi: i + 1, turn: cmp.Or(out[n-1].turn, turn), reply: -1, from: out[n-1].from})
+		case askItem(it) && it.Tool.Output != "":
+			b := block{kind: blockAsk, lo: i, hi: i + 1, turn: turn, reply: -1, from: i}
+			if inTurn {
+				b.turn, b.from = cmp.Or(out[n-1].turn, turn), out[n-1].from
+			}
+			out = append(out, b)
 			continue
 		case inTurn && out[n-1].kind == blockTurn && slices.Contains(cuts, i) && it.Kind != session.KindUserPrompt && it.Kind != session.KindSystem:
 			out = append(out, block{kind: blockTurn, lo: i, hi: i + 1, turn: cmp.Or(out[n-1].turn, turn), reply: -1, from: out[n-1].from})

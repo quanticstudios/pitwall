@@ -92,6 +92,17 @@ func TestBlocksAsk(t *testing.T) {
 	if got := blocks(nil, nil, 0); len(got) != 0 {
 		t.Fatalf("empty: %+v", got)
 	}
+	// An answer that starts a turn, as a late one to Codex does, stands
+	// above it as a prompt would.
+	ask.Tool.Output = `"Which?"="Red"`
+	got = blocks([]session.Item{ask, turnItem("c1", session.KindToolCall, "t1")}, nil)
+	want = []block{
+		{kind: blockAsk, lo: 0, from: 0, hi: 1, turn: "t1", reply: -1},
+		{kind: blockTurn, lo: 1, from: 1, hi: 2, turn: "t1", reply: -1, tools: 1, todo: -1},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("answer first\n got %+v\nwant %+v", got, want)
+	}
 }
 
 // TestBlocksTodo: a turn's last task-list call is its checklist, and the

@@ -244,3 +244,29 @@ func TestRolloutPromptImages(t *testing.T) {
 		}
 	}
 }
+
+// TestRolloutQuestionReply: the answers to Codex's queued questions come as
+// a tagged user message, which reads as an answered question call; text that
+// only looks like one stays the user's prompt.
+func TestRolloutQuestionReply(t *testing.T) {
+	line := func(text string) []byte {
+		b, _ := json.Marshal(map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "turn_id": "t1",
+			"item": map[string]any{"type": "UserMessage", "id": "u", "content": []map[string]any{{"type": "text", "text": text}}}}})
+		return b
+	}
+	const open, end = "<send_user_message_question_reply>\n", "\n</send_user_message_question_reply>"
+	es := NewRollout().Line(line(open + `[{"answer":"Ship \"it\", now","question":"Merge?","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"},{"answer":"No","question":"Tag \"v1\"?"}]` + end))
+	if len(es) != 2 || es[0].Type != session.EventTurnStarted || es[1].Kind != session.KindToolCall {
+		t.Fatalf("reply: %+v", es)
+	}
+	c := es[1].Tool
+	if c.ToolName != "AskUserQuestion" || c.Status != "completed" || string(c.Input) != `{"questions":[{"question":"Merge?"},{"question":"Tag \"v1\"?"}]}` ||
+		c.Output != `"Merge?"="Ship "it", now", "Tag "v1"?"="No"` {
+		t.Errorf("call: %+v, input %s", c, c.Input)
+	}
+	for _, text := range []string{open + "not json" + end, open + "[]" + end, open + `[{"answer":"a","question":"q"}]` + end + " and more"} {
+		if es := NewRollout().Line(line(text)); len(es) != 2 || es[1].Kind != session.KindUserPrompt || es[1].Text != text {
+			t.Errorf("%q: %+v", text, es)
+		}
+	}
+}

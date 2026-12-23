@@ -255,6 +255,9 @@ func (r *Rollout) item(raw json.RawMessage, turn string, startMS, endMS int64) [
 			r.turn = cmp.Or(turn, it.ID)
 			out = append(out, session.Event{Type: session.EventTurnStarted, TurnID: r.turn})
 		}
+		if c, ok := questionReply(it.ID, text); ok {
+			return append(out, tool(c)...)
+		}
 		return append(out, session.Event{Type: session.EventContent, ItemID: it.ID, Kind: session.KindUserPrompt, Text: text, Attachments: atts})
 	case "AgentMessage":
 		text := it.text()
@@ -466,6 +469,30 @@ func (r *Rollout) Resolve() []session.Event {
 	id := r.asked
 	r.asked = ""
 	return []session.Event{{Type: session.EventRequestResolved, RequestID: id}}
+}
+
+// questionReply is the user message Codex writes for answers to its
+// request_user_input_async questions, as the answered AskUserQuestion call
+// the chat has a line for. ok is false for any other text.
+func questionReply(id, text string) (c session.ToolCall, ok bool) {
+	const name = "send_user_message_question_reply>"
+	body, open := strings.CutPrefix(text, "<"+name)
+	body, closed := strings.CutSuffix(body, "</"+name)
+	var replies []struct{ Question, Answer string }
+	if !open || !closed || json.Unmarshal([]byte(body), &replies) != nil || len(replies) == 0 {
+		return c, false
+	}
+	type question struct {
+		Question string `json:"question"`
+	}
+	var qs []question
+	var said []string
+	for _, r := range replies {
+		qs = append(qs, question{r.Question})
+		said = append(said, `"`+r.Question+`"="`+r.Answer+`"`)
+	}
+	in, _ := json.Marshal(map[string]any{"questions": qs})
+	return session.ToolCall{CallID: id, ToolName: "AskUserQuestion", Input: in, Output: strings.Join(said, ", ")}, true
 }
 
 // Subagents is nil: a Codex subagent's calls stay in its own rollout.
