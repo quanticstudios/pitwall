@@ -527,3 +527,48 @@ func TestFleetStateOwnTabs(t *testing.T) {
 		}
 	}
 }
+
+// TestAdoptTakesFleetPlan: an orchestrator that adopts a closed one's worker
+// takes its plan over, so a task that already had a worker, open or closed,
+// does not queue again, whether the new plan was written before or after.
+func TestAdoptTakesFleetPlan(t *testing.T) {
+	for _, planFirst := range []bool{false, true} {
+		d, _, next := closedDaemon(t, t.TempDir())
+		sess := d.st.Workspaces[0].SessionID
+		d.mu.Lock()
+		d.st.Workspaces = append(d.st.Workspaces, model.Workspace{ID: "w1", SessionID: sess, Parent: "gone"})
+		d.st.Closed = append(d.st.Closed, model.ClosedTab{ID: "c2", ClosedAt: time.Now(), Tab: model.Workspace{ID: "w2", SessionID: sess, Parent: "gone"}})
+		done := &model.FleetOutcome{}
+		d.st.Fleet = map[string]model.FleetPlan{"gone": {
+			Stacks: []model.FleetStack{{Name: "data", Branch: "fleet/data"}},
+			Tasks: []model.FleetTask{
+				{ID: "t1", Ticket: "ENG-1", Stack: "data", Workspace: "w1"},
+				{ID: "t2", Ticket: "ENG-2", Workspace: "w2", Outcome: done},
+				{ID: "t3", Ticket: "ENG-3"},
+			},
+		}}
+		d.mu.Unlock()
+		again := model.FleetPatch{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1", Title: "new"}, {ID: "t2", Ticket: "ENG-2"}, {ID: "t4", Ticket: "ENG-4"}}}
+		if planFirst {
+			must(t, d.patchFleetPlan(next, again))
+		}
+		must(t, d.reparent(proto.Reparent{WorkspaceID: "w1", ParentTab: next}))
+		if !planFirst {
+			must(t, d.patchFleetPlan(next, again))
+		}
+		if _, ok := plan(d, "gone"); ok {
+			t.Fatalf("plan first %t: the closed tab kept its plan", planFirst)
+		}
+		got, _ := plan(d, next)
+		var queued []string
+		for _, task := range got.Tasks {
+			if task.Queued() {
+				queued = append(queued, task.ID)
+			}
+		}
+		slices.Sort(queued)
+		if len(got.Tasks) != 4 || !slices.Equal(queued, []string{"t3", "t4"}) || got.Task("t1").Workspace != "w1" || got.Task("t1").Title != "new" || got.Task("t2").Outcome == nil {
+			t.Fatalf("plan first %t: %+v", planFirst, got.Tasks)
+		}
+	}
+}

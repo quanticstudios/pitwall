@@ -3275,7 +3275,7 @@ with no number, looked it up by the stack's branch). Otherwise it polls the grou
 else by branch, in the orchestrator's repository. Closing the orchestrator
 stops that polling, though the plan stays. Setting a row
 again with a known ticket replaces that task's plan fields and keeps its
-worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. Plans change only over the local socket; the browser and the phone can read them.
+worker and outcome. `pitwall fleet ls` lists the plans, `pitwall fleet clear` drops one without closing its workers, `pitwall fleet ask <worker>` asks a worker (by tab address, `@pane` or ticket) for its status through the normal delivery queue, and the plan survives closing and reopening its orchestrator. A tab that takes a closed orchestrator's workers over with `pitwall adopt` takes its plan too. Plans change only over the local socket; the browser and the phone can read them.
 
 #### Local-only work
 

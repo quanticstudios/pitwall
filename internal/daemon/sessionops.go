@@ -219,7 +219,8 @@ func (d *Daemon) reparent(m proto.Reparent) error {
 		if d.st.AncestorOf(w.ID, parent.ID) {
 			return errors.New("a worker cannot adopt its ancestor")
 		}
-		w.Parent = m.ParentTab
+		d.takeFleetPlan(w.Parent, parent.ID)
+		w.Parent = parent.ID
 		d.changed()
 		return nil
 	}
