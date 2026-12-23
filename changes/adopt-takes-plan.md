@@ -1,2 +1,0 @@
-- When a new orchestrator takes over a closed one's workers with `pitwall adopt`, it takes the fleet plan too. Before, Crew listed tasks that already had a worker as **Queued**, and they stayed after the workers closed.
-- The pitwall skill tells agents to run `pitwall fleet clear` when you stop a fleet, so tasks that never started leave Crew.
