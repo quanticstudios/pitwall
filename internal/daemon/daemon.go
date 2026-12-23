@@ -739,6 +739,7 @@ func NewWith(o Options) (*Daemon, error) {
 	d.restoreNext()
 	d.restoreStageSignOffs()
 	d.resumeStageAdvances()
+	d.mendFleetPlans()
 	return d, nil
 }
 

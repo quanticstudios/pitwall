@@ -104,6 +104,27 @@ func (d *Daemon) takeFleetPlan(old, id string) {
 	}
 }
 
+// mendFleetPlans gives each closed tab's plan to the open tab that adopted
+// one of its workers: up to v0.6.8 an adopt left the plan behind, and the
+// new tab's Crew kept started tasks as queued. Callers hold d.mu.
+func (d *Daemon) mendFleetPlans() {
+	for owner, p := range d.st.Fleet { // takeFleetPlan replaces the map, not its entries
+		if d.workspace(owner) != nil {
+			continue
+		}
+		for _, t := range p.Tasks {
+			w := d.workspace(t.Workspace)
+			if i := slices.IndexFunc(d.st.Closed, func(c model.ClosedTab) bool { return c.Tab.ID == t.Workspace }); w == nil && i >= 0 {
+				w = &d.st.Closed[i].Tab
+			}
+			if w != nil && !w.RemoteParent && w.Parent != owner && d.workspace(w.Parent) != nil {
+				d.takeFleetPlan(owner, w.Parent)
+				break
+			}
+		}
+	}
+}
+
 // dropFleetPlan is clearFleetPlan with d.mu held.
 func (d *Daemon) dropFleetPlan(owner string) {
 	if _, ok := d.st.Fleet[owner]; !ok {

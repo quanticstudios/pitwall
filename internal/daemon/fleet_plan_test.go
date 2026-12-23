@@ -572,3 +572,33 @@ func TestAdoptTakesFleetPlan(t *testing.T) {
 		}
 	}
 }
+
+// TestMendFleetPlans: a plan an older daemon's adopt left with the closed
+// tab goes to the tab that has its workers; one whose workers nobody took
+// stays.
+func TestMendFleetPlans(t *testing.T) {
+	d, _, next := closedDaemon(t, t.TempDir())
+	sess := d.st.Workspaces[0].SessionID
+	d.mu.Lock()
+	for _, w := range []model.Workspace{{ID: "w1", Parent: next}, {ID: "w2", Parent: "gone"}, {ID: "w3", Parent: "other"}} {
+		w.SessionID = sess
+		d.st.Closed = append(d.st.Closed, model.ClosedTab{ID: "c" + w.ID, ClosedAt: time.Now(), Tab: w})
+	}
+	d.st.Fleet = map[string]model.FleetPlan{
+		"gone":  {Tasks: []model.FleetTask{{ID: "t1", Workspace: "w1"}, {ID: "t2", Workspace: "w2"}}},
+		"other": {Tasks: []model.FleetTask{{ID: "t3", Workspace: "w3"}}},
+		next:    {Tasks: []model.FleetTask{{ID: "t1"}, {ID: "t2"}, {ID: "t3"}}},
+	}
+	d.mendFleetPlans()
+	d.mu.Unlock()
+	if _, ok := plan(d, "gone"); ok {
+		t.Fatal("the closed tab kept the plan of adopted workers")
+	}
+	if _, ok := plan(d, "other"); !ok {
+		t.Fatal("a plan nobody took over went")
+	}
+	got, _ := plan(d, next)
+	if len(got.Tasks) != 3 || got.Task("t1").Workspace != "w1" || got.Task("t2").Workspace != "w2" || !got.Task("t3").Queued() {
+		t.Fatalf("mended plan %+v", got.Tasks)
+	}
+}

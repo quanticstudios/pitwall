@@ -528,6 +528,7 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 	}
 	d.restoreStageSignOffs()
 	d.resumeStageAdvances()
+	d.mendFleetPlans()
 	d.mu.Unlock()
 	ln.SetUnlinkOnClose(true)
 	uc.SetDeadline(time.Time{})
