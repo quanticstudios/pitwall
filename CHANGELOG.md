@@ -24,6 +24,30 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.8
+
+- Add `--local` to `pitwall worktree new`, `"local": true` to a `pitwall fleet set` row and `local` to `worktreeNew`: the worker, its later stages, respawns and fix rounds are told to commit on the branch and not to push or open a pull request, and one that ends with commits reads as done. `pitwall race start` uses it for its workers (ENG-4029)
+- Settings, Agent errors records the calls your hooks refused, grouped by hook and reason, for Claude Code, Codex and Gemini CLI, and has a picker for one kind of error (ENG-4030)
+- A command that exits 1 because its last part, such as `grep`, `ls` or `[ -f x ]`, found nothing is marked quiet and no longer counts in the Agent errors total (ENG-4030)
+- Merge when green, next to Merge PR in a tab's menu, in the palette and on the phone, merges the tab's pull request once every check on its last commit passed. It is off by default, only you can turn it on, and it waits whenever GitHub's answer is unclear, while a stage chain runs, and after a review sent the work back, until one passes. (ENG-4031)
+- `[git] merge_bypass_approval`, off by default, lets Merge when green bypass a missing approval and nothing else. (ENG-4031)
+- A reviewer's verdict line can have more text after it, such as `Verdict: FIX, two blocking findings` (ENG-4044)
+- A reviewer that ends without a readable verdict no longer counts as SHIP: the chain stops, the tab says that the verdict is missing, and the orchestrator is told once (ENG-4044)
+- The next stage gets up to 32 KiB of the report, up from 6,000 bytes. When its prompt or a fix round's cuts a report or a review, the prompt names the file with all of it. `pitwall read` keeps 200,000 characters of a reply, up from 16,000 (ENG-4044)
+- Messages queued for a worker whose stage ends, or that a fix round or respawn replaces, go into the first prompt of the agent that takes over. The sender is told when one does not fit there (ENG-4044)
+- `pitwall wait --until done` on a reviewer that gave no verdict exits 2, as for any blocked tab (ENG-4044)
+- Only the pane pitwall started for a stage can end it, so an agent split beside a worker no longer can. That holds over a daemon restart too. When that pane is gone, a `DONE` from another agent in the tab stops the stage as `pane unknown` until you respawn it or run `pitwall fleet fix` (ENG-4044)
+- A designer sign-off that a restart finds without its pane ends and keeps its design spec, so `pitwall fleet fix` can run the stage again. An agent that `tmux respawn-pane` starts in a stage's pane does not count as that stage (ENG-4044)
+- Chats: a background command that Claude runs in a chat shows its output while it runs, not only the line that says it started. The call keeps the newest 64 KB. (ENG-4049)
+- Chats: the last output of a background command is kept when you switch provider or the chat closes, and when another command's output file is slow to read. (ENG-4053)
+- Chats: a background command you stop no longer shows as running again for a moment, and output written over the old text in the same file shows. (ENG-4053)
+- Windows: a chat reads a background command's output only from a file that you own. (ENG-4053)
+- Chats: a background command that finishes just as you stop it shows as completed, not stopped. (ENG-4058)
+- Chats: a new command that has the call ID of an ended background command shows as running, and you can stop it. (ENG-4058)
+- Phone and browser: a chat you just opened no longer misses what the agent wrote while it was opening. Before, that text could stay away until the agent's next change. (ENG-4060)
+- The sidebar's port and worker count are quiet text now, with no blue pill, so tab names and statuses stand out. Both brighten under the pointer and click as before.
+- Upgrading from v0.6.7 refreshes the installed pitwall agent skill again when you have not edited it.
+
 ## v0.6.7
 
 - `pitwall fleet retro` looks back at a fleet plan: each worker's red CI commits, respawns, time to the first pull request, result and final report, closed tabs included, then at most five proposals for the next run from one headless agent without a shell. It applies none of them, and `--no-agent` prints the facts alone. (ENG-4027)
