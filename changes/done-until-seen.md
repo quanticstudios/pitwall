@@ -1,1 +1,0 @@
-- **Done** and **PR open** in the sidebar are notifications now: they go once you open the tab, and stay gone after a restart. The pull request number stays.

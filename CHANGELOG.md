@@ -24,6 +24,15 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.9
+
+- When a new orchestrator takes over a closed one's workers with `pitwall adopt`, it takes the fleet plan too. Before, Crew listed tasks that already had a worker as **Queued**, and they stayed after the workers closed.
+- The pitwall skill tells agents to run `pitwall fleet clear` when you stop a fleet, so tasks that never started leave Crew.
+- Your answers to Codex's questions show in the chat as an **Answered** line that opens to the question, instead of raw tagged JSON.
+- **Done** and **PR open** in the sidebar are notifications now: they go once you open the tab, and stay gone after a restart. The pull request number stays.
+- Tasks an earlier `pitwall adopt` left as **Queued** in Crew, although a worker had run them, go once the updated daemon starts.
+- The phone page and the Android app drop **Done** and **PR open** from a tab once you have looked at it, as the sidebar does. Opening the chat on the phone counts, for the sidebar too.
+
 ## v0.6.8
 
 - Add `--local` to `pitwall worktree new`, `"local": true` to a `pitwall fleet set` row and `local` to `worktreeNew`: the worker, its later stages, respawns and fix rounds are told to commit on the branch and not to push or open a pull request, and one that ends with commits reads as done. `pitwall race start` uses it for its workers (ENG-4029)

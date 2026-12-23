@@ -1,1 +1,0 @@
-- Your answers to Codex's questions show in the chat as an **Answered** line that opens to the question, instead of raw tagged JSON.
