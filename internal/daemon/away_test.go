@@ -401,3 +401,39 @@ func TestAwayChatTerminal(t *testing.T) {
 		t.Fatal("typing in the TUI's pane kept the chat's card")
 	}
 }
+
+// TestPhoneSeesTurn: a finished turn is news on the phone until a phone
+// shows its chat, also when it ends while one does; a beat that says a
+// phone left twice does not see a turn that ended in between.
+func TestPhoneSeesTurn(t *testing.T) {
+	d, _, _ := remoteDaemon(t)
+	finish := func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		a := model.Activity{PaneID: "a", WorkspaceID: d.st.Workspaces[0].ID, Provider: model.ProviderClaude, State: model.StateCompleted, UpdatedAt: time.Now()}
+		if i := d.activityIndex("a"); i >= 0 {
+			d.st.Activities[i] = a
+		} else {
+			d.st.Activities = append(d.st.Activities, a)
+		}
+	}
+	want := func(when string, seen bool) {
+		t.Helper()
+		if tab := d.phoneTabs()[0]; tab.Pane != "a" || tab.State != "completed" || tab.Seen != seen {
+			t.Fatalf("%s: pane %s state %s seen %v, want seen %v", when, tab.Pane, tab.State, tab.Seen, seen)
+		}
+	}
+	finish()
+	want("just finished", false)
+	d.awayView("a", true)
+	want("opened on the phone", true)
+	time.Sleep(time.Millisecond)
+	finish()
+	want("finished again", false)
+	d.awayView("a", false)
+	want("the phone showed it until it left", true)
+	time.Sleep(time.Millisecond)
+	finish()
+	d.awayView("a", false)
+	want("finished after the phone left", false)
+}

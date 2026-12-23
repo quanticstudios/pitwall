@@ -1,0 +1,1 @@
+- The phone page and the Android app drop **Done** and **PR open** from a tab once you have looked at it, as the sidebar does. Opening the chat on the phone counts, for the sidebar too.

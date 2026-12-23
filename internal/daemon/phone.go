@@ -113,7 +113,9 @@ func (d *Daemon) phoneTabs() []remote.Tab {
 	asked := make([]string, len(tabs))
 	var seats []seatCheck
 	var wchecks []workerCheck
+	acts := d.attended()
 	for i, t := range tabs {
+		tabs[i].Seen = !t.Exited && slices.ContainsFunc(acts, func(a model.Activity) bool { return a.PaneID == t.Pane && a.SeenDone() })
 		if t.Chat {
 			chats[i] = d.chats[t.Pane]
 		} else if t.Provider == model.ProviderClaude || t.Provider == model.ProviderCodex || t.Provider == model.ProviderAntigravity {

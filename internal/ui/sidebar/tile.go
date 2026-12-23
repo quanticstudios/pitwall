@@ -29,11 +29,9 @@ func finished(a *model.Activity) bool {
 }
 
 // seenDone reports whether a, the state of row id (a tab or an agent pane),
-// is a finished turn the user has looked at. Its row shows no state: Done
-// and PR open are news, and that is over; the PR chip stays. A turn that
-// resumes by itself still says when.
+// shows no state on its row (model.Activity.SeenDone); the PR chip stays.
 func (v *view) seenDone(id string, a *model.Activity) bool {
-	return (a.State == model.StateCompleted || a.State == model.StatePROpen) && !a.Unseen && v.unseen[id] == nil && a.Resumes.IsZero()
+	return a.SeenDone() && v.unseen[id] == nil
 }
 
 // cardAccent returns the accent color of an elevated action card (Error,

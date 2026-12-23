@@ -55,7 +55,7 @@ func headerState(t remote.Tab, open, online bool) headerStateKind {
 		return headerStateNeedsYou
 	case t.State == "working" || phone.Busy(t):
 		return headerStateWorking
-	case t.State == "completed" || t.State == "done":
+	case (t.State == "completed" || t.State == "done") && !t.Seen:
 		return headerStateDone
 	}
 	return headerStateIdle
@@ -88,7 +88,7 @@ func pillState(th *theme.Theme, t remote.Tab, open bool) (string, color.NRGBA) {
 		return t.Label, th.Muted // why: StateColor's green would read "Exited 1" as a success
 	case groupOf(t) == needsYou:
 		return "Needs you", th.Yellow
-	case t.State == "":
+	case t.State == "" || t.Seen:
 		return "", th.Muted
 	}
 	s := model.AgentState(t.State)

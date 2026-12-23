@@ -252,6 +252,13 @@ func PillLabel(a Activity) string {
 	return shortLabels[a.State]
 }
 
+// SeenDone reports whether a is a finished turn the user has looked at. Done
+// and PR open are news, and that is over: a tab's row shows neither. A turn
+// that resumes by itself still says when.
+func (a Activity) SeenDone() bool {
+	return (a.State == StateCompleted || a.State == StatePROpen) && !a.Unseen && a.Resumes.IsZero()
+}
+
 // AwaitPR is a as clients see it: a finished turn reads StatePROpen while
 // its tab's branch has an open pull request.
 func (s State) AwaitPR(a Activity) Activity {

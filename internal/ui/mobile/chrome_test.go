@@ -21,6 +21,7 @@ func TestPillState(t *testing.T) {
 		{remote.Tab{Item: remote.Item{State: "pending-approval"}}, true, "Needs you"},
 		{remote.Tab{Item: remote.Item{State: "working", Label: "Working"}}, true, "Working"},
 		{remote.Tab{Item: remote.Item{State: "completed"}}, true, "Done"},
+		{remote.Tab{Item: remote.Item{State: "completed", Label: "Done"}, Seen: true}, true, ""},
 		{remote.Tab{Item: remote.Item{State: "completed", Label: "Exited 1"}, Exited: true}, true, "Exited 1"},
 		{remote.Tab{}, true, ""},
 		{remote.Tab{Item: remote.Item{State: "working"}}, false, "Closed"},

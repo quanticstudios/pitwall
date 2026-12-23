@@ -121,6 +121,8 @@ its session's name and its group's. Each row shows the tab's name, its
 state (Working, Approval, Input, Done, Error), its agent and branch, and
 what the agent asks or said last. The page highlights each tab waiting for
 an approval, question, plan or form and counts that tab once in its title.
+Done and PR open go once you have looked at the turn, in the window or by
+opening the tab's chat here.
 Errors and failed checks stay visible without adding to the count.
 The count clears while offline and returns with the next list.
 Open the chat to see the request. For forms and requests in another
@@ -478,7 +480,8 @@ without tinted panels: each row leads with its repo icon and agent badge,
 shows the title over the branch in monospace, and puts the state pill
 (**Approval**, **Input**, **Working**, **Done**, **Parked**) on the right
 with inline **Allow** and **Deny** pills for answerable approvals,
-**Restart** for exited tabs, or the relative age. Tapping a row opens its
+**Restart** for exited tabs, or the relative age. **Done** and **PR open**
+go once you have looked at the turn, on either screen. Tapping a row opens its
 chat. The session chip or top-left menu button opens every machine's
 sessions with a red count of what waits in the others.
 
