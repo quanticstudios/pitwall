@@ -349,7 +349,7 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 			line = append(line, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
 				return stateWord(gtx, th, stateMark{word: "Offline", dot: th.Muted, ring: true}, base, l2, 0)
 			}})
-		case a != nil:
+		case a != nil && !v.seenDone(ws.ID, a):
 			m := markOf(th, *a)
 			line = append(line, item{right: true, w: func(gtx layout.Context) layout.Dimensions {
 				return stateWord(gtx, th, m, base, l2, v.t(s))

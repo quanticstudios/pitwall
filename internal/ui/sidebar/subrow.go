@@ -432,7 +432,7 @@ func (s *Sidebar) subRowAt(gtx layout.Context, v *view, tab string, e subEntry, 
 				return label(gtx, th, th.UIFont, th.Sp(theme.Caption), th.Readable(th.Muted, base), age)
 			}})
 		}
-		if a != nil {
+		if a != nil && !v.seenDone(e.id(), a) {
 			// The dot: the tab's line 2 counts their states once.
 			m := markOf(th, *a)
 			items = append(items, item{right: true, w: func(gtx layout.Context) layout.Dimensions { return stateDot(gtx, m, base, v.t(s)) }})

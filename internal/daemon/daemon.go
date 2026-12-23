@@ -780,6 +780,14 @@ func fromState(o Options, st model.State) *Daemon {
 		st.Stats = map[string]model.BranchStats{}
 	}
 	d := &Daemon{o: o, st: st, panes: map[string]Pane{}, sizes: map[string][2]int{}, inputs: map[string]chan []byte{}, holds: map[string]chan chan []byte{}, clients: map[*client]struct{}{}, watchers: map[*client]struct{}{}, resumed: map[string]time.Time{}, chats: map[string]*chat{}}
+	// What the user saw before a restart stays seen.
+	// shortcut: FocusedAt is per tab, so looking at one pane of a split marks
+	// them all seen across a restart; save it per pane if that loses a turn.
+	for _, p := range st.Panes {
+		if w := d.workspace(p.WorkspaceID); w != nil {
+			d.attnOf(p.ID).seen = w.FocusedAt
+		}
+	}
 	for id := range o.Providers {
 		if _, ok := knownProviderSpecs[id]; ok {
 			d.providerPath = readProviderSearchPath()

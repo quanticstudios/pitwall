@@ -147,9 +147,13 @@ Each sidebar row shows a tab's state:
 | Approval | The agent wants permission to run a tool                                   |
 | Plan     | The agent finished a plan and waits for approval                           |
 | PR open  | The agent finished its turn, and the tab's branch has an open pull request |
-| Done     | The agent finished its turn                                                |
+| Done     | The agent finished its turn, and you have not looked at it yet             |
 | Error    | The turn failed                                                            |
 | `go`     | A terminal is running that command                                         |
+
+Done goes once you open the tab: looking at the agent's pane in a focused
+window marks the turn seen, and the row then shows only its time. The hover
+card still says Done.
 
 A tab running an agent pitwall knows always shows it, idle or busy: the
 agent's logo replaces the row icon. The logo goes when the agent exits back
@@ -401,7 +405,8 @@ the processes in the pane's own foreground group, and nothing else's.
 | Amp        | none         | none (the logo only)    | no                      | no                   |
 | Aider      | none         | Working, Input and Done | no                      | no                   |
 
-After a restart, a resumed agent whose turn had finished still shows Done.
+After a restart, a resumed agent whose turn had finished still shows Done if
+you had not opened its tab since.
 One that was in the middle of a turn gets one line typed once it is back:
 pitwall restarted and resumed the session, so continue the task where it
 left off and leave the uncommitted work in place.

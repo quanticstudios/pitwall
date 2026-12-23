@@ -1,0 +1,1 @@
+- **Done** in the sidebar is a notification now: it goes once you open the tab, and stays gone after a restart.
