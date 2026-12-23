@@ -444,6 +444,7 @@ function faceEl(face, provider) {
 }
 
 function pillOf(t) {
+  if (t.seen) return ''; // a finished turn you have looked at
   if (t.label) return el('span', 'pill ' + t.state, t.label);
   return el('span', 'pill', t.send ? 'Idle' : 'Shell');
 }

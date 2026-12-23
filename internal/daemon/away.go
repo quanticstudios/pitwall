@@ -163,6 +163,9 @@ func (d *Daemon) awayPhone(id string, n int) {
 func (d *Daemon) awayView(id string, on bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if _, beating := d.away.beat[id]; on || beating {
+		d.phoneSaw(id)
+	}
 	if !on {
 		d.awayUnbeat(id)
 		d.awayLook(id)
@@ -185,6 +188,14 @@ func (d *Daemon) awayView(id string, on bool) {
 		}
 	})
 	d.awayLook(id)
+}
+
+// phoneSaw marks pane id's news seen, as looking at it in a window does: a
+// phone shows it, or did until now. Callers hold d.mu.
+func (d *Daemon) phoneSaw(id string) {
+	if slices.ContainsFunc(d.attended(), func(a model.Activity) bool { return a.PaneID == id && a.Unseen }) {
+		d.seePaneLocked(id)
+	}
 }
 
 // awayUnbeat forgets the phone's beat for chat id. Callers hold d.mu.

@@ -152,8 +152,8 @@ Each sidebar row shows a tab's state:
 | `go`     | A terminal is running that command                                         |
 
 Done and PR open go once you open the tab: looking at the agent's pane in a
-focused window marks the turn seen, and the row then shows only its time and
-pull request number. The hover card still says the state.
+focused window, or opening its chat on the phone, marks the turn seen, and the
+row then shows only its time and pull request number. The hover card still says the state.
 
 A tab running an agent pitwall knows always shows it, idle or busy: the
 agent's logo replaces the row icon. The logo goes when the agent exits back

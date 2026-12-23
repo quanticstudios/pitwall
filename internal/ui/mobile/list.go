@@ -967,6 +967,9 @@ func tabStatePill(th *theme.Theme, t remote.Tab) (text string, bg, fg color.NRGB
 		}
 		return lbl, th.SurfaceElevated, th.Muted
 	}
+	if t.Seen {
+		return "", color.NRGBA{}, color.NRGBA{}
+	}
 	switch model.AgentState(t.State) {
 	case model.StatePendingApproval:
 		return "Approval", theme.Mix(th.Surface, th.Yellow, 0.14), th.Yellow

@@ -65,10 +65,13 @@ type Tab struct {
 	// Spinner is the agent's spinner row while its turn runs, verb and
 	// detail, such as "Nesting… 9s · ↓ 232 tokens"; "" for none or from a
 	// daemon too old to send it.
-	Spinner     string `json:"spinner,omitempty"`
-	Exited      bool   `json:"exited,omitempty"`
-	ExitCode    int    `json:"exitCode,omitempty"`
-	ExitUnknown bool   `json:"exitUnknown,omitempty"`
+	Spinner string `json:"spinner,omitempty"`
+	// Seen says State is a finished turn the user has looked at
+	// (model.Activity.SeenDone), whose Done or PR open the phone leaves out.
+	Seen        bool `json:"seen,omitempty"`
+	Exited      bool `json:"exited,omitempty"`
+	ExitCode    int  `json:"exitCode,omitempty"`
+	ExitUnknown bool `json:"exitUnknown,omitempty"`
 	// Dropped are the ids of phone messages the pane's agent left before
 	// they went in, which the page shows as not sent.
 	Dropped []uint64 `json:"dropped,omitempty"`

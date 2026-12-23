@@ -43,7 +43,8 @@ func TestPanelWidth(t *testing.T) {
 // and never reaches the pane, while Ctrl+L reaches it to clear the screen.
 func TestPanelToggle(t *testing.T) {
 	for _, b := range []*config.Bindings{aide, conventional} {
-		u, keys := keyWindow(t, b)
+		now := time.Now() // stands still: on a slow machine the slide ended between key presses
+		u, keys := keyWindowClock(t, b, func() time.Time { return now })
 		fb := u.b.(*FakeBackend)
 		fb.mu.Lock()
 		fb.st.Panes[0].Provider = model.ProviderClaude

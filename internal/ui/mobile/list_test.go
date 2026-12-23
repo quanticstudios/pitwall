@@ -306,3 +306,17 @@ func TestBottomNavNothingDrawnOrHitUnderBar(t *testing.T) {
 		t.Fatalf("tap in bottom bar leaked to agent card underneath (opened %q)", a.chat.pane)
 	}
 }
+
+// TestSeenRowPill: a finished turn the user has looked at has no pill.
+func TestSeenRowPill(t *testing.T) {
+	for _, state := range []string{"completed", "pr-open"} {
+		tab := remote.Tab{Item: remote.Item{State: state, Label: "Done"}}
+		if text, _, _ := tabStatePill(theme.Dark(), tab); text == "" {
+			t.Errorf("%s: a new turn has no pill", state)
+		}
+		tab.Seen = true
+		if text, _, _ := tabStatePill(theme.Dark(), tab); text != "" {
+			t.Errorf("%s: a seen turn still says %q", state, text)
+		}
+	}
+}
