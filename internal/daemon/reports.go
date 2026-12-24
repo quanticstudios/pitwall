@@ -64,11 +64,14 @@ func reportText(msg string) string {
 
 var (
 	statusLabel = regexp.MustCompile(`(?i)^status\s*:\s*`)
-	sentenceEnd = regexp.MustCompile(`[.!?]\s+`)
-	reportWord  = regexp.MustCompile(`[\pL\pN'’]+`)
-	// notWords are a report's code spans and commit hashes, and "nothing was
+	// sectionTitle is a heading that names a part of the report. Any other
+	// heading can be the news itself: "Do not merge: CI failed".
+	sectionTitle = regexp.MustCompile(`(?i)^(?:status|summary|overview|report|results?|changes|what changed|what i did|final report):?$`)
+	sentenceEnd  = regexp.MustCompile(`[.!?]\s+`)
+	reportWord   = regexp.MustCompile(`[\pL\pN'’]+`)
+	// notWords are the branch a report names, commit hashes, and "nothing was
 	// pushed": the only negation that says no more than the card does.
-	notWords = regexp.MustCompile("(?i)`[^`]*`|\\b[0-9a-f]{7,40}\\b|\\b(?:nothing|not|haven['’]t|hasn['’]t)(?: (?:was|is|has|been|yet))* pushed\\b")
+	notWords = regexp.MustCompile("(?i)\\b(?:on|in|to|branch|worktree) `[^`\\s]+`|\\b[0-9a-f]{7,40}\\b|\\b(?:nothing|not|haven['’]t|hasn['’]t)(?: (?:was|is|has|been|yet))* pushed\\b")
 )
 
 // openerWords are the words of a sentence that only says the work is
@@ -77,7 +80,7 @@ var (
 var openerWords = func() map[string]bool {
 	m := map[string]bool{}
 	for _, w := range strings.Fields("status done complete completed finished ready committed commit commits " +
-		"pushed locally local branch worktree everything all work is are was it it's now and but with the a on in as at to") {
+		"pushed locally local branch worktree everything all work is are was it it's now and with the a on in as at to") {
 		m[w] = true
 	}
 	return m
@@ -109,7 +112,7 @@ func reportHeadline(body string) string {
 		if first == "" {
 			first = l
 		}
-		if heading { // it names a section, the text under it says what happened
+		if heading && sectionTitle.MatchString(l) { // the text under it says what happened
 			continue
 		}
 		l = statusLabel.ReplaceAllString(l, "")
