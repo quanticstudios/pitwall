@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +67,8 @@ func reportFrame(t *testing.T, th *theme.Theme, tr *Transcript, s *session.Snaps
 }
 
 // TestReportRows checks the cards sit in the log by time, in both
-// layouts: the first two after the first turn, the third after the last.
+// layouts: the first two share one after the first turn, the third is after
+// the last.
 func TestReportRows(t *testing.T) {
 	s, reps := reportChat()
 	for _, lay := range []string{LayoutLedger, LayoutColumn} {
@@ -75,13 +77,17 @@ func TestReportRows(t *testing.T) {
 		var order []string
 		for _, r := range tr.rows {
 			switch {
-			case r.rep != nil:
-				order = append(order, r.rep.Name)
+			case len(r.reps) > 0:
+				var names []string
+				for _, rep := range r.reps {
+					names = append(names, rep.Name)
+				}
+				order = append(order, strings.Join(names, "+"))
 			case !r.isTail() && r.res == nil && r.b.kind == blockPrompt:
 				order = append(order, s.Content[r.b.lo].ID)
 			}
 		}
-		want := []string{"p1", "phone-polish", "since-you-left", "p2", "chat-type"}
+		want := []string{"p1", "phone-polish+since-you-left", "p2", "chat-type"}
 		if len(order) != len(want) {
 			t.Fatalf("%s: rows %v, want %v", lay, order, want)
 		}
@@ -121,6 +127,60 @@ func TestReportCardOpens(t *testing.T) {
 	}
 }
 
+// fleetReports are seven workers that ended one after the other, one Blocked.
+func fleetReports() []model.Report {
+	var reps []model.Report
+	for i, r := range []model.Report{
+		{Name: "polish-regions", Line: "Split and duplicate now work on arrangement clips in fixture sessions. The self-test passes, and it's committed locally as bcba0b07 on polish-regions, not pushed."},
+		{Name: "polish-menu", Line: "The context menu is finished and committed locally as 3cf65047 on polish-menu. Nothing is pushed, and nothing in the app calls it yet."},
+		{Name: "polish-drag", PR: 612, Line: "The clip drag is fixed and committed on polish-drag (f8d27b90, 178a2e8b). Nothing was pushed. The build and all tests pass, but only against a fake Qt bridge."},
+		{Name: "solid-arrange", Status: model.ReportBlocked, Line: "Needs the real engine to check the arrange view."},
+		{Name: "polish-edit", Line: "All 10 Rev B views render byte-identical to how they did before my change."},
+		{Name: "polish-mixer", Line: "The build, unit tests and new browser test all pass."},
+		{Name: "polish-timeline", Line: "Ctrl+D and S now work on any writable selected clip when no engine is connected. With an engine, they still only work on native clips."},
+	} {
+		if r.Status == "" {
+			r.Status = model.ReportDone
+		}
+		r.Tab, r.Pane, r.Turn, r.At = r.Name, r.Name, 1, time.Date(2026, 11, 27, 14, 5+i, 0, 0, time.UTC)
+		reps = append(reps, r)
+	}
+	return reps
+}
+
+// TestReportGroupOpens checks a click on one worker of a group opens that
+// worker, and its report in place once its tab is gone.
+func TestReportGroupOpens(t *testing.T) {
+	reps := fleetReports()
+	for i := range reps {
+		reps[i].Body = "All of it."
+	}
+	var asked []string
+	live := true
+	for _, w := range []int{400, 800} { // the names above the text, and beside it
+		asked, live = nil, true
+		tr := &Transcript{OpenReport: func(r model.Report) bool { asked = append(asked, r.Tab); return live }}
+		tr.init()
+		draw := func() int {
+			var ops op.Ops
+			gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(w, 2000)}}
+			d := &cdraw{t: tr, th: theme.Dark()}
+			return d.reportGroup(gtx, reps).Size.Y
+		}
+		key := "report:" + reps[4].Key()
+		tr.click(key).Click()
+		h := draw()
+		if len(asked) != 1 || asked[0] != "polish-edit" || tr.open[key] {
+			t.Fatalf("%d px: asked %v, open %v: want polish-edit's tab opened", w, asked, tr.open[key])
+		}
+		live = false
+		tr.click(key).Click()
+		if got := draw(); !tr.open[key] || got <= h {
+			t.Fatalf("%d px: open %v, %d px tall after %d: want the report in place", w, tr.open[key], got, h)
+		}
+	}
+}
+
 // TestReportShots renders the three cards in Ledger and Column at 1440
 // px, dark, to PITWALL_REPORT_SHOTS for the PR.
 func TestReportShots(t *testing.T) {
@@ -132,12 +192,14 @@ func TestReportShots(t *testing.T) {
 	for _, c := range []struct {
 		name, lay string
 		reps      []model.Report
+		w         int
 	}{
-		{"reports-ledger-1440.png", LayoutLedger, reps}, {"reports-column-1440.png", LayoutColumn, reps},
-		{"reports-ledger-1440-before.png", LayoutLedger, nil}, {"reports-column-1440-before.png", LayoutColumn, nil},
+		{"reports-group-1440.png", LayoutLedger, fleetReports(), 1440}, {"reports-group-900.png", LayoutColumn, fleetReports(), 900}, {"reports-group-420.png", LayoutColumn, fleetReports(), 420},
+		{"reports-ledger-1440.png", LayoutLedger, reps, 1440}, {"reports-column-1440.png", LayoutColumn, reps, 1440},
+		{"reports-ledger-1440-before.png", LayoutLedger, nil, 1440}, {"reports-column-1440-before.png", LayoutColumn, nil, 1440},
 	} {
 		tr := &Transcript{Dir: "/repo", ChatLayout: c.lay, ToolCalls: ToolsAll, Width: 760, Reports: c.reps}
-		img := reportFrame(t, theme.Dark(), tr, s, 1440, 640)
+		img := reportFrame(t, theme.Dark(), tr, s, c.w, 800)
 		f, err := os.Create(filepath.Join(dir, c.name))
 		if err != nil {
 			t.Fatal(err)

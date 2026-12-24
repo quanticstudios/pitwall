@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 )
@@ -25,8 +27,8 @@ var prRef = regexp.MustCompile(`(?i)\bPR #?(\d+)\b|/pull/(\d+)\b`)
 // parseReport reads how a worker's final reply ended: its last non-empty
 // line is DONE, BLOCKED or BLOCKED: <why>, with any markdown emphasis
 // around it; anything else is in progress. line is the reason a blocked
-// worker gave, else the report's first line; body is the report without
-// the status line.
+// worker gave, else what the report says first past its status opener (see
+// reportHeadline); body is the report without the status line.
 func parseReport(msg string) (status model.ReportStatus, line, body string) {
 	lines := strings.Split(strings.TrimSpace(msg), "\n")
 	last := strings.Trim(lines[len(lines)-1], " \t\r*_`>")
@@ -45,7 +47,7 @@ func parseReport(msg string) (status model.ReportStatus, line, body string) {
 	}
 	body = strings.TrimSpace(strings.Join(lines, "\n"))
 	if line == "" {
-		line = firstReportLine(body)
+		line = reportHeadline(body)
 	}
 	return status, cut(line, reportLineCut), cut(body, reportBodyCut)
 }
@@ -60,17 +62,82 @@ func reportText(msg string) string {
 	return strings.TrimSpace(msg[:max(i, 0)])
 }
 
-// firstReportLine is body's first line with words in it, its markdown
-// marks taken off.
-func firstReportLine(body string) string {
-	for l := range strings.SplitSeq(body, "\n") {
-		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "#>-*| "))
-		l = strings.ReplaceAll(l, "**", "")
-		if l != "" && !strings.HasPrefix(l, "```") && strings.Trim(l, "-=_*") != "" {
-			return l
+var (
+	statusLabel = regexp.MustCompile(`(?i)^status\s*:\s*`)
+	// sectionTitle is a heading that names a part of the report. Any other
+	// heading can be the news itself: "Do not merge: CI failed".
+	sectionTitle = regexp.MustCompile(`(?i)^(?:status|summary|overview|report|results?|changes|what changed|what i did|final report):?$`)
+	sentenceEnd  = regexp.MustCompile(`[.!?]\s+`)
+	reportWord   = regexp.MustCompile(`[\pL\pN'’]+`)
+	// notWords are the branch a report names, commit hashes, and "nothing was
+	// pushed": the only negation that says no more than the card does.
+	notWords = regexp.MustCompile("(?i)\\b(?:on|in|to|branch|worktree) `[^`\\s]+`|\\b[0-9a-f]{7,40}\\b|\\b(?:nothing|not|haven['’]t|hasn['’]t)(?: (?:was|is|has|been|yet))* pushed\\b")
+)
+
+// openerWords are the words of a sentence that only says the work is
+// finished and committed, which the card's status already shows. A sentence
+// with any other word stays, "not finished" included.
+var openerWords = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields("status done complete completed finished ready committed commit commits " +
+		"pushed locally local branch worktree everything all work is are was it it's now and with the a on in as at to") {
+		m[w] = true
+	}
+	return m
+}()
+
+// onlyOpener reports whether sentence s says no more than that the work is
+// finished and committed.
+func onlyOpener(s string) bool {
+	for _, w := range reportWord.FindAllString(notWords.ReplaceAllString(s, " "), -1) {
+		if !openerWords[strings.ToLower(w)] {
+			return false
 		}
 	}
-	return ""
+	return true
+}
+
+// reportHeadline is the first line of body that says what the worker did,
+// from its first such sentence on, its markdown marks taken off. With none
+// it is body's first line with words in it.
+func reportHeadline(body string) string {
+	first := ""
+	for l := range strings.SplitSeq(body, "\n") {
+		heading := strings.HasPrefix(strings.TrimSpace(l), "#")
+		l = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(l), "#>-*| "))
+		l = strings.ReplaceAll(l, "**", "")
+		if l == "" || strings.HasPrefix(l, "```") || strings.Trim(l, "-=_*") == "" {
+			continue
+		}
+		if first == "" {
+			first = l
+		}
+		if heading && sectionTitle.MatchString(l) { // the text under it says what happened
+			continue
+		}
+		l = statusLabel.ReplaceAllString(l, "")
+		for l != "" {
+			end := len(l)
+			if at := sentenceEnd.FindStringIndex(l); at != nil {
+				end = at[1]
+			}
+			if !onlyOpener(l[:end]) {
+				return plainLine(l)
+			}
+			l = l[end:]
+		}
+	}
+	return plainLine(first)
+}
+
+// plainLine is l without code marks, its first letter a capital when it
+// starts with a plain word.
+func plainLine(l string) string {
+	r, n := utf8.DecodeRuneInString(l)
+	if w := reportWord.FindString(l); w != "" && strings.HasPrefix(l, w) && strings.ToLower(w) == w && (len(l) == len(w) || strings.IndexByte(" ,;:", l[len(w)]) >= 0) {
+		l = string(unicode.ToUpper(r)) + l[n:]
+	}
+	return strings.ReplaceAll(l, "`", "")
 }
 
 func cut(s string, n int) string {

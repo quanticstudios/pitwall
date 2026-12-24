@@ -387,11 +387,18 @@ the orchestrator's chat, in Ledger and Column alike, at the time it came:
   `DONE`, **Blocked** (red) when it is `BLOCKED: <why>`, **In progress**
   (blue) when it is neither;
 - the worker's name, its pull request when it has one, and the time;
-- the reason for Blocked, else the first line of the reply.
+- the reason for Blocked, else what the reply says first. An opener such as
+  "Status: finished and committed as `4628dd50`. Nothing was pushed." is
+  skipped when more follows it.
 
-Click a card to open the worker's tab. Once that tab closed, the click
-opens the report in place instead. Each turn makes one card. The daemon
+Reports that come in with no message between them share one card: a count
+on top, such as "1 Blocked, 6 Done", then a row for each. A row that is not
+Done says so.
+
+Click a card or a row to open the worker's tab. Once that tab closed, the
+click opens the report in place instead. Each turn makes one report. The daemon
 keeps the last 30 per chat until it restarts.
+
 ### Turn headlines
 
 The same setting writes each finished turn a one-line headline for the

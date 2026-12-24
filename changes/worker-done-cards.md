@@ -1,0 +1,2 @@
+- Workers that finish one after the other now share one card in their orchestrator's chat, on the desktop and the phone: a count such as "1 Blocked, 6 Done", then a row for each worker. A click on a row opens that worker.
+- A worker's report line now starts with what it did. "Status: finished and committed as ..." is skipped when the report says more.

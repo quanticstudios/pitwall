@@ -23,7 +23,7 @@ func TestParseReport(t *testing.T) {
 		{"blocked", "Built the parser.\nBLOCKED: needs the card's placement", model.ReportBlocked, "needs the card's placement", "Built the parser."},
 		{"blocked bare", "Tried twice.\nBLOCKED", model.ReportBlocked, "Tried twice.", "Tried twice."},
 		{"neither", "Still running the suite.", model.ReportProgress, "Still running the suite.", "Still running the suite."},
-		{"trailing whitespace", "## Status\n**Shipped** the fix.\n  DONE  \n\n \t", model.ReportDone, "Status", "## Status\n**Shipped** the fix."},
+		{"trailing whitespace", "## Status\n**Shipped** the fix.\n  DONE  \n\n \t", model.ReportDone, "Shipped the fix.", "## Status\n**Shipped** the fix."},
 		{"emphasis", "All green.\n**DONE**", model.ReportDone, "All green.", "All green."},
 		{"quotes DONE mid-text", "The last line must say DONE.\nI have not checked CI yet.", model.ReportProgress, "The last line must say DONE.", "The last line must say DONE.\nI have not checked CI yet."},
 		{"DONE inside a line", "Tests: DONE", model.ReportProgress, "Tests: DONE", "Tests: DONE"},
@@ -32,6 +32,34 @@ func TestParseReport(t *testing.T) {
 		s, line, body := parseReport(c.msg)
 		if s != c.status || line != c.line || body != c.body {
 			t.Errorf("%s: got %q %q %q, want %q %q %q", c.name, s, line, body, c.status, c.line, c.body)
+		}
+	}
+}
+
+// TestReportHeadline checks a card opens with what the worker did, not with
+// the finished-and-committed line it often starts on, and that a line saying
+// something is wrong is never taken for that opener.
+func TestReportHeadline(t *testing.T) {
+	for body, want := range map[string]string{
+		"Status: complete. Split and duplicate now work on clips. It's committed locally as `bcba0b07` on `polish-regions`, not pushed.": "Split and duplicate now work on clips. It's committed locally as bcba0b07 on polish-regions, not pushed.",
+		"Status: the context menu is finished and committed locally as `3cf65047`.":                                                      "The context menu is finished and committed locally as 3cf65047.",
+		"Status: finished and committed locally on `polish-edit` as `a67e2ab2`. Nothing was pushed. All 10 views render the same.":       "All 10 views render the same.",
+		"Status: finished and committed as `7ecacdb9` on `polish-timeline`, with nothing pushed. All 10 views match.":                    "All 10 views match.",
+		"Done, committed as 4628dd50.\n\n- `fit` keeps the ratio":                                                                        "fit keeps the ratio",
+		"## Status\nComplete.\n## Changes\nThe mixer has faders.":                                                                        "The mixer has faders.",
+		"## Do not merge: CI failed\nUpdated the parser.":                                                                                "Do not merge: CI failed",
+		"Status: `FAIL`. The parser is new.":                                                                                             "FAIL. The parser is new.",
+		"Done, but `make test` is red. The parser is new.":                                                                               "Done, but make test is red. The parser is new.",
+		"Status: not finished. The build fails.":                                                                                         "Not finished. The build fails.",
+		"Status: finished, not committed. The hook fails.":                                                                               "Finished, not committed. The hook fails.",
+		"Everything that works is already committed on `x` as `b1caf634`.":                                                               "Everything that works is already committed on x as b1caf634.",
+		"Status: finished and committed as `4628dd50`.":                                                                                  "Status: finished and committed as 4628dd50.",
+		"pitwall.toml has the new key.":                                                                                                  "pitwall.toml has the new key.",
+		"完了しました。":                                                                                                                        "完了しました。",
+		"":                                                                                                                               "",
+	} {
+		if got := reportHeadline(body); got != want {
+			t.Errorf("reportHeadline(%q)\n got %q\nwant %q", body, got, want)
 		}
 	}
 }
