@@ -62,13 +62,15 @@ func (c *chatView) withReports(gtx C, th *theme.Theme, ce chatEnv, i int, w layo
 	if j < 0 || j >= len(c.data.Entries) || len(c.reps.under[c.data.Entries[j].Seq]) == 0 {
 		return w(gtx)
 	}
-	kids := []layout.FlexChild{layout.Rigid(w)}
-	for _, r := range c.reps.under[c.data.Entries[j].Seq] {
-		kids = append(kids, layout.Rigid(func(gtx C) D {
-			return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D { return c.reportCard(gtx, th, ce, r) })
-		}))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+	rs := c.reps.under[c.data.Entries[j].Seq]
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(w), layout.Rigid(func(gtx C) D {
+		return layout.Inset{Top: 10}.Layout(gtx, func(gtx C) D {
+			if len(rs) == 1 {
+				return c.reportCard(gtx, th, ce, rs[0])
+			}
+			return c.reportGroup(gtx, th, ce, rs)
+		})
+	}))
 }
 
 // reportColor is a status's color: Done green, In progress blue, Blocked red.
@@ -86,6 +88,60 @@ func reportColor(th *theme.Theme, s model.ReportStatus) color.NRGBA {
 // pull request, then the status and a line or two of the report. A tap
 // opens the worker's tab, or, once that tab is gone, the report in place.
 func (c *chatView) reportCard(gtx C, th *theme.Theme, ce chatEnv, r model.Report) D {
+	b := c.reportClick(gtx, ce, r)
+	fill := th.Surface
+	if b.Pressed() {
+		fill = th.Pressed
+	}
+	return kit.Clickable(gtx, b, func(gtx C) D {
+		gtx.Constraints.Min.Y = gtx.Dp(48)
+		return box(gtx, fill, th.BorderSubtle, 12, layout.Inset{Left: 14, Right: 14, Top: 11, Bottom: 12}, func(gtx C) D {
+			return c.reportText(gtx, th, r, true)
+		})
+	})
+}
+
+// reportGroup is reports rs, which came in with nothing between them, in
+// one card: how many ended how, then each worker. A tap on one does what a
+// tap on its card does.
+func (c *chatView) reportGroup(gtx C, th *theme.Theme, ce chatEnv, rs []model.Report) D {
+	return box(gtx, th.Surface, th.BorderSubtle, 12, layout.Inset{Left: 1, Right: 1, Top: 11, Bottom: 5}, func(gtx C) D {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		kids := []layout.FlexChild{layout.Rigid(func(gtx C) D {
+			return layout.Inset{Left: 14, Right: 14, Bottom: 3}.Layout(gtx, func(gtx C) D {
+				statuses, counts := model.ReportTally(rs)
+				var parts []layout.FlexChild
+				for i, s := range statuses {
+					parts = append(parts, layout.Rigid(func(gtx C) D {
+						return layout.Inset{Right: 12}.Layout(gtx, func(gtx C) D {
+							return label(gtx, th, weight(th.UIFont, font.SemiBold), 13.5, th.Readable(reportColor(th, s), th.Surface), 1, strconv.Itoa(counts[i])+" "+s.Label())
+						})
+					}))
+				}
+				return layout.Flex{}.Layout(gtx, parts...)
+			})
+		})}
+		for _, r := range rs {
+			kids = append(kids, layout.Rigid(func(gtx C) D {
+				b := c.reportClick(gtx, ce, r)
+				fill := th.Surface
+				if b.Pressed() {
+					fill = th.Pressed
+				}
+				return kit.Clickable(gtx, b, func(gtx C) D {
+					gtx.Constraints.Min.Y = gtx.Dp(48)
+					return box(gtx, fill, color.NRGBA{}, 0, layout.Inset{Left: 14, Right: 14, Top: 7, Bottom: 7}, func(gtx C) D {
+						return c.reportText(gtx, th, r, r.Status != model.ReportDone)
+					})
+				})
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+	})
+}
+
+// reportClick is report r's tap, handled.
+func (c *chatView) reportClick(gtx C, ce chatEnv, r model.Report) *widget.Clickable {
 	key := r.Key()
 	if c.reps.click == nil {
 		c.reps.click, c.reps.open = map[string]*widget.Clickable{}, map[string]bool{}
@@ -100,52 +156,52 @@ func (c *chatView) reportCard(gtx C, th *theme.Theme, ce chatEnv, r model.Report
 			c.reps.open[key] = !c.reps.open[key]
 		}
 	}
+	return b
+}
+
+// reportText is what report r says, its status in words when status is set.
+func (c *chatView) reportText(gtx C, th *theme.Theme, r model.Report, status bool) D {
 	col := reportColor(th, r.Status)
-	fill := th.Surface
-	if b.Pressed() {
-		fill = th.Pressed
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	kids := []layout.FlexChild{
+		layout.Rigid(func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return circle(gtx, col, 8) }),
+				layout.Rigid(layout.Spacer{Width: 9}.Layout),
+				layout.Flexed(1, func(gtx C) D {
+					return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, th.Fg, 1, r.Name)
+				}),
+				layout.Rigid(func(gtx C) D {
+					if r.PR == 0 {
+						return D{}
+					}
+					return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+						return label(gtx, th, th.UIFont, 13.5, th.Muted, 1, "PR #"+strconv.Itoa(r.PR))
+					})
+				}),
+			)
+		}),
+		layout.Rigid(gap(4)),
+		layout.Rigid(func(gtx C) D {
+			return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					if !status {
+						return D{}
+					}
+					return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D {
+						return label(gtx, th, weight(th.UIFont, font.SemiBold), 14.5, th.Readable(col, th.Surface), 1, r.Status.Label())
+					})
+				}),
+				layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 14.5, th.Fg, 2, r.Line) }),
+			)
+		}),
 	}
-	return kit.Clickable(gtx, b, func(gtx C) D {
-		gtx.Constraints.Min.Y = gtx.Dp(48)
-		return box(gtx, fill, th.BorderSubtle, 12, layout.Inset{Left: 14, Right: 14, Top: 11, Bottom: 12}, func(gtx C) D {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			kids := []layout.FlexChild{
-				layout.Rigid(func(gtx C) D {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx C) D { return circle(gtx, col, 8) }),
-						layout.Rigid(layout.Spacer{Width: 9}.Layout),
-						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, th.Fg, 1, r.Name)
-						}),
-						layout.Rigid(func(gtx C) D {
-							if r.PR == 0 {
-								return D{}
-							}
-							return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
-								return label(gtx, th, th.UIFont, 13.5, th.Muted, 1, "PR #"+strconv.Itoa(r.PR))
-							})
-						}),
-					)
-				}),
-				layout.Rigid(gap(4)),
-				layout.Rigid(func(gtx C) D {
-					return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.SemiBold), 14.5, th.Readable(col, th.Surface), 1, r.Status.Label())
-						}),
-						layout.Rigid(layout.Spacer{Width: 8}.Layout),
-						layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 14.5, th.Muted, 2, r.Line) }),
-					)
-				}),
-			}
-			if c.reps.open[key] && r.Body != "" {
-				kids = append(kids, layout.Rigid(gap(8)), layout.Rigid(func(gtx C) D {
-					return label(gtx, th, th.UIFont, 14.5, th.Fg, 30, r.Body)
-				}))
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
-		})
-	})
+	if c.reps.open[r.Key()] && r.Body != "" {
+		kids = append(kids, layout.Rigid(gap(8)), layout.Rigid(func(gtx C) D {
+			return label(gtx, th, th.UIFont, 14.5, th.Fg, 30, r.Body)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }
 
 // openWorker opens the chat of tab on machine m after this frame, the

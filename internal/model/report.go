@@ -16,7 +16,8 @@ type Report struct {
 	PR     int          `json:"pr,omitempty"`
 	Status ReportStatus `json:"status"`
 	// Line is one or two lines from the report: the reason a blocked
-	// worker gave, else the report's first line. Body is the report
+	// worker gave, else what the report says first past "Status: finished
+	// and committed". Body is the report
 	// without its status line, cut, for the card opened in place.
 	Line string    `json:"line,omitempty"`
 	Body string    `json:"body,omitempty"`
@@ -42,6 +43,23 @@ func (s ReportStatus) Label() string {
 		return "Blocked"
 	}
 	return "In progress"
+}
+
+// ReportTally counts rs by status, what needs a look first: "1 Blocked",
+// "8 Done". Statuses with none are left out.
+func ReportTally(rs []Report) (statuses []ReportStatus, counts []int) {
+	for _, s := range []ReportStatus{ReportBlocked, ReportProgress, ReportDone} {
+		n := 0
+		for _, r := range rs {
+			if r.Status == s {
+				n++
+			}
+		}
+		if n > 0 {
+			statuses, counts = append(statuses, s), append(counts, n)
+		}
+	}
+	return statuses, counts
 }
 
 // Key tells one card from another: a pane's turn.

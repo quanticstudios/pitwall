@@ -308,7 +308,7 @@ type trow struct {
 	divider  bool      // Ledger: draw a top hairline before this turn
 	inTurn   bool      // Ledger: align row inside the agent's 768 dp text column
 
-	rep *model.Report // a worker's report card
+	reps []model.Report // workers' reports with nothing between them, one card
 }
 
 // rowSeg is which piece of its block a row draws.
@@ -327,7 +327,7 @@ const (
 	segHeadline                  // a finished turn folded to its headline, see headlines.go
 )
 
-func (r *trow) isTail() bool { return r.tail != nil || r.seg == segInterrupted || r.rep != nil }
+func (r *trow) isTail() bool { return r.tail != nil || r.seg == segInterrupted || len(r.reps) > 0 }
 
 type visFold struct {
 	id  string
@@ -1261,8 +1261,10 @@ func (t *Transcript) layoutChat(gtx layout.Context, th *theme.Theme, s *session.
 			}
 		}
 		switch {
-		case r.rep != nil:
-			dims = d.reportCard(gtx, r.rep)
+		case len(r.reps) == 1:
+			dims = d.reportCard(gtx, &r.reps[0])
+		case len(r.reps) > 1:
+			dims = d.reportGroup(gtx, r.reps)
 		case r.tail != nil:
 			dims = r.tail(gtx)
 		case r.seg == segInterrupted:
