@@ -89,6 +89,8 @@ type liveness struct {
 	// last went in: a popup press checks no other key got between its reads.
 	inputGen map[string]uint64
 	inputAt  map[string]time.Time
+	// enterAt is when the last Enter went to each pane (startedSession).
+	enterAt map[string]time.Time
 	// endedAt is when a non-hook transition (screen detection, settle, OSC 7501,
 	// or quiet recovery) last ended a working or waiting stretch on the pane.
 	endedAt map[string]time.Time

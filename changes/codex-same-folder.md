@@ -1,0 +1,1 @@
+- Fixed an empty chat for a Codex tab opened in a folder where another Codex tab already runs.

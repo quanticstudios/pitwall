@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -126,12 +128,13 @@ func isShell(c string) bool { return c != "" && (c == shellComm || slices.Contai
 // whose session it continues, else, for a session no pane holds yet, the
 // one pane whose foreground Codex TUI runs in the hook's cwd. A hook
 // without a transcript, as a /side fork's or an app-server's own short
-// thread, only ever continues a session. Two Codex panes in one folder
-// leave a new session unplaced: nothing the hook carries tells them apart.
+// thread, only ever continues a session. Of several Codex panes in one
+// folder, it is the one that started the session (startedSession).
 func (d *Daemon) codexPane(payload []byte, fgs map[int]string, live map[string]Pane) string {
 	var p struct {
 		SessionID string `json:"session_id"`
 		Cwd       string `json:"cwd"`
+		Event     string `json:"hook_event_name"`
 	}
 	if json.Unmarshal(payload, &p) != nil {
 		return ""
@@ -151,9 +154,47 @@ func (d *Daemon) codexPane(payload []byte, fgs map[int]string, live map[string]P
 	if agent.Transcript(payload) == "" || !filepath.IsAbs(p.Cwd) {
 		return ""
 	}
-	found := ""
+	in := map[int]string{}
 	for g, id := range fgs {
-		if commOf(g) != "codex" || filepath.Clean(live[id].Cwd()) != filepath.Clean(p.Cwd) {
+		if commOf(g) == "codex" && filepath.Clean(live[id].Cwd()) == filepath.Clean(p.Cwd) {
+			in[g] = id
+		}
+	}
+	if len(in) == 1 {
+		for _, id := range in {
+			return id
+		}
+	}
+	return d.startedSession(p.SessionID, p.Event == "UserPromptSubmit", in)
+}
+
+const (
+	// sessionStart bounds how long after its start a Codex TUI opens its
+	// first session.
+	sessionStart = 10 * time.Second
+	// promptHook bounds how long after Enter a prompt's hook arrives.
+	promptHook = 3 * time.Second
+)
+
+// startedSession is the one pane of in, Codex panes by foreground group,
+// that a new session sid belongs to: its TUI started just before the
+// session was made, or, for a prompt's hook, it just got an Enter, as after
+// /new. "" when no pane fits, or more than one does.
+func (d *Daemon) startedSession(sid string, prompt bool, in map[int]string) string {
+	made, now := uuidTime(sid), time.Now()
+	found := ""
+	for g, id := range in {
+		fits := false
+		if at := startOf(g); !at.IsZero() && !made.IsZero() {
+			// why: a second of slack, for the clocks' rounding
+			fits = made.After(at.Add(-time.Second)) && made.Before(at.Add(sessionStart))
+		}
+		if prompt && !fits {
+			d.mu.Lock()
+			fits = now.Sub(d.live.enterAt[id]) < promptHook
+			d.mu.Unlock()
+		}
+		if !fits {
 			continue
 		}
 		if found != "" {
@@ -162,4 +203,17 @@ func (d *Daemon) codexPane(payload []byte, fgs map[int]string, live map[string]P
 		found = id
 	}
 	return found
+}
+
+// uuidTime is when a version 7 UUID, as Codex's session ids are, was made;
+// zero for any other id.
+func uuidTime(id string) time.Time {
+	if len(id) != 36 || id[8] != '-' || id[14] != '7' {
+		return time.Time{}
+	}
+	ms, err := strconv.ParseInt(id[:8]+id[9:13], 16, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
 }

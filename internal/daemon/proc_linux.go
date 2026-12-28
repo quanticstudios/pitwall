@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -119,6 +120,17 @@ func statField(pid, n int) int {
 	}
 	v, _ := strconv.Atoi(f[n-3])
 	return v
+}
+
+// procStart is when pid started, or zero. Its stat counts from boot in
+// clock ticks, 100 a second on every Linux that Go runs on.
+func procStart(pid int) time.Time {
+	ticks := statField(pid, 22)
+	var up unix.Timespec
+	if ticks <= 0 || unix.ClockGettime(unix.CLOCK_BOOTTIME, &up) != nil {
+		return time.Time{}
+	}
+	return time.Now().Add(time.Duration(ticks)*(time.Second/100) - time.Duration(up.Nano()))
 }
 
 // children lists pid's children across its threads: a child is listed under

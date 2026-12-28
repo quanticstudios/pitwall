@@ -11,6 +11,10 @@ import (
 // be read; tests swap it for a fake process tree.
 var parentOf = procParent
 
+// startOf is when a process started, zero when it cannot be read; tests
+// swap it too.
+var startOf = procStart
+
 // nestedHook reports whether a hook comes from an agent that the pane's
 // agent started, such as `claude -p` run from its Bash tool, given the pid of
 // the hook process. Such a hook is dropped, so the child never takes over
