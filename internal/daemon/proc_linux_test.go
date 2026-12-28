@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -280,5 +281,20 @@ func TestNotUserStartedInPane(t *testing.T) {
 		if why := d.notUser("gui", pid); (why == "") != ok {
 			t.Errorf("pid %d: %q, want ok %v", pid, why, ok)
 		}
+	}
+}
+
+func TestProcStart(t *testing.T) {
+	before := time.Now()
+	c := exec.Command("sleep", "5")
+	if err := c.Start(); err != nil {
+		t.Skip(err)
+	}
+	defer func() { c.Process.Kill(); c.Wait() }()
+	if got := procStart(c.Process.Pid); got.Before(before.Add(-time.Second)) || got.After(time.Now().Add(time.Second)) {
+		t.Errorf("procStart = %v, want about %v", got, before)
+	}
+	if got := procStart(-1); !got.IsZero() {
+		t.Errorf("procStart of no process = %v", got)
 	}
 }

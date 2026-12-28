@@ -602,11 +602,54 @@ func TestCodexRoute(t *testing.T) {
 	if got := send(311, "new", w("a"), true); got != "" {
 		t.Errorf("a new session in two Codex panes' folder went to %q", got)
 	}
-	if got := send(611, "sb", w("a"), true); got != "b" {
+	// Both run in a's folder: the TUI that started as the session was made
+	// has it, else the one that just got the Enter, and never a guess.
+	made := time.Now().Add(-time.Hour)
+	sid := func(at time.Time) string {
+		h := fmt.Sprintf("%012x", at.UnixMilli())
+		return h[:8] + "-" + h[8:] + "-7000-8000-000000000000"
+	}
+	starts := map[int]time.Time{300: made.Add(-time.Minute), 400: made.Add(-time.Second)}
+	oldStart := startOf
+	startOf = func(pid int) time.Time { return starts[pid] }
+	t.Cleanup(func() { startOf = oldStart })
+	fgs := map[int]string{300: "a", 400: "b"}
+	enter := func(id string, at time.Time) {
+		d.mu.Lock()
+		d.live.enterAt = map[string]time.Time{id: at}
+		d.mu.Unlock()
+	}
+	for _, c := range []struct {
+		name   string
+		made   time.Time
+		enter  string
+		ago    time.Duration
+		prompt bool
+		want   string
+	}{
+		{"b's first session", made, "", 0, false, "b"},
+		{"a's /new, then a prompt", made.Add(time.Minute), "a", 0, true, "a"},
+		{"a tool's hook after an Enter in a", made.Add(time.Minute), "a", 0, false, ""},
+		{"an old Enter", made.Add(time.Minute), "a", time.Minute, true, ""},
+		{"b's first session, an Enter in a", made, "a", 0, true, ""},
+	} {
+		enter(c.enter, time.Now().Add(-c.ago))
+		if got := d.startedSession(sid(c.made), c.prompt, fgs); got != c.want {
+			t.Errorf("%s went to %q, want %q", c.name, got, c.want)
+		}
+	}
+	enter("", time.Time{})
+	if got := send(311, sid(made), w("a"), true); got != "b" || session("b") != sid(made) {
+		t.Errorf("b's first session, with two Codex panes in the folder, went to %q", got)
+	}
+	if got := uuidTime("new"); !got.IsZero() {
+		t.Errorf("uuidTime of no UUID = %v", got)
+	}
+	if got := send(611, sid(made), w("a"), true); got != "b" {
 		t.Errorf("a hook from the app-server whose TUI exited went to %q", got)
 	}
 	for _, pid := range []int{721, 723, 821} {
-		if got := send(pid, "sb", w("a"), true); got != "b" {
+		if got := send(pid, sid(made), w("a"), true); got != "b" {
 			t.Errorf("hook %d from a Codex 0.173 updater's app-server went to %q", pid, got)
 		}
 	}

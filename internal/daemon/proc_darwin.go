@@ -4,6 +4,7 @@ import (
 	"golang.org/x/sys/unix"
 	"net"
 	"syscall"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/agent"
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -68,6 +69,15 @@ func procParent(pid int) (ppid, pgid int) {
 		return 0, 0
 	}
 	return int(kp.Eproc.Ppid), int(kp.Eproc.Pgid)
+}
+
+// procStart is when pid started, or zero.
+func procStart(pid int) time.Time {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(kp.Proc.P_starttime.Unix())
 }
 
 // peerPID is the pid of the process on the other end of a unix socket, or 0.

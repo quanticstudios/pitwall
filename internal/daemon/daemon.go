@@ -1630,12 +1630,18 @@ func (d *Daemon) queueInput(pane string, data []byte, gen *uint64) error {
 		select {
 		case ch <- data:
 			queued = true
-			if pressed, _, _ := userKeys(data); pressed {
+			if pressed, _, enter := userKeys(data); pressed {
 				if d.live.inputGen == nil {
 					d.live.inputGen, d.live.inputAt = map[string]uint64{}, map[string]time.Time{}
 				}
 				d.live.inputGen[pane]++
 				d.live.inputAt[pane] = time.Now()
+				if enter {
+					if d.live.enterAt == nil {
+						d.live.enterAt = map[string]time.Time{}
+					}
+					d.live.enterAt[pane] = time.Now()
+				}
 			}
 			if gen != nil {
 				*gen = d.live.inputGen[pane]
