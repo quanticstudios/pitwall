@@ -27,7 +27,7 @@ require (
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
-	tailscale.com v1.106.7
+	tailscale.com v1.106.8
 )
 
 require (
