@@ -24,6 +24,12 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.10
+
+- Fixed an empty chat for a Codex tab opened in a folder where another Codex tab already runs.
+- Workers that finish one after the other now share one card in their orchestrator's chat, on the desktop and the phone: a count such as "1 Blocked, 6 Done", then a row for each worker. A click on a row opens that worker.
+- A worker's report line now starts with what it did. "Status: finished and committed as ..." is skipped when the report says more.
+
 ## v0.6.9
 
 - When a new orchestrator takes over a closed one's workers with `pitwall adopt`, it takes the fleet plan too. Before, Crew listed tasks that already had a worker as **Queued**, and they stayed after the workers closed.
