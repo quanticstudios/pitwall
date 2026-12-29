@@ -24,6 +24,11 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.11
+
+- Fixed a chat that stopped partway through a long answer until the answer was done, as after a look at the terminal or once Codex drew a table. What scrolled by unread shows as "…" until the whole answer lands.
+- A chat opened in the middle of a long answer now shows it as it is written.
+
 ## v0.6.10
 
 - Fixed an empty chat for a Codex tab opened in a folder where another Codex tab already runs.
