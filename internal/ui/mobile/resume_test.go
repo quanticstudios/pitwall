@@ -41,10 +41,10 @@ func TestResumeGrace(t *testing.T) {
 		gtx := layout.Context{Ops: &ops, Now: at, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(360, 760)}}
 		return a.offlineLine(gtx).Size.Y
 	}
-	if h := height(now.Add(time.Second)); h != 0 {
-		t.Errorf("1s after resume the offline line takes %d px", h)
+	if h := height(now.Add(4 * time.Second)); h != 0 {
+		t.Errorf("4s after resume the offline line takes %d px", h)
 	}
-	if h := height(now.Add(resumeGrace + time.Second)); h == 0 {
+	if h := height(now.Add(6 * time.Second)); h == 0 {
 		t.Error("still offline after the grace, and nothing says so")
 	}
 }
@@ -70,11 +70,18 @@ func TestNetworkBannerAndLog(t *testing.T) {
 	for range 40 {
 		l.disconnected(a.network, errors.New("private message"), time.Time{})
 	}
-	if len(l.history) != 32 || l.offline != "pitwall on the computer is not responding" {
+	if len(l.history) != 5 || l.offline != "pitwall on the computer is not responding" {
 		t.Fatal(l.history)
 	}
 	if strings.Contains(strings.Join(l.history, "\n"), "private message") {
 		t.Fatal("logged response body")
+	}
+	for range 20 {
+		l.disconnected(a.network, phone.ErrPinChanged, time.Time{})
+		l.disconnected(a.network, phone.ErrNoResponse, time.Time{})
+	}
+	if len(l.history) != 32 {
+		t.Fatalf("log contains %d entries, want 32", len(l.history))
 	}
 }
 
@@ -91,4 +98,42 @@ func TestSlowIPDialReason(t *testing.T) {
 	if got := connectionReason(networkState{}, ts.URL, err); got != "this phone cannot reach the computer" {
 		t.Fatalf("%q for %v", got, err)
 	}
+}
+
+func TestNetworkChangeChecksLiveStream(t *testing.T) {
+	requests := make(chan string, 4)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method
+		if r.Method == "GET" {
+			w.Write([]byte("event: hello\ndata: {}\n\n"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}
+	}))
+	defer ts.Close()
+	k := &phone.Conn{Client: phone.NewClient(phone.Creds{Server: ts.URL + "/"}), On: func(phone.Event) {}, Status: func(bool, error, time.Time) {}}
+	l := &link{online: true, conn: k}
+	a := &App{links: map[string]*link{"b": l}, focused: true}
+	a.networkChanged(true, true)
+	k.Start("")
+	defer k.Stop()
+	want := func(method string) {
+		t.Helper()
+		select {
+		case got := <-requests:
+			if got != method {
+				t.Fatalf("got %s, want %s", got, method)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no %s", method)
+		}
+	}
+	want("GET")
+	a.networkChanged(true, true)
+	if !l.online {
+		t.Fatal(l.offline)
+	}
+	want("HEAD")
+	a.networkChanged(true, false)
+	want("GET")
 }

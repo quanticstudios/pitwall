@@ -489,6 +489,25 @@ type Event struct {
 // ErrNoResponse means the phone page missed a health check.
 var ErrNoResponse = errors.New("pitwall on the computer is not responding")
 
+// A reset can take longer than a probe to finish a single data line.
+type streamReader struct {
+	io.Reader
+	idle     *time.Timer
+	activity chan struct{}
+}
+
+func (s streamReader) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if n > 0 {
+		s.idle.Reset(26 * time.Second) // The daemon sends a comment every 20 seconds.
+		select {
+		case s.activity <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
+}
+
 // HEAD checks the released phone page without opening another subscription.
 // HTTP/2 must answer over the stream's own socket.
 func monitor(ctx context.Context, cancel context.CancelCauseFunc, client *http.Client, resp *http.Response, peer net.Conn, k *Conn, activity <-chan struct{}) {
@@ -524,6 +543,11 @@ func monitor(ctx context.Context, cancel context.CancelCauseFunc, client *http.C
 		if k != nil && k.background.Load() {
 			continue
 		}
+		// Only bytes received during the probe can override a failure.
+		select {
+		case <-activity:
+		default:
+		}
 		probe, done := context.WithTimeout(ctx, 3*time.Second)
 		if resp.ProtoMajor == 2 {
 			probe = httptrace.WithClientTrace(probe, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
@@ -540,14 +564,16 @@ func monitor(ctx context.Context, cancel context.CancelCauseFunc, client *http.C
 		}
 		answer, err := client.Do(req)
 		done()
-		if err != nil {
-			cancel(ErrNoResponse)
-			return
+		if err == nil {
+			answer.Body.Close()
 		}
-		answer.Body.Close()
-		if answer.StatusCode >= 500 {
-			cancel(ErrNoResponse)
-			return
+		if err != nil || answer.StatusCode >= 500 {
+			select {
+			case <-activity:
+			default:
+				cancel(ErrNoResponse)
+				return
+			}
 		}
 		timer.Reset(6 * time.Second)
 	}
@@ -596,15 +622,10 @@ func (c *Client) stream(ctx context.Context, pane string, k *Conn, on func(Event
 	}
 	activity := make(chan struct{}, 1)
 	go monitor(ctx, cancel, &client, resp, peer, k, activity)
-	sc := bufio.NewScanner(resp.Body)
+	sc := bufio.NewScanner(streamReader{resp.Body, idle, activity})
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
 	name, data := "", []byte(nil)
 	for sc.Scan() {
-		idle.Reset(26 * time.Second) // The daemon sends a comment every 20 seconds.
-		select {
-		case activity <- struct{}{}:
-		default:
-		}
 		line := sc.Text()
 		switch {
 		case line == "":
@@ -678,7 +699,9 @@ func (c *Client) Upload(ctx context.Context, pane string, data []byte) (string, 
 	r.Body = io.NopCloser(bytes.NewReader(data))
 	r.ContentLength = int64(len(data))
 	r.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.http.Load().Do(r)
+	tr := c.http.Load().Transport.(*http.Transport).Clone()
+	defer tr.CloseIdleConnections()
+	resp, err := tr.RoundTrip(r)
 	if err != nil {
 		return "", untrusted(err)
 	}

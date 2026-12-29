@@ -18,10 +18,16 @@ type networkState struct{ known, connected, vpn bool }
 const tailscaleOff = "Tailscale is off on this phone"
 
 func (a *App) networkChanged(connected, vpn bool) {
-	initial := !a.network.known
+	old := a.network
 	a.network = networkState{true, connected, vpn}
 	for _, l := range a.links {
-		if initial && (l.online || connected && l.offline == "") {
+		if !old.known && (l.online || connected && l.offline == "") {
+			continue
+		}
+		if l.online && connected && old.vpn == vpn {
+			if l.conn != nil {
+				l.conn.CheckNetwork()
+			}
 			continue
 		}
 		l.disconnected(a.network, nil, time.Time{})
@@ -37,8 +43,10 @@ func (l *link) disconnected(n networkState, err error, retry time.Time) {
 		l.quietUntil = l.since.Add(resumeGrace)
 	}
 	l.online, l.retryAt = false, retry
-	l.offline = connectionReason(n, l.m.Server, err)
-	l.record("Offline. " + l.offline)
+	if reason := connectionReason(n, l.m.Server, err); reason != l.offline {
+		l.offline = reason
+		l.record("Offline. " + reason)
+	}
 }
 
 // Only fixed descriptions go into the clipboard log. An HTTP error can

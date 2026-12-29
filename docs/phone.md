@@ -461,8 +461,8 @@ before it leaves the screen.
 
 ### If the app loses its connection
 
-The Android app keeps the last tab list on screen. After two seconds offline,
-a banner explains the problem. When you return to the app, it waits two
+The Android app keeps the last tab list on screen. After five seconds offline,
+a banner explains the problem. When you return to the app, it waits five
 seconds again before showing the banner. Check the phone's network first. For a
 Tailscale address, **Open Tailscale** appears when Android sees no VPN.
 If the computer is unreachable, check that it is awake and connected.
@@ -476,7 +476,10 @@ fallback.
 
 The app checks a quiet connection after six seconds and allows three seconds
 for a reply. It pauses checks and retries in the background. When you return,
-it checks the open stream. A network change starts a fresh connection
+it checks the open stream. A switch between Wi-Fi and mobile data also
+triggers a check. Incoming data keeps the stream open even if the check
+times out. If the stream is down, the default network disappears or the VPN
+connects or disconnects, the app starts a fresh connection
 without waiting for the next retry.
 
 If you see **Delivery unknown**, check the tab before sending again. The

@@ -123,7 +123,7 @@ type link struct {
 }
 
 // resumeGrace hides the banner during short interruptions.
-const resumeGrace = 2 * time.Second
+const resumeGrace = 5 * time.Second
 
 func (a *App) setFocused(focused bool, now time.Time) {
 	if focused != a.focused {

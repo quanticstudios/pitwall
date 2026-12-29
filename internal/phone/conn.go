@@ -71,10 +71,20 @@ func (k *Conn) Watch(pane string) {
 // Foreground pauses probes and retries while the app is hidden.
 func (k *Conn) Foreground(on bool) {
 	k.background.Store(!on)
+	k.checkStream()
+}
+
+// CheckNetwork discards pooled connections and checks the open stream.
+func (k *Conn) CheckNetwork() {
+	k.Client.resetTransport()
+	k.checkStream()
+}
+
+func (k *Conn) checkStream() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.cancel == nil {
-		if !on {
+		if k.background.Load() {
 			return
 		}
 		select {

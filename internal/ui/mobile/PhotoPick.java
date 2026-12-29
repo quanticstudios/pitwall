@@ -18,6 +18,7 @@ import android.os.Bundle;
 import android.view.ContentInfo;
 import android.view.OnReceiveContentListener;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputContentInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -63,28 +64,31 @@ public final class PhotoPick {
         manager.registerNetworkCallback(new NetworkRequest.Builder()
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), new Changes());
-        reportNetwork();
+        reportNetwork(null);
     }
 
     private static final class Changes extends ConnectivityManager.NetworkCallback {
-        @Override public void onAvailable(Network n) { reportNetwork(); }
-        @Override public void onLost(Network n) { reportNetwork(); }
+        @Override public void onAvailable(Network n) { reportNetwork(null); }
+        @Override public void onLost(Network n) { reportNetwork(n); }
+        @Override public void onBlockedStatusChanged(Network n, boolean blocked) {
+            reportNetwork(null);
+        }
     }
 
-    private static synchronized void reportNetwork() {
+    private static synchronized void reportNetwork(Network lost) {
         Network current = manager.getActiveNetwork();
+        if (lost != null && lost.equals(current)) current = null;
         Set<Network> next = new HashSet<>();
         boolean vpn = false;
         for (Network n : manager.getAllNetworks()) {
+            if (n.equals(lost)) continue;
+            next.add(n);
             NetworkCapabilities caps = manager.getNetworkCapabilities(n);
             if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                 vpn = true;
-                next.add(n);
             }
         }
-        if (vpn) {
-            for (Network n : manager.getAllNetworks()) next.add(n);
-        }
+        if (!vpn) next.clear();
         if (java.util.Objects.equals(active, current) && next.equals(routes)) return;
         active = current;
         routes = next;
@@ -110,6 +114,11 @@ public final class PhotoPick {
             Activity activity = (Activity) view.getContext();
             if (mode == 2) {
                 watchNetwork(activity.getApplicationContext());
+                view.getViewTreeObserver().addOnWindowFocusChangeListener(new ViewTreeObserver.OnWindowFocusChangeListener() {
+                    @Override public void onWindowFocusChanged(boolean focused) {
+                        if (focused) reportNetwork(null);
+                    }
+                });
                 if (Build.VERSION.SDK_INT >= 31) view.setOnReceiveContentListener(new String[]{"image/*"}, new Insert());
             } else if (mode == 1) {
                 ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);

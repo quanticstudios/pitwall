@@ -193,11 +193,20 @@ func TestUploadAfterNetworkChange(t *testing.T) {
 	go client.File(ctx, "tab", "file")
 	select {
 	case old := <-reading:
-		k := Conn{Client: client}
-		k.Retry()
 		addr, err := client.Upload(ctx, "p", []byte("image"))
 		if err != nil || addr == old {
-			t.Fatalf("upload after network change: %q, old socket %q, %v", addr, old, err)
+			t.Fatalf("upload reused the read connection: %q, old socket %q, %v", addr, old, err)
+		}
+		k := Conn{Client: client}
+		k.Retry()
+		go client.File(ctx, "tab", "file")
+		select {
+		case fresh := <-reading:
+			if fresh == old {
+				t.Fatal("read reused old connection after network change")
+			}
+		case <-ctx.Done():
+			t.Fatal("second file request never arrived")
 		}
 	case <-ctx.Done():
 		t.Fatal("file request never arrived")
@@ -218,5 +227,44 @@ func TestSlowConnectAfterLookup(t *testing.T) {
 	})
 	if err := client.Key(ctx, "p", "Enter"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSlowResetSurvivesStalledProbe(t *testing.T) {
+	t.Parallel()
+	probed := make(chan struct{}, 1)
+	chunk := strings.Repeat("a", 8192)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "HEAD" {
+			select {
+			case probed <- struct{}{}:
+			default:
+			}
+			<-r.Context().Done()
+			return
+		}
+		w.Write([]byte("event: reset\ndata: {\"model\":\""))
+		w.(http.Flusher).Flush()
+		select {
+		case <-probed:
+		case <-r.Context().Done():
+			return
+		}
+		for range 10 {
+			time.Sleep(400 * time.Millisecond)
+			if _, err := w.Write([]byte(chunk)); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+		}
+		w.Write([]byte("\"}\n\n"))
+	}))
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	var got string
+	err := NewClient(Creds{Server: ts.URL + "/"}).Stream(ctx, "p", func(e Event) { got = e.Entries.Model })
+	if got != strings.Repeat(chunk, 10) {
+		t.Fatalf("received %d bytes of reset: %v", len(got), err)
 	}
 }
