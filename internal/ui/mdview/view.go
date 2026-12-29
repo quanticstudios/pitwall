@@ -70,9 +70,9 @@ type View struct {
 	// Paths stay as the links wrote them, ~/ too, for Fetch to resolve,
 	// and no file is watched for changes.
 	Fetch func(ctx context.Context, path string) ([]byte, error)
-	// OpenFile, when set, opens a link in the file to one the reader does
-	// not go to itself: any but markdown, and markdown at a line. Without
-	// it, on the phone, there is no source view to switch to either.
+	// OpenFile handles local file links so the desktop can open files
+	// the reader cannot display. With Fetch the reader follows rendered
+	// Markdown links itself.
 	OpenFile func(Place)
 	// Host is the other machine Fetch reads from, for the header.
 	Host string
@@ -1121,7 +1121,7 @@ func (v *View) follow(link string) {
 	if p, ok := FileLink(link); ok {
 		p = p.From(filepath.Dir(v.path), home)
 		switch {
-		case IsMarkdown(p.Path) && (v.OpenFile == nil || !p.Source()):
+		case IsMarkdown(p.Path) && (v.OpenFile == nil || !home && !p.Source()):
 			v.OpenAt(Place{Path: p.Path, Frag: p.Frag}, true)
 			return
 		case v.OpenFile != nil:

@@ -40,12 +40,12 @@ var filePath = regexp.MustCompile(`(?:[A-Za-z]:|~|\.{1,2})?[/\\]?[\w.@%+~()\[\]-
 // fileExt is a name's extension as source and text files have.
 var fileExt = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,9}$`)
 
-// A folder plus a line identifies even extensionless files. Without
-// either, only accept known names and text files to exclude example.com.
+// Explicit paths can lack an extension. Require more evidence for bare
+// names and relative paths to exclude example.com, origin/main and and/or.
 func isFilePath(s string) bool {
 	name, _, _ := strings.Cut(s, "#")
 	name = lineSuffix.ReplaceAllString(name, "")
-	if syntax.FromPath(name) != "" || strings.HasSuffix(strings.ToLower(name), ".txt") {
+	if syntax.KnownFile(name) || explicitPath.MatchString(name) {
 		return true
 	}
 	folder := strings.ContainsAny(name, `/\`)
@@ -53,6 +53,7 @@ func isFilePath(s string) bool {
 	return folder && line || (folder || line) && fileExt.MatchString(name)
 }
 
+var explicitPath = regexp.MustCompile(`^(?:[A-Za-z]:|~|\.{1,2})?[/\\]`)
 var lineSuffix = regexp.MustCompile(`(:\d+)+$`)
 
 // urlChar is what a text URL may contain: printable ASCII but quotes, angle

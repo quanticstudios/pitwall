@@ -124,6 +124,21 @@ func init() {
 	}
 }
 
+// KnownFile reports whether a name identifies a file, including plain
+// text files that have no lexer.
+func KnownFile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	switch base {
+	case "readme", "license", "changelog", "go.mod", "go.sum", "go.work":
+		return true
+	}
+	switch filepath.Ext(base) {
+	case ".txt", ".log", ".lock":
+		return true
+	}
+	return FromPath(base) != ""
+}
+
 // FromPath is the lexer for a file's name, as Lang names it; "" when its
 // extension is not one it knows.
 func FromPath(path string) string {
@@ -131,16 +146,12 @@ func FromPath(path string) string {
 	switch base {
 	case "makefile", "gnumakefile", "dockerfile", ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".envrc":
 		return "shell"
-	case "go.mod", "go.sum", "go.work":
-		return ""
 	}
 	if strings.HasPrefix(base, "dockerfile.") || strings.HasSuffix(base, ".dockerfile") {
 		return "shell"
 	}
 	ext := strings.TrimPrefix(filepath.Ext(base), ".")
 	switch ext {
-	case "", "txt", "log", "lock":
-		return ""
 	case "yml", "yaml":
 		return "yaml"
 	}

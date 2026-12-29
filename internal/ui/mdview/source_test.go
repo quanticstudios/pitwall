@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,7 @@ func TestFileLink(t *testing.T) {
 		{"main.go", Place{Path: "main.go"}, true},
 		{"main.go:42", Place{Path: "main.go", Lines: Lines{42, 42}}, true},
 		{"cmd/main.go:42:7", Place{Path: "cmd/main.go", Lines: Lines{42, 42}}, true},
+		{"README:42", Place{Path: "README", Lines: Lines{42, 42}}, true},
 		{"Makefile:7", Place{Path: "Makefile", Lines: Lines{7, 7}}, true},
 		{"/srv/a.go#L42", Place{Path: "/srv/a.go", Lines: Lines{42, 42}}, true},
 		{"~/a.go#L42-L60", Place{Path: "~/a.go", Lines: Lines{42, 60}}, true},
@@ -284,8 +286,8 @@ func (rd *reader) settle() {
 }
 
 // TestSourceToggle: markdown goes to its numbered lines and back, a file
-// opened from its link has Back to where it was, and links with a line or
-// to code go to OpenFile.
+// opened from its link has Back to where it was, and local file links
+// go to OpenFile so the desktop can handle binary and oversized files.
 func TestSourceToggle(t *testing.T) {
 	rd := newReader(t, "# Top\n\n"+longTail(), 400)
 	var asked []Place
@@ -307,8 +309,13 @@ func TestSourceToggle(t *testing.T) {
 	dir := filepath.Dir(md)
 	rd.v.follow("main.go:12")
 	rd.v.follow("other.md#L3-L5")
-	want := []Place{{Path: filepath.Join(dir, "main.go"), Lines: Lines{12, 12}}, {Path: filepath.Join(dir, "other.md"), Lines: Lines{3, 5}}}
-	if len(asked) != 2 || asked[0] != want[0] || asked[1] != want[1] {
+	rd.v.follow("guide.md#setup")
+	want := []Place{
+		{Path: filepath.Join(dir, "main.go"), Lines: Lines{12, 12}},
+		{Path: filepath.Join(dir, "other.md"), Lines: Lines{3, 5}},
+		{Path: filepath.Join(dir, "guide.md"), Frag: "setup"},
+	}
+	if !slices.Equal(asked, want) {
 		t.Errorf("asked for %+v, want %+v", asked, want)
 	}
 

@@ -152,7 +152,7 @@ func lineNo(s string) int {
 // tel:5551234.
 func schemeIsFile(link string) bool {
 	name := lineSuffix.ReplaceAllString(link, "")
-	return name != link && !strings.Contains(name, ":") && (strings.Contains(name, ".") || syntax.FromPath(name) != "")
+	return name != link && !strings.Contains(name, ":") && (strings.Contains(name, ".") || syntax.KnownFile(name))
 }
 
 // openable reports whether a link may go to the OS opener: web, file and

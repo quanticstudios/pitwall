@@ -161,7 +161,7 @@ func TestChatTargets(t *testing.T) {
 	}
 	main := write("main 100%.go", "package main\n")
 	bin := write("a.bin", "\x00\x01")
-	big := write("big.log", "x")
+	big := write("big.md", "x")
 	if err := os.Truncate(big, 11<<20); err != nil {
 		t.Fatal(err)
 	}
@@ -185,10 +185,20 @@ func TestChatTargets(t *testing.T) {
 	if !u.reader.On() || u.reader.Path() != main || opened != nil {
 		t.Errorf("text: reader %v at %q, notice %q", u.reader.On(), u.reader.Path(), u.notice)
 	}
-	for _, p := range []string{bin, write("binary.md", "\x00"), big, dir} {
+	binaryMD := write("binary.md", "\x00")
+	for _, p := range []string{bin, binaryMD, big, dir} {
 		open("p", dir, p)
 		if u.reader.On() || !slices.Equal(opened, []string{fileURL(p)}) || !strings.HasPrefix(u.notice, "Opened "+filepath.Base(p)) {
 			t.Errorf("%s: reader %v, desktop %q, notice %q", filepath.Base(p), u.reader.On(), opened, u.notice)
+		}
+	}
+	page := write("guide.md", "# Guide")
+	for _, p := range []string{binaryMD, big} {
+		open("p", dir, page)
+		u.readerFile(mustPlace(t, p))
+		settleFile(t, u, gtx)
+		if !u.reader.On() || u.reader.Path() != page || u.reader.HasBack() || !slices.Equal(opened, []string{fileURL(p)}) {
+			t.Errorf("link to %q: reader %q, back %v, desktop %q", p, u.reader.Path(), u.reader.HasBack(), opened)
 		}
 	}
 	open("p", dir, "gone.go:3")
