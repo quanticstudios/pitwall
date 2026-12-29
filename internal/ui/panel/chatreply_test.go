@@ -133,9 +133,11 @@ func TestReplyHref(t *testing.T) {
 	}{
 		{"https://x.dev/a", false, "https://x.dev/a"},
 		{"a/b.go", false, file},
-		{"a/b.go:47", true, file},
-		{"a/b.go:47:3", true, file},
+		{"a/b.go:47", true, file + "#L47"},
+		{"a/b.go:47:3", true, file + "#L47"},
+		{"a/b.go#L4-L9", true, file + "#L4-L9"},
 		{"a/missing.go", true, ""},
+		{"a/missing.go:3", false, mdview.FileURL(filepath.Join(dir, "a", "missing.go")) + "#L3"}, // the click says so
 		{"go test ./...", true, ""},
 		{"https://x.dev", true, ""},
 		{"#heading", false, ""},
@@ -143,6 +145,34 @@ func TestReplyHref(t *testing.T) {
 		if got := tr.href(c.link, c.code); got != c.want {
 			t.Errorf("href(%q, %v) = %q, want %q", c.link, c.code, got, c.want)
 		}
+	}
+}
+
+// TestReplyLinksRemote: in a chat on another machine, what looks like a
+// file there is a link, and this machine's disk is not asked.
+func TestReplyLinksRemote(t *testing.T) {
+	tr := Transcript{Dir: "/srv/app", Remote: true}
+	for _, c := range []struct {
+		link string
+		code bool
+		want string
+	}{
+		{"cmd/main.go:12", true, "file:///srv/app/cmd/main.go#L12"},
+		{"main.go", true, "file:///srv/app/main.go"},
+		{"~/notes/a.txt", true, "file:///~/notes/a.txt"},
+		{"LICENSE", false, "file:///srv/app/LICENSE"},
+		{"../lib/x.rs#L4-L9", false, "file:///srv/lib/x.rs#L4-L9"},
+		{"origin/main", true, ""},
+		{"fmt.Println", true, ""},
+		{"v1.2.3", true, ""},
+		{"https://example.com", false, "https://example.com"},
+	} {
+		if got := tr.href(c.link, c.code); got != c.want {
+			t.Errorf("href(%q, %v) = %q, want %q", c.link, c.code, got, c.want)
+		}
+	}
+	if tr.files != nil {
+		t.Error("looked on this machine's disk")
 	}
 }
 

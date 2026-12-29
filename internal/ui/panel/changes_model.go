@@ -10,9 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/textfile"
 	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 )
 
@@ -308,7 +308,7 @@ func readPreview(root, p string) preview {
 			b = b[:i]
 		}
 	}
-	if binary(b, pv.cut) {
+	if textfile.Binary(b, pv.cut) {
 		pv.why = "Binary file (" + byteSize(fi.Size()) + "), not shown"
 		return pv
 	}
@@ -317,20 +317,6 @@ func readPreview(root, p string) preview {
 		pv.kind = previewMD
 	}
 	return pv
-}
-
-// binary is whether b is not text: a NUL in its first 8 KB, or bytes that
-// are not UTF-8. cut allows a rune split at its end.
-func binary(b []byte, cut bool) bool {
-	if bytes.IndexByte(b[:min(len(b), 8<<10)], 0) >= 0 {
-		return true
-	}
-	if cut {
-		for i := 0; i < utf8.UTFMax && len(b) > 0 && !utf8.Valid(b); i++ {
-			b = b[:len(b)-1]
-		}
-	}
-	return !utf8.Valid(b)
 }
 
 // byteSize is n as a file size: 812 B, 14 KB, 2.4 MB.

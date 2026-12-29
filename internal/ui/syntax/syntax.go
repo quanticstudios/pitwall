@@ -44,7 +44,11 @@ const Limit = 100_000
 // knows), in order and not overlapping; nil when lang is one it does not
 // know or plain text. A block without a language whose first line starts
 // with a "$ " prompt lexes as a shell session.
-func Lex(lang, src string) []Token {
+func Lex(lang, src string) []Token { return LexN(lang, src, Limit) }
+
+// LexN is Lex reading limit runes in place of Limit, for a whole file
+// lexed off the window's goroutine.
+func LexN(lang, src string, limit int) []Token {
 	l := Lang(lang)
 	if l == "" && Prompted(src) {
 		l = "shell"
@@ -53,8 +57,8 @@ func Lex(lang, src string) []Token {
 		return nil
 	}
 	r := []rune(src)
-	if len(r) > Limit {
-		r = r[:Limit]
+	if len(r) > limit {
+		r = r[:limit]
 	}
 	x := &lexer{r: r}
 	switch l {

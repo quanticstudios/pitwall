@@ -288,8 +288,9 @@ Spaces, quotes, shell characters and leading dashes in the path stay data.
 The viewer must stay running to keep the popup open, so use a pager or
 `bat --paging=always`. Install the command on the machine that owns the tab.
 In a `--host` tab the popup runs on that host, including resolution of `~/`.
-This needs daemon Level 60 or newer. Omit `open_path` or set it to `[]` to
-use the desktop opener. Web links keep opening in the browser. Windows
+A file link in a chat runs it too. This needs daemon Level 60 or newer. Omit
+`open_path` or set it to `[]` to use the [file viewer](usage.md#file-viewer)
+for links and hints, and the desktop opener in the path picker. Web links keep opening in the browser. Windows
 viewers must resolve to executables; path popups refuse `.bat` and `.cmd`
 files because cmd.exe can read file names as commands.
 

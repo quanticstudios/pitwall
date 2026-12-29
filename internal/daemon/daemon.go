@@ -1418,6 +1418,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			d.queueWorkspaceImage(connCtx, w, func(res proto.WorkspaceImageResult) { c.queue(res) })
 			continue
 		}
+		if f, ok := m.(proto.ReadFile); ok {
+			go func() { c.queue(answerReadFile(f)) }() // a reply to this client alone; a disk may be slow
+			continue
+		}
 		if r, ok := m.(proto.Skillshare); ok {
 			skillshareCalls.request(ctx, d, r, func(m any) { c.queue(m) })
 			continue

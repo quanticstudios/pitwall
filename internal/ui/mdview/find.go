@@ -115,15 +115,16 @@ func (f *finder) step(back bool) {
 	f.jump = true
 }
 
-// update finds the editor's text again when it or the file changed.
-func (f *finder) update(doc []Block, gen int) {
+// update finds the editor's text again, with find, when it or the file
+// changed.
+func (f *finder) update(gen int, find func(q string) []hit) {
 	q := f.ed.Text()
 	if q == f.q && gen == f.gen {
 		return
 	}
 	// a reload keeps the place; new text goes to its first match
 	f.jump = q != f.q && q != ""
-	f.q, f.gen, f.hits, f.m = q, gen, findAll(doc, q), nil
+	f.q, f.gen, f.hits, f.m = q, gen, find(q), nil
 	if f.jump || f.cur >= len(f.hits) {
 		f.cur = 0
 	}
@@ -207,6 +208,9 @@ func (f *finder) bar(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 		count = "No matches"
 	default:
 		count = strconv.Itoa(f.cur+1) + " of " + strconv.Itoa(len(f.hits))
+		if len(f.hits) == maxHits {
+			count += "+"
+		}
 	}
 	if count != "" {
 		lg := gtx

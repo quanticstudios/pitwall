@@ -111,7 +111,7 @@ func Run(b Backend) error {
 		u.fleet.view.Messages = graph.MessagesToday
 		w.Option(app.Size(1440, 860))
 	}
-	u.reader.Invalidate, u.reader.OpenURL = w.Invalidate, openLink
+	u.reader.Invalidate, u.reader.OpenURL, u.reader.OpenFile = w.Invalidate, openLink, u.readerFile
 	u.faces.Invalidate = w.Invalidate
 	defer u.panel.stop()
 	defer u.usage.prune(nil)
@@ -494,6 +494,8 @@ type ui struct {
 	// panes of tab readerWS.
 	reader   mdview.View
 	readerWS string
+	readerID string    // the pane or tab whose machine has the reader's file
+	fileLink *fileLoad // the file link on its way into the reader, nil for none
 	// boardOn shows the board in place of the panes, opened over tab
 	// boardWS; showing another tab closes it.
 	boardOn bool
@@ -1109,6 +1111,7 @@ func (u *ui) layout(gtx gl.Context) {
 	}
 	fo.Pop()
 	u.syncMonitors(&st)
+	u.takeFile(pgtx)
 	u.takeSends(pgtx, &st)
 	u.takeHandoffs(&st)
 	u.tickReplyImage()
@@ -1887,7 +1890,7 @@ func (u *ui) layoutPane(gtx gl.Context, st *model.State, p *paneUI, id string, r
 	}
 	u.paneCopy(gtx, st, p, id, rect)
 	u.panePaste(gtx, p, id, rect, m)
-	if l := p.view.OpenLink(); l != "" && !u.openReader(gtx, st, id, l, rect) {
+	if l := p.view.OpenLink(); l != "" && !u.openReader(st, id, l, rect) {
 		u.openPaneLink(st, id, l)
 	}
 	if len(input) > 0 {

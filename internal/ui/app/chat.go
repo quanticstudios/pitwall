@@ -119,6 +119,8 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 	if ok {
 		t := u.chatTranscript(st, id)
 		t.Width, t.Copy, t.Dir = unit.Dp(u.cfg.Chat.Width), putClipboard, dir
+		t.Remote = u.hostOf(ws.ID) != "" || Host != ""
+		t.OpenOutside = func(p string) { u.openOutside(st, id, dir, p) }
 		t.ToolCalls, t.ChatLayout, t.CodeScale = u.cfg.Chat.ToolCalls, u.cfg.Chat.Layout, u.codeScale()
 		t.LiveSteps = u.link().Level >= proto.QuestionStepLevel
 		paneLimit(st, id, &s, gtx.Now)

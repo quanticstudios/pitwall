@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/quanticstudios/pitwall/internal/ui/syntax"
 	"github.com/quanticstudios/pitwall/internal/vt"
 )
 
@@ -17,6 +18,7 @@ type link struct {
 	osc    bool        // set by the program with OSC 8, not found in the text
 	at     image.Point // the link's first cell in the grid
 	last   int         // the row of its last cell
+	path   bool        // a file's path other than markdown, found only under the pointer
 }
 
 // urlStart finds where a text URL may begin. Matches only start the scan;
@@ -27,6 +29,33 @@ var urlStart = regexp.MustCompile(`(?i)\b(?:https?://|file://|www\.)`)
 // absolute, from ~ or from a Windows drive (C:\ or C:/), with / or \
 // between folders, with a :line or :line:col after it or not.
 var mdPath = regexp.MustCompile(`(?i)(?:[a-z]:|~|\.{1,2})?[/\\]?[\w.@%+~-]+(?:[/\\][\w.@%+~-]+)*\.(?:md|markdown)(?::\d+){0,2}`)
+
+// filePath is a path to any other file as programs print one, with a
+// :line, a :line:col or a #L42-L60 after it or not. isFilePath says which
+// matches name a file.
+var filePath = regexp.MustCompile(`(?:[A-Za-z]:|~|\.{1,2})?[/\\]?[\w.@%+~()\[\]-]+(?:[/\\][\w.@%+~()\[\]-]+)*(?:#L\d+(?:-L?\d+)?|(?::\d+){1,2})?`)
+
+// fileExt is a name's extension as source and text files have.
+var fileExt = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,9}$`)
+
+// isFilePath reports whether s, a match of filePath, reads as a file's
+// path: it is rooted or in a folder and has an extension, or it is a bare
+// name with a line or of a kind pitwall colors. So and/or, origin/main,
+// 1.2.3 and example.com stay text.
+func isFilePath(s string) bool {
+	name, _, _ := strings.Cut(s, "#")
+	name = lineSuffix.ReplaceAllString(name, "")
+	known := syntax.FromPath(name) != ""
+	switch {
+	case known:
+		return true
+	case !fileExt.MatchString(name):
+		return false
+	}
+	return name != s || strings.ContainsAny(name, `/\`)
+}
+
+var lineSuffix = regexp.MustCompile(`(:\d+)+$`)
 
 // urlChar is what a text URL may contain: printable ASCII but quotes, angle
 // brackets and backticks. Anything else, box drawing included, ends it.
@@ -79,17 +108,7 @@ func openable(u string) bool {
 func rowLinks(dst []link, buf []byte, cells []vt.Cell) ([]link, []byte) {
 	dst = oscLinks(dst, cells)
 
-	// The row as text with one byte per column: wide and non-ASCII cells
-	// and OSC 8 cells become a byte no URL contains, so a byte offset is a
-	// column.
-	buf = buf[:0]
-	for _, c := range cells {
-		b := byte(0)
-		if len(c.Content) == 1 && c.Link == "" {
-			b = c.Content[0]
-		}
-		buf = append(buf, b)
-	}
+	buf = rowText(buf[:0], cells)
 	// Most rows have no link: look before copying the row to a string.
 	// why: urlStart and mdPath ignore case, so the look must too ("Www.", ".Md").
 	url := bytes.Contains(buf, []byte("://"))
@@ -116,6 +135,20 @@ func rowLinks(dst []link, buf []byte, cells []vt.Cell) ([]link, []byte) {
 		dst = mdPaths(dst, s)
 	}
 	return dst, buf
+}
+
+// rowText appends cells as text to buf with one byte per column: wide and
+// non-ASCII cells and OSC 8 cells become a byte no URL contains, so a byte
+// offset is a column.
+func rowText(buf []byte, cells []vt.Cell) []byte {
+	for _, c := range cells {
+		b := byte(0)
+		if len(c.Content) == 1 && c.Link == "" {
+			b = c.Content[0]
+		}
+		buf = append(buf, b)
+	}
+	return buf
 }
 
 // oscLinks appends the OSC 8 runs on one row to dst.
@@ -231,7 +264,48 @@ func (v *View) linkAt(g *vt.Grid, p image.Point) (link, bool) {
 			return l, true
 		}
 	}
+	return v.pathAt(g, p)
+}
+
+// pathAt is the file path under cell p of g, in the line its row is part
+// of. Only the pointer asks for one, so rows draw no slower for it.
+func (v *View) pathAt(g *vt.Grid, p image.Point) (link, bool) {
+	y0, y1 := lineRows(g, p.Y)
+	cells := g.Cells[y0*g.Cols : (y1+1)*g.Cols]
+	v.linkBuf = rowText(v.linkBuf[:0], cells)
+	s, at := string(v.linkBuf), (p.Y-y0)*g.Cols+p.X
+	for _, m := range filePath.FindAllStringIndex(s, -1) {
+		if at < m[0] || at >= m[1] {
+			continue
+		}
+		if m[0] > 0 && urlChar(s[m[0]-1]) && !strings.ContainsRune("([{'=:,", rune(s[m[0]-1])) {
+			break // part of a longer word, such as a URL
+		}
+		// why: app/[id]/page.tsx holds brackets, but (main.go:12) and
+		// [main.go] are in them.
+		t := trimURL(s[m[0]:m[1]])
+		if k := strings.IndexAny(t, ")]"); t != "" && strings.IndexByte("([", t[0]) >= 0 && (k < 0 || k == len(t)-1) {
+			t, m[0] = strings.TrimRight(t[1:], ")]"), m[0]+1
+		}
+		m[1] = m[0] + len(t)
+		if at < m[0] || at >= m[1] || !isFilePath(t) {
+			break
+		}
+		if m[1]+2 < len(s) && s[m[1]:m[1]+3] == "://" {
+			break
+		}
+		l := link{url: t, path: true, at: image.Pt(m[0]%g.Cols, y0+m[0]/g.Cols), last: y0 + (m[1]-1)/g.Cols}
+		return l.onRow(p.Y, g.Cols), true
+	}
 	return link{}, false
+}
+
+// onRow is path l's part of row y, between its first cell and its last.
+func (l link) onRow(y, cols int) link {
+	n := len(l.url) // a byte is a cell
+	from := l.at.Y*cols + l.at.X
+	l.x0, l.x1 = max(from-y*cols, 0), min(from+n-y*cols, cols)
+	return l
 }
 
 // hovered reports whether l is drawn as the link under the pointer: all

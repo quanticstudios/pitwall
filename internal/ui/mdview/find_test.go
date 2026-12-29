@@ -109,7 +109,7 @@ func TestFindMarksOnce(t *testing.T) {
 	var d Doc
 	f.on = true
 	f.ed.SetText("needle")
-	f.update(doc, 1)
+	f.update(1, func(q string) []hit { return findAll(doc, q) })
 	f.marks(&d)
 	if n := testing.AllocsPerRun(20, func() { f.marks(&d) }); n != 0 {
 		t.Errorf("marks allocates %v times a frame", n)
@@ -118,7 +118,7 @@ func TestFindMarksOnce(t *testing.T) {
 		t.Fatalf("marks %v", d.marks)
 	}
 	f.ed.SetText("one")
-	f.update(doc, 1)
+	f.update(1, func(q string) []hit { return findAll(doc, q) })
 	f.marks(&d)
 	if len(d.marks) != 1 || len(d.marks[part{0, 0}]) != 1 {
 		t.Errorf("after a new search: marks %v", d.marks)

@@ -492,7 +492,9 @@ Some things stay on the machine they belong to:
   connection (`<folder>.<repo>.localhost:7778` for a worktree port, or
   `p<port>.<host>.host.localhost:7778` for other ports; see
   [worktree ports and setup](usage.md#worktree-ports-and-setup)). A file link
-  names a file on the host and does nothing.
+  opens in the [file viewer](usage.md#file-viewer): the daemon on the host
+  reads the file, with your account's rights there. That needs protocol level
+  161; with an older pitwall on the host, the viewer says to update it.
 - A program on the host can set the clipboard here with OSC 52, as Neovim
   and tmux do, but only after you allow it, so a program there cannot
   silently change what you paste here. The first write from a host

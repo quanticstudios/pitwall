@@ -1,11 +1,13 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"image"
 	"log"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/gitstat"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/term"
 )
 
@@ -221,9 +224,12 @@ func (u *ui) hintAct(gtx gl.Context, st *model.State, t hintTarget, open bool) {
 	}
 	if target == "" {
 		u.copyText(gtx, t.Text, r)
+		if open && t.Kind == term.HintPath {
+			u.showError(gtx, "No file "+t.Text+", copied its path", r)
+		}
 		return
 	}
-	if u.openReader(gtx, st, t.pane, target, r) {
+	if u.openReader(st, t.pane, target, r) {
 		return
 	}
 	wsID := ""
@@ -244,8 +250,8 @@ var hintOpen = OpenURL
 
 var lineSuffix = regexp.MustCompile(`(:\d+)+$`)
 
-// hintURL is what opening t opens: a URL in the browser, a path on this
-// machine as a file URL, a #number or a commit on GitHub for the tab's
+// hintURL is what opening t opens: a URL in the browser, a path as a file
+// URL at its line, a #number or a commit on GitHub for the tab's
 // repo. "" means t cannot open, and is copied.
 func (u *ui) hintURL(st *model.State, t hintTarget) string {
 	switch t.Kind {
@@ -262,8 +268,16 @@ func (u *ui) hintURL(st *model.State, t hintTarget) string {
 		if p := findPane(st, t.pane); p != nil {
 			cwd = p.Cwd
 		}
-		if p := localPath(t.Text, cwd); p != "" {
-			return fileURL(p)
+		p, ok := mdview.FileLink(t.Text)
+		if !ok {
+			return ""
+		}
+		if cmp.Or(u.hostOf(t.pane), Host) != "" { // the reader says when it is not there
+			if p = p.From(cwd, false); path.IsAbs(p.Path) || strings.HasPrefix(p.Path, "~/") {
+				return p.URL()
+			}
+		} else if p.Path = localPath(t.Text, cwd); p.Path != "" {
+			return p.URL()
 		}
 	case term.HintNumber:
 		if repo := u.repoURL(st); repo != "" {
