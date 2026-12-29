@@ -58,7 +58,7 @@ func Fingerprint(der []byte) string {
 // Client calls the phone page's API with a device token.
 type Client struct {
 	Creds
-	http    *http.Client
+	http    atomic.Pointer[http.Client]
 	machine string
 	address atomic.Value // last verified HTTPS peer, as a numeric IP
 }
@@ -68,11 +68,11 @@ type Client struct {
 func NewClient(c Creds) *Client {
 	client := &Client{Creds: c}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = client.dial
 	u, err := url.Parse(c.Server)
 	if err == nil && u.Scheme == "https" && net.ParseIP(u.Hostname()) == nil {
 		if proxy, err := http.ProxyFromEnvironment(&http.Request{URL: u}); err == nil && proxy == nil {
 			client.address.Store(c.LastIP)
-			tr.DialContext = client.dial
 		}
 	}
 	if c.Pin != "" {
@@ -87,8 +87,15 @@ func NewClient(c Creds) *Client {
 			},
 		}
 	}
-	client.http = &http.Client{Transport: tr, CheckRedirect: sameOrigin(c.Server)}
+	client.http.Store(&http.Client{Transport: tr, CheckRedirect: sameOrigin(c.Server)})
 	return client
+}
+
+// An active HTTP/2 request can keep a dead connection in the pool.
+func (c *Client) resetTransport() {
+	client := *c.http.Load()
+	client.Transport = client.Transport.(*http.Transport).Clone()
+	c.http.Swap(&client).CloseIdleConnections()
 }
 
 // LastAddress returns the last HTTPS peer for this name, never a proxy.
@@ -104,18 +111,27 @@ func (c *Client) dial(ctx context.Context, network, addr string) (net.Conn, erro
 	if ip == nil {
 		return d.DialContext(ctx, network, addr)
 	}
-	_, port, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
 	}
 	lookup, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	conn, err := d.DialContext(lookup, network, addr)
-	var dns *net.DNSError
-	if errors.As(err, &dns) || errors.Is(err, context.DeadlineExceeded) {
+	addrs, err := net.DefaultResolver.LookupIPAddr(lookup, host)
+	cancel()
+	if err != nil || len(addrs) == 0 {
 		return d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 	}
-	return conn, err
+	// Share the TCP budget across the answers, as net.Dialer does for a name.
+	deadline := time.Now().Add(d.Timeout)
+	for i, a := range addrs {
+		d.Deadline = time.Now().Add(time.Until(deadline) / time.Duration(len(addrs)-i))
+		conn, dialErr := d.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		err = dialErr
+	}
+	return nil, err
 }
 
 // sameOrigin refuses a redirect off server's scheme, host and port: it
@@ -208,7 +224,7 @@ func (c *Client) call(ctx context.Context, method, path string, body, out any) e
 	action := method == "POST" && path != "api/pair" && path != "api/view"
 	if action {
 		// A fresh transport cannot reuse a stalled stream or follow a redirect.
-		tr := c.http.Transport.(*http.Transport).Clone()
+		tr := c.http.Load().Transport.(*http.Transport).Clone()
 		defer tr.CloseIdleConnections()
 		r.GetBody = nil
 		var connected atomic.Bool
@@ -218,7 +234,7 @@ func (c *Client) call(ctx context.Context, method, path string, body, out any) e
 			return ErrUnconfirmed
 		}
 	} else {
-		resp, err = c.http.Do(r)
+		resp, err = c.http.Load().Do(r)
 	}
 	if err != nil {
 		return untrusted(err)
@@ -271,7 +287,7 @@ func (c *Client) Icon(ctx context.Context, hash string) (data []byte, svg bool, 
 	if err != nil {
 		return nil, false, err
 	}
-	resp, err := c.http.Do(r)
+	resp, err := c.http.Load().Do(r)
 	if err != nil {
 		return nil, false, untrusted(err)
 	}
@@ -398,7 +414,7 @@ func (c *Client) File(ctx context.Context, tab, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.http.Do(r)
+	resp, err := c.http.Load().Do(r)
 	if err != nil {
 		return nil, untrusted(err)
 	}
@@ -546,7 +562,7 @@ func (c *Client) Stream(ctx context.Context, pane string, on func(Event)) error 
 func (c *Client) stream(ctx context.Context, pane string, k *Conn, on func(Event)) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	client := *c.http
+	client := *c.http.Load()
 	tr := client.Transport.(*http.Transport).Clone()
 	tr.ResponseHeaderTimeout = 9 * time.Second
 	client.Transport = tr
@@ -662,7 +678,7 @@ func (c *Client) Upload(ctx context.Context, pane string, data []byte) (string, 
 	r.Body = io.NopCloser(bytes.NewReader(data))
 	r.ContentLength = int64(len(data))
 	r.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.http.Do(r)
+	resp, err := c.http.Load().Do(r)
 	if err != nil {
 		return "", untrusted(err)
 	}

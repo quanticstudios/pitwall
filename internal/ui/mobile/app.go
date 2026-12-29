@@ -108,15 +108,16 @@ type App struct {
 
 // link is one paired machine's stream and how it is going.
 type link struct {
-	m        phone.Machine
-	conn     *phone.Conn
-	history  []string
-	watching string
-	online   bool
-	offline  string    // why the stream dropped; "" while online
-	retryAt  time.Time // when the stream tries again while offline
-	synced   time.Time
-	since    time.Time // when it went offline
+	m          phone.Machine
+	conn       *phone.Conn
+	history    []string
+	watching   string
+	online     bool
+	offline    string    // why the stream dropped; "" while online
+	retryAt    time.Time // when the stream tries again while offline
+	synced     time.Time
+	since      time.Time // when it went offline
+	quietUntil time.Time
 
 	hello phone.Hello
 }
@@ -124,10 +125,25 @@ type link struct {
 // resumeGrace hides the banner during short interruptions.
 const resumeGrace = 2 * time.Second
 
+func (a *App) setFocused(focused bool, now time.Time) {
+	if focused != a.focused {
+		for _, l := range a.links {
+			if focused && !l.online {
+				l.quietUntil = now.Add(resumeGrace)
+			}
+			l.conn.Foreground(focused)
+		}
+	}
+	if !focused && a.focused {
+		a.leaveChat() // the screen went off or another app came up: no longer watching
+	}
+	a.focused = focused
+}
+
 // resuming reports whether l reconnects quietly.
 // Answers still wait for the stream: only the look holds.
 func (l *link) resuming(now time.Time) bool {
-	return !l.online && now.Before(l.since.Add(resumeGrace))
+	return !l.online && now.Before(l.quietUntil)
 }
 
 // Run runs the app in w, with its machines kept in dir, until w closes.
@@ -174,15 +190,7 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 				func(id int, b []byte, err error) { a.post(func() { a.insertImage(id, b, err) }) })
 			setInstallListener(a.w.Invalidate)
 		case app.ConfigEvent:
-			if e.Config.Focused != a.focused {
-				for _, l := range a.links {
-					l.conn.Foreground(e.Config.Focused)
-				}
-			}
-			if !e.Config.Focused && a.focused {
-				a.leaveChat() // the screen went off or another app came up: no longer watching
-			}
-			a.focused = e.Config.Focused
+			a.setFocused(e.Config.Focused, time.Now())
 		case app.FrameEvent:
 			a.drain()
 			if state, ok := takeInstallState(); ok {
@@ -674,7 +682,7 @@ func (a *App) chatLayout(gtx C) {
 	}
 	if l.resuming(gtx.Now) {
 		env.Quiet = true
-		gtx.Execute(op.InvalidateCmd{At: l.since.Add(resumeGrace)})
+		gtx.Execute(op.InvalidateCmd{At: l.quietUntil})
 	} else if l.offline == tailscaleOff {
 		env.Offline = tailscaleOff
 	} else if l.offline != "" {

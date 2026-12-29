@@ -34,6 +34,7 @@ func (a *App) networkChanged(connected, vpn bool) {
 func (l *link) disconnected(n networkState, err error, retry time.Time) {
 	if l.online || l.since.IsZero() {
 		l.since = time.Now()
+		l.quietUntil = l.since.Add(resumeGrace)
 	}
 	l.online, l.retryAt = false, retry
 	l.offline = connectionReason(n, l.m.Server, err)

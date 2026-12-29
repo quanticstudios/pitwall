@@ -65,7 +65,7 @@ func (k *Conn) Watch(pane string) {
 	k.mu.Lock()
 	k.pane = pane
 	k.mu.Unlock()
-	k.Retry()
+	k.restart()
 }
 
 // Foreground pauses probes and retries while the app is hidden.
@@ -91,6 +91,14 @@ func (k *Conn) Foreground(on bool) {
 
 // Retry discards the old connection after a network change or manual retry.
 func (k *Conn) Retry() {
+	if k.Client == nil {
+		return
+	}
+	k.Client.resetTransport()
+	k.restart()
+}
+
+func (k *Conn) restart() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.cancel != nil {
@@ -151,6 +159,7 @@ func (k *Conn) run(ctx context.Context) {
 			k.Wait.Reset()
 			continue // a Watch or Retry: open the new stream at once
 		}
+		k.Client.resetTransport()
 		wait := k.Wait.Next()
 		k.Status(false, err, time.Now().Add(wait))
 		select {

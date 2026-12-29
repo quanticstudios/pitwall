@@ -462,7 +462,8 @@ before it leaves the screen.
 ### If the app loses its connection
 
 The Android app keeps the last tab list on screen. After two seconds offline,
-a banner explains the problem. Check the phone's network first. For a
+a banner explains the problem. When you return to the app, it waits two
+seconds again before showing the banner. Check the phone's network first. For a
 Tailscale address, **Open Tailscale** appears when Android sees no VPN.
 If the computer is unreachable, check that it is awake and connected.
 If pitwall does not answer, check the phone page on the computer.

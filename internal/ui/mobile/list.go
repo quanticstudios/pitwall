@@ -1239,7 +1239,7 @@ func (a *App) offlineLine(gtx C) D {
 		return D{}
 	}
 	if l.resuming(gtx.Now) {
-		gtx.Execute(op.InvalidateCmd{At: l.since.Add(resumeGrace)})
+		gtx.Execute(op.InvalidateCmd{At: l.quietUntil})
 		return D{}
 	}
 	th := a.th

@@ -6,6 +6,9 @@ import (
 	"errors"
 	"image"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"testing"
 	"time"
@@ -14,18 +17,25 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
+
+	"github.com/quanticstudios/pitwall/internal/phone"
 )
 
 // TestResumeGrace: back in the foreground the app reconnects quietly for a
 // moment, so a stream that comes straight back never flashes Connecting;
 // one still down after the grace shows it.
 func TestResumeGrace(t *testing.T) {
-	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
+	now := time.Now()
 	a := proposalTabsApp(Theme(), now)
 	a.w, a.ui = new(app.Window), make(chan func(), 16)
-	l := a.links["b"]
 	a.list.lastMachine = "b"
-	l.online, l.offline, l.since = false, "network lost", now
+	a.networkChanged(true, true)
+	a.networkChanged(false, false)
+	now = now.Add(10 * time.Minute)
+	for _, link := range a.links {
+		link.conn = &phone.Conn{}
+	}
+	a.setFocused(true, now)
 	height := func(at time.Time) int {
 		var ops op.Ops
 		gtx := layout.Context{Ops: &ops, Now: at, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(360, 760)}}
@@ -65,5 +75,20 @@ func TestNetworkBannerAndLog(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(l.history, "\n"), "private message") {
 		t.Fatal("logged response body")
+	}
+}
+
+func TestSlowIPDialReason(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer ts.Close()
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		ConnectStart: func(_, _ string) { time.Sleep(8500 * time.Millisecond) },
+	})
+	client := phone.NewClient(phone.Creds{Server: ts.URL + "/"})
+	err := client.Stream(ctx, "", func(phone.Event) {})
+	if got := connectionReason(networkState{}, ts.URL, err); got != "this phone cannot reach the computer" {
+		t.Fatalf("%q for %v", got, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -170,5 +171,52 @@ func TestPairRefreshesAddress(t *testing.T) {
 	client := NewClient(creds)
 	if err := client.Answer(t.Context(), "p", 1, true); err != nil || client.LastAddress() != "127.0.0.1" {
 		t.Fatalf("resolved address %q, %v", client.LastAddress(), err)
+	}
+}
+
+func TestUploadAfterNetworkChange(t *testing.T) {
+	reading := make(chan string, 1)
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			reading <- r.RemoteAddr
+			<-r.Context().Done()
+			return
+		}
+		w.Write([]byte(`{"image":"` + r.RemoteAddr + `"}`))
+	}))
+	ts.EnableHTTP2 = true
+	ts.StartTLS()
+	defer ts.Close()
+	client := NewClient(Creds{Server: ts.URL + "/", Pin: Fingerprint(ts.Certificate().Raw)})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	go client.File(ctx, "tab", "file")
+	select {
+	case old := <-reading:
+		k := Conn{Client: client}
+		k.Retry()
+		addr, err := client.Upload(ctx, "p", []byte("image"))
+		if err != nil || addr == old {
+			t.Fatalf("upload after network change: %q, old socket %q, %v", addr, old, err)
+		}
+	case <-ctx.Done():
+		t.Fatal("file request never arrived")
+	}
+}
+
+func TestSlowConnectAfterLookup(t *testing.T) {
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer ts.Close()
+	server := strings.Replace(ts.URL, "127.0.0.1", "localhost", 1) + "/"
+	client := NewClient(Creds{Server: server, Pin: Fingerprint(ts.Certificate().Raw), LastIP: "127.0.0.2"})
+	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+		ConnectStart: func(_, addr string) {
+			if strings.HasPrefix(addr, "127.0.0.1:") {
+				time.Sleep(1100 * time.Millisecond)
+			}
+		},
+	})
+	if err := client.Key(ctx, "p", "Enter"); err != nil {
+		t.Fatal(err)
 	}
 }
