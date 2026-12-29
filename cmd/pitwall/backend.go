@@ -429,6 +429,8 @@ func (b *backend) fail(conn *proto.Conn, err error, unsent int) {
 	conn.Close()
 	b.mu.Lock()
 	b.link.Since, b.pingAt = time.Now(), time.Time{}
+	// Discard unread requests, but keep the withdrawal across reconnects.
+	b.pages = []app.HostPage{{}}
 	for _, ch := range b.syncWaits {
 		close(ch)
 	}
@@ -548,7 +550,6 @@ func (b *backend) attach(conn *proto.Conn, initial proto.StateMsg) {
 	b.conn, b.done, b.outWake, b.out, b.outErr = conn, make(chan struct{}), make(chan struct{}, 1), nil, nil
 	b.outMu.Unlock()
 	b.mu.Lock()
-	b.pages = nil // the old connection's, which its daemon gave up
 	b.state, b.hasState, b.frames, b.found = initial.State, true, map[string]proto.Frame{}, map[string]proto.SearchResult{}
 	b.all, b.chats = nil, nil
 	clear(b.chatReq) // the new connection answers none of them
@@ -683,7 +684,7 @@ func (b *backend) Focus() <-chan proto.FocusSession { return b.focus }
 // recvLoop applies the connection's messages until it fails.
 func (b *backend) recvLoop() {
 	b.outMu.Lock()
-	conn := b.conn
+	conn, done := b.conn, b.done
 	b.outMu.Unlock()
 	for {
 		msg, err := conn.Recv()
@@ -751,8 +752,12 @@ func (b *backend) recvLoop() {
 		case proto.SendResult:
 			b.sends[m.Pane] = m
 		case proto.OpenPage, proto.PageOpened:
-			if len(b.pages) < maxPages {
-				b.pages = append(b.pages, app.HostPage{Msg: m})
+			select {
+			case <-done: // fail already withdrew this connection's pages
+			default:
+				if len(b.pages) < maxPages {
+					b.pages = append(b.pages, app.HostPage{Msg: m})
+				}
 			}
 		case proto.ImageResult:
 			b.imgs.put(m.Image, b.keepImages)

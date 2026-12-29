@@ -137,6 +137,16 @@ func TestHostPageAsks(t *testing.T) {
 		t.Fatalf("taken back: dialog %v, answered %+v, opened %q", u.modal.kind, b.sent, *opened)
 	}
 
+	ask("web", "https://example.com/8")
+	waits("web's next page")
+	b.in = []HostPage{{Host: "web"}}
+	u.modal.ok.Click()
+	var ops op.Ops
+	u.layoutModal(gl.Context{Ops: &ops, Now: now, Constraints: gl.Exact(image.Pt(1000, 700))}, &b.st)
+	if u.modal.kind != modalNone || len(b.sent) != 0 || len(*opened) != 0 {
+		t.Fatalf("Allow after disconnect: dialog %v, answered %+v, opened %q", u.modal.kind, b.sent, *opened)
+	}
+
 	// The answers are in config.toml for the next window, and no URL is.
 	u.cfgWrite.flush()
 	if s, probs := config.LoadFile(u.cfg.Path); len(probs) != 0 || s.HostPages["box"] != "allow" || s.HostPages["gpu"] != "deny" {
@@ -210,6 +220,13 @@ func TestHostPageRate(t *testing.T) {
 	}
 	if ask("web", now.Add(pageEvery)); u.modal.kind != modalOpenPage {
 		t.Fatal("no dialog after the wait")
+	}
+	now = now.Add(time.Minute)
+	b.in = []HostPage{{"web", proto.PageOpened{Pane: "web-p", ID: "1"}}}
+	u.hostPages(&b.st, now)
+	ask("web", now.Add(pageEvery/2))
+	if u.modal.kind != modalNone || len(b.sent) != 1 || b.sent[0].Opened {
+		t.Fatalf("asked again after withdrawal: dialog %v, answered %+v", u.modal.kind, b.sent)
 	}
 }
 

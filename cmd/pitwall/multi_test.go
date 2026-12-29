@@ -1727,3 +1727,31 @@ func TestMultiPages(t *testing.T) {
 		t.Fatalf("the window's state holds the page: %v", err)
 	}
 }
+
+func TestMultiPagesDisconnect(t *testing.T) {
+	local, _ := localBackend(t, hostState("ls", "lw", "lp"))
+	conns := make(chan end, 1)
+	m := newMulti(local, []hostDial{{name: "box", dial: fakeDaemon(hostState("rs", "rw", "rp"), conns)}})
+	box := <-conns
+	defer box.nc.Close()
+	page := proto.OpenPage{Pane: "rp", ID: "1", URL: "https://example.com"}
+	if err := box.c.Send(page); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "box's page", func() bool {
+		return slices.Equal(m.TakePages(), []app.HostPage{{Host: "box", Msg: page}})
+	})
+	box.nc.Close()
+	select {
+	case next := <-conns:
+		defer next.nc.Close()
+		if _, ok := recvAny(next).(proto.PageWindow); !ok {
+			t.Fatal("box did not reconnect to the window")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("box did not reconnect")
+	}
+	if got := m.TakePages(); !slices.Equal(got, []app.HostPage{{Host: "box"}}) {
+		t.Fatalf("want box to withdraw its page across reconnect, got %+v", got)
+	}
+}

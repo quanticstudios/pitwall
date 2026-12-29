@@ -9,6 +9,7 @@ import (
 	"time"
 
 	gl "gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -25,7 +26,8 @@ type Pager interface {
 }
 
 // HostPage is a proto.OpenPage from Host, or a proto.PageOpened that takes
-// one back. Host is "" for the machine of a pitwall --host window.
+// one back. A nil Msg withdraws any page from a disconnected host.
+// Host is "" for the machine of a pitwall --host window.
 type HostPage struct {
 	Host string
 	Msg  any
@@ -57,17 +59,20 @@ func (u *ui) hostPages(st *model.State, now time.Time) bool {
 	if b, ok := u.b.(Pager); ok {
 		for _, p := range b.TakePages() {
 			host := cmp.Or(p.Host, Host)
-			switch m := p.Msg.(type) {
-			case proto.PageOpened:
-				if u.page.host == host && u.page.msg.ID == m.ID {
-					if u.page.shown {
-						u.modal.close()
-						changed = true
-					}
-					u.page = pageAsk{}
-				}
-			case proto.OpenPage:
+			if m, ok := p.Msg.(proto.OpenPage); ok {
 				u.takePage(st, host, m, now)
+				continue
+			}
+			if host != u.page.host {
+				continue
+			}
+			if m, ok := p.Msg.(proto.PageOpened); p.Msg == nil || ok && u.page.msg.ID == m.ID {
+				if u.page.shown {
+					u.modal.close()
+					u.recordPage(now)
+					changed = true
+				}
+				u.page = pageAsk{}
 			}
 		}
 	}
@@ -118,12 +123,16 @@ func (u *ui) openPage(st *model.State, now time.Time) {
 	u.settlePage(true, "", now)
 }
 
-// settlePage answers the waiting page's command.
-func (u *ui) settlePage(opened bool, why string, now time.Time) {
+func (u *ui) recordPage(now time.Time) {
 	if u.pageAt == nil {
 		u.pageAt = map[string]time.Time{}
 	}
 	u.pageAt[u.page.host] = now
+}
+
+// settlePage answers the waiting page's command.
+func (u *ui) settlePage(opened bool, why string, now time.Time) {
+	u.recordPage(now)
 	m := u.page.msg
 	u.page = pageAsk{}
 	u.send(proto.PageOpened{Pane: m.Pane, ID: m.ID, Opened: opened, Why: why})
@@ -136,6 +145,11 @@ func (u *ui) pageEvents(gtx gl.Context, st *model.State) {
 		m.remember = !m.remember
 	}
 	if allow, deny := m.ok.Clicked(gtx), m.cancel.Clicked(gtx); allow || deny {
+		// A withdrawal queued before this click takes precedence over Allow.
+		if u.hostPages(st, gtx.Now) {
+			gtx.Execute(op.InvalidateCmd{})
+			return
+		}
 		u.answerPage(st, allow, gtx.Now)
 	}
 }

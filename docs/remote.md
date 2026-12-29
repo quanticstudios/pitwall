@@ -535,6 +535,8 @@ Some things stay on the machine they belong to:
     daemon, in your shell's startup files or in a preset's `env` stays,
     and then pages open as that one does. Panes opened before the host's
     pitwall was updated have none.
+  - On macOS, when pitwall sets `BROWSER`, Vite can open a new Chrome
+    tab even if the development server is already open in another tab.
   - With several windows on the pane, the one you last focused or typed
     in decides. When that window is on the host itself, or no window shows
     the pane, the host's own opener runs (`xdg-open`, or `open` on macOS)
