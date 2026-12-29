@@ -241,7 +241,6 @@ func (d *Daemon) livenessLoop(ctx context.Context) {
 		d.checkRemoteControl()
 		if now := time.Now(); now.Sub(uploadsAt) >= time.Minute {
 			d.sweepUploads(now)
-			d.sweepSecrets(now)
 			uploadsAt = now
 		}
 		if time.Since(portsAt) >= portPoll {

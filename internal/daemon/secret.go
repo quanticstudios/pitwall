@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"log"
@@ -110,14 +111,29 @@ func haveSecrets(chat, text string) error {
 	}
 }
 
+// Check queued files and new saves at least once a minute. Wake sooner
+// when a file reaches its deadline between checks.
+func (d *Daemon) secretLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		next := d.sweepSecrets(time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Until(next)):
+		}
+	}
+}
+
 // sweepSecrets deletes the secrets saved secretTTL ago, and those of chats
 // and panes that are gone, as after a crash. A file a queued message names
 // stays until the first sweep after the message leaves the queue.
-func (d *Daemon) sweepSecrets(now time.Time) {
+func (d *Daemon) sweepSecrets(now time.Time) time.Time {
+	next := now.Add(time.Minute)
 	entries, _ := os.ReadDir(secretsDir(""))
 	for _, e := range entries {
 		id := e.Name()
-		paths := oldSecrets(id, now)
+		var paths []string
+		paths, next = oldSecrets(id, now, next)
 		d.mu.Lock()
 		c := d.chats[id]
 		if !d.takesSecrets(id) && !slices.ContainsFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == id }) {
@@ -139,6 +155,7 @@ func (d *Daemon) sweepSecrets(now time.Time) {
 			})
 		})
 	}
+	return next
 }
 
 // paneQueued reports whether a message waiting for pane id names path.
@@ -154,8 +171,8 @@ func (d *Daemon) paneQueued(id string) func(path string) bool {
 	}
 }
 
-// oldSecrets are the paths of chat's secrets at least a day old.
-func oldSecrets(chat string, now time.Time) []string {
+// oldSecrets returns expired paths and advances the next check to any earlier deadline.
+func oldSecrets(chat string, now, next time.Time) ([]string, time.Time) {
 	entries, _ := os.ReadDir(secretsDir(chat))
 	var out []string
 	for _, e := range entries {
@@ -170,11 +187,14 @@ func oldSecrets(chat string, now time.Time) []string {
 			}
 			saved = fi.ModTime()
 		}
-		if !now.Before(saved.Add(secretTTL)) {
+		deadline := saved.Add(secretTTL)
+		if !now.Before(deadline) {
 			out = append(out, filepath.Join(secretsDir(chat), e.Name()))
+		} else if deadline.Before(next) {
+			next = deadline
 		}
 	}
-	return out
+	return out, next
 }
 
 func expireSecrets(paths []string, queued func(path string) bool) {

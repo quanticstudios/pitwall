@@ -879,6 +879,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	wg.Go(func() { d.historyLoop(ctx, historyEvery) })
 	wg.Go(func() { d.livenessLoop(ctx) }) // waited for: tests swap the globals it reads
+	wg.Go(func() { d.secretLoop(ctx) })
 	wg.Go(func() { d.remoteLoop(ctx) })
 	wg.Go(func() { d.tailscaleLoop(ctx) })
 	wg.Go(func() { d.webLoop(ctx) })

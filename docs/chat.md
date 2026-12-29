@@ -219,10 +219,11 @@ text, so use `/secret` for it.
 The daemon on the agent's machine writes the value to a new file in
 `~/.local/state/pitwall/secrets/`, mode 0600 in a folder with mode 0700. In
 a `--host` window that is the host. The daemon deletes the file when
-the tab or chat closes or when the file reaches 24 hours old. It checks
-every minute and on restart. If a queued message still needs the file,
-the daemon deletes it on the first check after the message leaves the
-queue. If the file has expired, pitwall asks you to save the secret again.
+the tab or chat closes or when the file reaches 24 hours old. On restart,
+the daemon checks for expired files and schedules the next check. If a
+queued message still needs the file, the daemon checks again every minute
+until the message leaves the queue. If the file has expired, pitwall asks
+you to save the secret again.
 A value takes up to 64 KiB. Spaces and line breaks count and stay intact.
 
 A daemon older than the window can't save secrets. The form says so and

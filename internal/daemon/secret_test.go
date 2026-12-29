@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -39,6 +40,31 @@ func holding(t *testing.T, root, value string) (out []string) {
 func gone(path string) bool {
 	_, err := os.Lstat(path)
 	return os.IsNotExist(err)
+}
+
+func TestSecretDeadline(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	synctest.Test(t, func(t *testing.T) {
+		d := &Daemon{st: model.State{Panes: []model.Pane{{ID: "a", Provider: model.ProviderClaude}}}}
+		saved := d.saveSecret(proto.SecretSave{Chat: "a", Value: "unused"})
+		if saved.Err != "" {
+			t.Fatal(saved.Err)
+		}
+		// Restart with the deadline between two minute checks.
+		time.Sleep(24*time.Hour - 10*time.Second)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go d.secretLoop(ctx)
+		time.Sleep(10*time.Second - time.Nanosecond)
+		synctest.Wait()
+		_, err := os.Stat(saved.Path)
+		must(t, err)
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if !gone(saved.Path) {
+			t.Fatal("the unqueued secret remains at its 24-hour deadline")
+		}
+	})
 }
 
 // A secret for a pane's agent is a file only the user can read. It goes
