@@ -34,7 +34,7 @@ type Draft struct {
 	Images []Image
 	Parts  []Part
 	last   int    // the highest image number given out
-	seq    [4]int // the highest part number given out, by kind
+	seq    [5]int // the highest part number given out, by kind
 	gone   []Part // parts whose tokens went, newest last, for an undo to bring back
 }
 
@@ -51,8 +51,8 @@ func glue(s string) string   { return glued.Replace(s) }
 func unglue(s string) string { return unglued.Replace(s) }
 
 var (
-	glued   = strings.NewReplacer("[Image #", "[Image\u00a0#", "[Quote #", "[Quote\u00a0#", "[Terminal #", "[Terminal\u00a0#", "[Pasted text #", "[Pasted\u00a0text\u00a0#")
-	unglued = strings.NewReplacer("[Image\u00a0#", "[Image #", "[Quote\u00a0#", "[Quote #", "[Terminal\u00a0#", "[Terminal #", "[Pasted\u00a0text\u00a0#", "[Pasted text #")
+	glued   = strings.NewReplacer("[Image #", "[Image\u00a0#", "[Quote #", "[Quote\u00a0#", "[Terminal #", "[Terminal\u00a0#", "[Pasted text #", "[Pasted\u00a0text\u00a0#", "[Secret ", "[Secret\u00a0")
+	unglued = strings.NewReplacer("[Image\u00a0#", "[Image #", "[Quote\u00a0#", "[Quote #", "[Terminal\u00a0#", "[Terminal #", "[Pasted\u00a0text\u00a0#", "[Pasted text #", "[Secret\u00a0", "[Secret ")
 )
 
 // Add numbers img and returns the token to put in the text.
@@ -72,7 +72,9 @@ func (d *Draft) Sync(text string) {
 		if strings.Contains(text, p.Token()) {
 			return false
 		}
-		d.gone = append(d.gone, p)
+		if p.keyKind == "" {
+			d.gone = append(d.gone, p)
+		}
 		return true
 	})
 	d.gone = slices.DeleteFunc(d.gone, func(p Part) bool {

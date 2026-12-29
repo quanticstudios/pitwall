@@ -16,6 +16,12 @@ type ChatAsker interface {
 	ChatAsides(id string) []proto.ChatAsideResult
 }
 
+// SecretSaver is optionally implemented by a Backend: the answers to the
+// window's SecretSave for chat id that came since the last call.
+type SecretSaver interface {
+	SecretsSaved(id string) []proto.SecretSaved
+}
+
 // RewindChecker is optionally implemented by a Backend: the daemon's
 // answers to the window's ChatRewindCheck about chat id that came since
 // the last call.

@@ -120,7 +120,7 @@ func (c *Composer) StashChanged() ([]Stash, bool) {
 }
 
 // anyToken matches an image's or a part's token, with the space after it.
-var anyToken = regexp.MustCompile(`\[(Image|Quote|Terminal|Pasted text) #[0-9]+\] ?`)
+var anyToken = regexp.MustCompile(`\[(?:(?:Image|Quote|Terminal|Pasted text) #[0-9]+|Secret [A-Za-z0-9_.-]+)\] ?`)
 
 // pull puts text, its attachments atts and its parts in the box after
 // any draft, sep between them, each numbered into the draft: the token
@@ -137,7 +137,7 @@ func (c *Composer) pull(text string, atts []session.Attachment, parts []Part, se
 		// why: through a mark, so #1 renumbered to #2 is not then taken for the old #2.
 		mark := "\x00" + itoa(len(swaps)) + "\x00"
 		if old != "" && strings.Contains(text, old) {
-			text = strings.Replace(text, old, mark, 1)
+			text = strings.ReplaceAll(text, old, mark)
 		} else {
 			text = strings.TrimRight(text, " ") + " " + mark
 		}
@@ -182,7 +182,7 @@ func (c *Composer) pull(text string, atts []session.Attachment, parts []Part, se
 		text = strings.TrimRight(stripped, " ")
 	}
 	for _, sw := range swaps {
-		text = strings.Replace(text, sw.mark, sw.tok, 1)
+		text = strings.ReplaceAll(text, sw.mark, sw.tok)
 	}
 	text = strings.TrimLeft(text, " ")
 	if cur := c.Text(); strings.TrimSpace(cur) != "" {
@@ -205,6 +205,7 @@ func (c *Composer) setAside() *kept {
 
 // bringBack puts k back in the box.
 func (c *Composer) bringBack(k *kept) {
+	clear(c.pendingKeys)
 	c.draft = Draft{}
 	if k != nil {
 		c.draft = k.draft
@@ -277,6 +278,9 @@ func (c *Composer) recallStep(env Env, back bool) {
 // recallTo puts prompt p in the box, the box from before the first recall
 // set aside; a cut prompt's whole copy is asked for.
 func (c *Composer) recallTo(env Env, p Sent) {
+	if c.keyHeld() {
+		return
+	}
 	k := c.hist.keep
 	if !c.recalling() {
 		k = c.setAside()
@@ -700,6 +704,9 @@ func (c *Composer) stashDraft(at time.Time) {
 		c.note = "Wait for the image to attach"
 		return
 	}
+	if c.keyHeld() || c.typedSecret(c.Text()) {
+		return
+	}
 	text := c.Text()
 	s := Stash{Text: text, Attachments: Attachments(c.draft.Ordered(text)), Parts: slices.Clone(c.draft.Parts), At: at}
 	c.stash = append([]Stash{s}, c.stash...)
@@ -796,6 +803,9 @@ func Ago(t, now time.Time) string {
 // editQueued loads the newest queued message into the box to edit, the
 // draft set aside, and opens a folded strip so its row shows.
 func (c *Composer) editQueued(env Env, now time.Time) {
+	if c.keyHeld() {
+		return
+	}
 	shown := c.shownQueue(env.Snap, now)
 	if len(shown) == 0 {
 		return
@@ -819,6 +829,9 @@ func (c *Composer) saveQueued(env Env) {
 	imgs := c.draft.Ordered(text)
 	if c.waiting() {
 		c.note = "Wait for the image to attach"
+		return
+	}
+	if c.keyHeld() || c.typedSecret(c.Text()) {
 		return
 	}
 	if strings.TrimSpace(text) == "" && len(imgs) == 0 {

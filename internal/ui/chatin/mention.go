@@ -89,7 +89,7 @@ func (c *Composer) Mention(paths []string) {
 		b.WriteString(t)
 	}
 	c.ed.Insert(b.String())
-	c.draft.Sync(c.Text())
+	c.syncDraft()
 }
 
 // open reports whether the popover shows.

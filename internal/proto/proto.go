@@ -419,7 +419,13 @@ const Version = 18
 // Level 159 added model.StageStep.Hold (ENG-4044): why a stage's DONE did
 // not hand off. An older peer drops it and still shows the tab as needing the
 // user, from its Activity.ReportStatus.
-const Level = 159
+//
+// Level 160 added SecretSave and SecretSaved (SecretLevel, ENG-4245).
+const Level = 160
+
+// SecretLevel added SecretSave and SecretSaved. A client never sends a
+// value to an older daemon.
+const SecretLevel = 160
 
 // LocalLevel added local-only workers. An older daemon would drop the flag
 // and tell the worker to push, so clients refuse to send it one.
@@ -902,6 +908,8 @@ func Since(msg any) int {
 		return ChatFindLevel
 	case ChatAside, ChatAsideResult:
 		return ChatAsideLevel
+	case SecretSave, SecretSaved:
+		return SecretLevel
 	case ServerStop, ServerStopResult:
 		return ServersLevel
 	case ChatSuggest, ChatSuggestResult:
@@ -1450,6 +1458,19 @@ type PasteImageResult struct {
 	Pane, Path, Err string
 }
 
+// MaxSecret is the longest value a SecretSave carries, in bytes.
+const MaxSecret = 64 << 10
+
+// SecretSave gives the agent of Chat, a chat or a pane, a secret without
+// putting it in a message. The daemon writes Value to a file only the
+// user can read and answers this client alone with SecretSaved ID. The
+// file goes when the tab closes, and 24 hours after it was saved.
+type SecretSave struct{ Chat, ID, Value string }
+
+// SecretSaved answers SecretSave ID with the file's path on the daemon's
+// machine, or Err, which never holds the value.
+type SecretSaved struct{ Chat, ID, Path, Err string }
+
 // TextResult answers a Text with Sel's text.
 type TextResult struct {
 	Pane string
@@ -1888,6 +1909,7 @@ var Messages = []any{
 	ChatRename{}, ChatPin{},
 	ChatUnarchive{},
 	ChatAside{}, ChatAsideResult{},
+	SecretSave{}, SecretSaved{},
 	ServerStop{}, ServerStopResult{},
 	ChatSuggest{}, ChatSuggestResult{},
 	ChatAwayDismiss{},

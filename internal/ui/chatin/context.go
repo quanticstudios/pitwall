@@ -2,6 +2,7 @@ package chatin
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -17,9 +18,10 @@ const (
 	PartQuote    PartKind = iota + 1 // a passage of an assistant reply
 	PartTerminal                     // lines selected in a terminal pane
 	PartPasted                       // a big paste, sent as a text file
+	PartSecret                       // a secret, which the agent reads from a file (secret.go)
 )
 
-var partNames = [...]string{PartQuote: "Quote", PartTerminal: "Terminal", PartPasted: "Pasted text"}
+var partNames = [...]string{PartQuote: "Quote", PartTerminal: "Terminal", PartPasted: "Pasted text", PartSecret: "Secret"}
 
 // Source is where a quote came from in the transcript: the reply's item
 // and the selection's two ends, each a block's key and a rune offset in
@@ -31,26 +33,37 @@ type Source struct {
 }
 
 // Part is context in a draft besides its images, standing in the text
-// as its token: a quote with the user's comment, a terminal excerpt, or
-// a paste that goes as a text file.
+// as its token: a quote with the user's comment, a terminal excerpt, a
+// paste that goes as a text file, or a secret's name.
 type Part struct {
 	Kind    PartKind
 	N       int
-	Text    string // the quoted passage, the terminal's lines, the paste
+	Text    string // the quoted passage, the terminal's lines, the paste, the path of a secret's file
 	Comment string // a quote's comment, the user's
-	Label   string // a terminal excerpt's command, a paste's file name
+	Label   string // a terminal excerpt's command, a paste's file name, a secret's name
 	Src     Source // a quote's
+	keyKind string // kind of key awaiting a choice
 }
 
-// Token is p's token in the text: [Quote #1], [Terminal #1] or
-// [Pasted text #1].
-func (p Part) Token() string { return PartToken(p.Kind, p.N) }
+// Token is p's token in the text: [Quote #1], [Terminal #1],
+// [Pasted text #1] or [Secret NAME].
+func (p Part) Token() string {
+	if p.Kind == PartSecret {
+		return "[Secret " + p.Label + "]"
+	}
+	return PartToken(p.Kind, p.N)
+}
 
 // PartToken is the token of part n of kind k.
 func PartToken(k PartKind, n int) string { return "[" + partNames[k] + " #" + strconv.Itoa(n) + "]" }
 
 // Name is p's token without its brackets, as its chip says it.
-func (p Part) Name() string { return partNames[p.Kind] + " #" + strconv.Itoa(p.N) }
+func (p Part) Name() string {
+	if p.Kind == PartSecret {
+		return p.Label
+	}
+	return partNames[p.Kind] + " #" + strconv.Itoa(p.N)
+}
 
 // MaxQuote is the longest passage, in runes, a quote takes, as T3 Code's
 // citations do: a longer one is a paste.
@@ -76,6 +89,9 @@ func Fold(paste string, n int) bool {
 func (d *Draft) AddPart(p Part) string {
 	d.seq[p.Kind]++
 	p.N = d.seq[p.Kind]
+	if p.Kind == PartSecret {
+		p.Label = d.freeName(p.Label)
+	}
 	d.Parts = append(d.Parts, p)
 	return p.Token()
 }
@@ -91,27 +107,29 @@ func (d *Draft) Part(k PartKind, n int) *Part {
 }
 
 // partToken matches a part's token in a draft's text.
-var partToken = regexp.MustCompile(`\[(Quote|Terminal|Pasted text) #([0-9]+)\]`)
+var partToken = regexp.MustCompile(`\[(?:(?:Quote|Terminal|Pasted text) #[0-9]+|Secret [A-Za-z0-9_.-]+)\]`)
 
-func kindOf(name string) PartKind {
-	for k, n := range partNames {
-		if n == name && k > 0 {
-			return PartKind(k)
+// byToken is d's part with token tok, nil when there is none.
+func (d *Draft) byToken(tok string) *Part {
+	for i := range d.Parts {
+		if d.Parts[i].Token() == tok {
+			return &d.Parts[i]
 		}
 	}
-	return 0
+	return nil
 }
 
 // Expand is text as the agent reads it: each quote and terminal token
-// replaced by its block, a paragraph of its own. A pasted text token
-// stays: the daemon puts its file's path there.
+// replaced by its block, a paragraph of its own, and each secret's by its
+// name and path. A pasted text token stays: the daemon puts its file's
+// path there.
 func (d *Draft) Expand(text string) string {
+	text, secrets := d.secretRefs(text)
 	var b strings.Builder
 	cur, sep := 0, false
-	for _, m := range partToken.FindAllStringSubmatchIndex(text, -1) {
-		n, _ := strconv.Atoi(text[m[4]:m[5]])
-		p := d.Part(kindOf(text[m[2]:m[3]]), n)
-		if p == nil || p.Kind == PartPasted {
+	for _, m := range partToken.FindAllStringIndex(text, -1) {
+		p := d.byToken(text[m[0]:m[1]])
+		if p == nil || p.Kind == PartPasted || p.Kind == PartSecret {
 			continue
 		}
 		head := text[cur:m[0]]
@@ -136,6 +154,9 @@ func (d *Draft) Expand(text string) string {
 		}
 	}
 	b.WriteString(rest)
+	if secrets && !strings.Contains(b.String(), secretLine) {
+		return strings.TrimRight(b.String(), " \t\n") + "\n\n" + secretLine
+	}
 	return b.String()
 }
 
@@ -200,9 +221,10 @@ func (d *Draft) Pasted(text string) []session.Attachment {
 // ordered is d's parts in the order their tokens stand in text.
 func (d *Draft) ordered(text string) []Part {
 	var out []Part
-	for _, m := range partToken.FindAllStringSubmatchIndex(text, -1) {
-		n, _ := strconv.Atoi(text[m[4]:m[5]])
-		if p := d.Part(kindOf(text[m[2]:m[3]]), n); p != nil {
+	for _, tok := range partToken.FindAllString(text, -1) {
+		p := d.byToken(tok)
+		// A key pasted twice is one secret with two chips.
+		if p != nil && (p.Kind != PartSecret || !slices.ContainsFunc(out, func(o Part) bool { return o.Token() == tok })) {
 			out = append(out, *p)
 		}
 	}

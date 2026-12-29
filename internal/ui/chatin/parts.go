@@ -3,6 +3,7 @@ package chatin
 import (
 	"image"
 	"image/color"
+	"io"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -11,6 +12,7 @@ import (
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
+	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -18,6 +20,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -28,6 +31,9 @@ const (
 	icQuote    = "M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"
 	icFileText = "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"
 )
+
+// icKey is Lucide's key, for the secret chips.
+const icKey = "m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6M7.5 10a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z"
 
 // partUI is a part's card on the shelf: the card itself, which goes to a
 // quote's source, its comment pencil and its remove x.
@@ -43,6 +49,8 @@ func partIcon(gtx layout.Context, k PartKind, size int, col color.NRGBA) layout.
 		return sidebar.IconPath(gtx, icQuote, size, col)
 	case PartTerminal:
 		return sidebar.Icon(gtx, "terminal", size, col)
+	case PartSecret:
+		return sidebar.IconPath(gtx, icKey, size, col)
 	}
 	return sidebar.IconPath(gtx, icFileText, size, col)
 }
@@ -54,6 +62,8 @@ func partColor(th *theme.Theme, k PartKind) color.NRGBA {
 		return th.Purple
 	case PartTerminal:
 		return th.Green
+	case PartSecret:
+		return th.Yellow
 	}
 	return th.Blue
 }
@@ -144,12 +154,24 @@ func (c *Composer) foldPaste(s string) bool {
 
 // paste takes text pasted into the box: a big paste goes as a text file
 // where the daemon takes one (env.TextFiles), unless Ctrl+Shift+V asked
-// for it inline.
+// for it inline. A key in it never goes in: its chip stands there until
+// the user saves it as a secret or asks for it as text (holdKeys).
 func (c *Composer) paste(env Env, s string) {
 	inline := c.inline
 	c.inline = false
-	if !inline && env.TextFiles && Fold(s, utf8.RuneCountInString(c.draft.Expand(c.Text()))) && c.foldPaste(s) {
+	s, keys := c.holdKeys(s)
+	if n := c.draft.seq[PartPasted]; !inline && env.TextFiles && Fold(s, utf8.RuneCountInString(c.draft.Expand(c.Text()))) && c.foldPaste(s) {
+		if c.draft.seq[PartPasted] == n { // refused, with a note
+			keys = nil
+		}
+		for _, tok := range keys { // the file's keys, to ask about in the draft
+			c.insertToken(tok)
+		}
+		c.syncDraft()
 		return
+	}
+	for _, tok := range keys {
+		s = strings.ReplaceAll(s, tok, glue(tok))
 	}
 	c.ed.Insert(s)
 }
@@ -185,18 +207,11 @@ func (c *Composer) RemovePart(tok string) {
 	if c.editing == tok {
 		c.editing = ""
 	}
-	c.draft.Sync(c.Text())
+	c.syncDraft()
 }
 
 // partOf is the draft's part with token tok, nil when it went.
-func (c *Composer) partOf(tok string) *Part {
-	for i := range c.draft.Parts {
-		if c.draft.Parts[i].Token() == tok {
-			return &c.draft.Parts[i]
-		}
-	}
-	return nil
-}
+func (c *Composer) partOf(tok string) *Part { return c.draft.byToken(tok) }
 
 // editComment opens quote tok's comment field.
 func (c *Composer) editComment(tok string) {
@@ -227,6 +242,7 @@ func (c *Composer) takeFocus(gtx layout.Context) {
 		if !c.editHad && !gtx.Focused(&c.comment) {
 			gtx.Execute(key.FocusCmd{Tag: &c.comment})
 		}
+	case c.secretFocus(gtx):
 	case !gtx.Focused(&c.ed):
 		gtx.Execute(key.FocusCmd{Tag: &c.ed})
 	}
@@ -234,6 +250,7 @@ func (c *Composer) takeFocus(gtx layout.Context) {
 
 // partEvents takes the shelf's clicks and the comment field's keys.
 func (c *Composer) partEvents(gtx layout.Context, env Env) {
+	c.secretEvents(gtx, env)
 	if c.confirm != 0 {
 		if !hasImage(c.draft.Images, c.confirm) {
 			c.confirm = 0
@@ -286,6 +303,22 @@ func (c *Composer) partEvents(gtx layout.Context, env Env) {
 		}
 	}
 	for {
+		ev, ok := gtx.Event(transfer.TargetFilter{Target: &c.comment, Type: "application/text"})
+		if !ok {
+			break
+		}
+		if de, ok := ev.(transfer.DataEvent); ok {
+			rd := de.Open()
+			b, _ := io.ReadAll(rd)
+			rd.Close()
+			if len(logs.FindTokens(string(b))) > 0 {
+				c.note, c.noteOK = "That holds a key: paste it in the message, which can save it as a secret", false
+				continue
+			}
+			c.comment.Insert(string(b))
+		}
+	}
+	for {
 		ev, ok := c.comment.Update(gtx)
 		if !ok {
 			break
@@ -317,7 +350,7 @@ func hasImage(ims []Image, n int) bool {
 // comment field.
 func (c *Composer) shelf(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	c.side = gtx.Dp(thumbDp)
-	if len(c.draft.Images) == 0 && len(c.draft.Parts) == 0 {
+	if len(c.draft.Images) == 0 && len(c.draft.Parts) == 0 && !c.secret.open {
 		return layout.Dimensions{}
 	}
 	if c.rm == nil {
@@ -339,6 +372,8 @@ func (c *Composer) shelf(gtx layout.Context, th *theme.Theme) layout.Dimensions 
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return wrap(gtx, gtx.Dp(theme.SpaceS), ws...) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.ask(gtx, th) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.commentRow(gtx, th) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.keyRow(gtx, th) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return c.secretRow(gtx, th) }),
 		)
 	})
 }
@@ -439,6 +474,11 @@ func (c *Composer) partCard(gtx layout.Context, th *theme.Theme, p Part) layout.
 		title = p.Label
 		l1 = Size(len(p.Text)) + " · " + itoa(Lines(p.Text)) + " lines"
 		l2, f2 = FirstLine(p.Text), th.MonoFont
+	case PartSecret:
+		l1, l2 = "Secret, saved in a file", "The agent gets its path"
+		if p.keyKind != "" {
+			l1, l2 = p.keyKind, "Not saved yet"
+		}
 	}
 	tw := w - 2*pad
 	lh := (side - 2*pad) / 3
@@ -614,6 +654,9 @@ func (c *Composer) partTokens(gtx layout.Context, th *theme.Theme) {
 			withIcon := w+em+gap <= rg.Bounds.Dx()+2*padX
 			if withIcon {
 				w += em + gap
+			}
+			if over := rg.Bounds.Dx() - w; p.Kind == PartSecret && over > 0 { // its token is wider than its name
+				padX, w = padX+over/2, w+over
 			}
 			x := rg.Bounds.Min.X + (rg.Bounds.Dx()-w)/2
 			r := image.Rect(x, ly-padY, x+w, ly+ld.Size.Y+padY)

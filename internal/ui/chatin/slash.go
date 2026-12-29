@@ -31,10 +31,12 @@ type SlashMenu struct {
 	sel    int    // the highlighted row
 	picked string // its name, which keeps the highlight when the list is read again
 	query  string
-	start  int      // the word's rune index in the draft
-	note   string   // shown in place of rows when there are none; it takes no keys but Esc
-	shut   string   // the text Esc closed the menu on; it stays shut until the text changes
-	codex  bool     // the chat is Codex's, which takes a skill as $name
+	start  int               // the word's rune index in the draft
+	note   string            // shown in place of rows when there are none; it takes no keys but Esc
+	shut   string            // the text Esc closed the menu on; it stays shut until the text changes
+	codex  bool              // the chat is Codex's, which takes a skill as $name
+	own    []session.Command // the composer's own commands: a pick takes the word out and sets ran
+	ran    string
 	picks  []string // mid-text /skill names explicitly picked from the menu in this draft
 	anchor image.Rectangle
 	tag    int // the menu's own press target
@@ -195,18 +197,28 @@ func (s *SlashMenu) update(txt string, caret int, cmds []session.Command, p mode
 		s.rows, s.note = nil, ""
 		return
 	}
+	var own []session.Command
+	if word[0] == '/' && (q != "" || len(cmds) > 0) {
+		own = SlashMatches(s.own, q, nil)
+	}
+	if len(own) > 0 {
+		cmds = slices.DeleteFunc(slices.Clone(cmds), func(c session.Command) bool { return s.isOwn(c.Name) })
+	}
 	switch {
 	case word[0] == '$':
 		cmds = MidCommands(cmds) // Codex reads a $skill anywhere in the prompt
 	case start > 0:
 		if !midPrompt(p) { // why: Codex 0.172.0 reads /skill as text, at the start too; it takes $skill
-			s.rows, s.note = nil, ""
-			return
+			if len(own) == 0 {
+				s.rows, s.note = nil, ""
+				return
+			}
+			cmds = nil
 		}
 		cmds = MidCommands(cmds)
 	}
 	s.start = start
-	s.rows, s.note = SlashMatches(cmds, q, slashUsed), ""
+	s.rows, s.note = SlashMatches(slices.Concat(cmds, own), q, slashUsed), ""
 	if word[0] == '$' && !s.open() { // why: $HOME or $5 in prose is no skill, so no note either
 		s.rows = nil
 		return
@@ -234,6 +246,10 @@ func (s *SlashMenu) update(txt string, caret int, cmds []session.Command, p mode
 	default:
 		s.note = noMatchNote
 	}
+}
+
+func (s *SlashMenu) isOwn(name string) bool {
+	return slices.ContainsFunc(s.own, func(c session.Command) bool { return c.Name == name })
 }
 
 // midPrompt reports whether provider p offers /skill picks past the
@@ -326,6 +342,12 @@ func (s *SlashMenu) pick(gtx layout.Context, ed *widget.Editor, txt, name string
 	end := start
 	for end < len(r) && !unicode.IsSpace(r[end]) {
 		end++
+	}
+	if start < end && r[start] == '/' && s.isOwn(name) { // not Codex's $secret
+		ed.SetCaret(start, end)
+		ed.Insert("")
+		s.ran, s.rows, s.note = name, nil, ""
+		return
 	}
 	if end < len(r) && r[end] == ' ' {
 		end++ // the space after the word, which the pick puts back

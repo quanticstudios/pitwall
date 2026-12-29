@@ -76,7 +76,7 @@ func TestSlashMenu(t *testing.T) {
 	h.c.SetText("")
 	h.snap.Commands = testCommands
 	h.typ("/")
-	if got := names(h.c.slash.rows); !slices.Equal(got, names(testCommands)) {
+	if got := names(h.c.slash.rows); !slices.Equal(got, append(names(testCommands), "secret")) { // the composer's own last
 		t.Fatalf("/ lists %q", got)
 	}
 	h.typ("co")

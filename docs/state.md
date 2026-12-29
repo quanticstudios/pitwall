@@ -8,6 +8,7 @@
 | Saved pane history  | `~/.local/state/pitwall/history/<sha256>.gz`, shared by `state.json`, its backups and its snapshots |
 | Fleet notes, claims | `~/.local/state/pitwall/fleet/<repository hash>/`, `notes.json` and `claims.json` |
 | Browser profiles    | `~/.local/state/pitwall/browser/<sha256>/` holds cookies and site data for each local folder. Use [`pitwall browser reset`](cli.md#browser-profiles) to delete a profile. |
+| Chat secrets        | `~/.local/state/pitwall/secrets/<chat or pane>/`, a file each (mode 0600), deleted when the tab closes or after 24 hours ([Secrets](chat.md#secrets)) |
 | Logs                | `~/.local/state/pitwall/gui.log`, `daemon.log` and `crash.log` (`pitwall logs`) |
 | Agent errors log    | `~/.local/state/pitwall/errors.jsonl` (Settings, Agent errors) |
 | Timing log          | `~/.local/state/pitwall/timing.jsonl` (Settings, Timing)      |

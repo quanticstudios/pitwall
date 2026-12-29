@@ -75,7 +75,7 @@ func (c *Composer) attachEvents(gtx layout.Context, env Env) {
 		c.setMenu(gtx.Now, false)
 		if strings.TrimSpace(c.Text()) == "" {
 			c.ed.Insert("/")
-			c.draft.Sync(c.Text())
+			c.syncDraft()
 		}
 		gtx.Execute(key.FocusCmd{Tag: &c.ed})
 	}
@@ -92,7 +92,7 @@ func (c *Composer) insertTrigger(tok string) {
 	} else {
 		c.ed.Insert(tok)
 	}
-	c.draft.Sync(c.Text())
+	c.syncDraft()
 }
 
 // attachMenu is the attach popover's rows.

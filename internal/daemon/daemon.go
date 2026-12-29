@@ -1418,6 +1418,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			c.queue(d.pasteImage(p)) // a reply to this client alone
 			continue
 		}
+		if s, ok := m.(proto.SecretSave); ok {
+			c.queue(d.saveSecret(s)) // a reply to this client alone
+			continue
+		}
 		if r, ok := m.(proto.ChatRead); ok {
 			reads <- r // a reply to this client alone
 			continue
@@ -2533,6 +2537,7 @@ func (d *Daemon) dropPane(id string) Pane {
 	d.dropResume(id)
 	delete(d.lim.seen, id)
 	d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id })
+	dropSecrets(id)
 	return h
 }
 

@@ -42,6 +42,16 @@ func (b *backend) ChatAsides(id string) []proto.ChatAsideResult {
 	return r
 }
 
+// SecretsSaved implements app.SecretSaver: the answers to chat id's
+// SecretSaves that came since the last call.
+func (b *backend) SecretsSaved(id string) []proto.SecretSaved {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r := b.secrets[id]
+	delete(b.secrets, id)
+	return r
+}
+
 // RewindChecks implements app.RewindChecker: the daemon's answers to chat
 // id's ChatRewindCheck that came since the last call.
 func (b *backend) RewindChecks(id string) []proto.ChatRewindFiles {

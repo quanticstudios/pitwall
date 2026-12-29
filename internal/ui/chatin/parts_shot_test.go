@@ -45,6 +45,16 @@ func TestContextShots(t *testing.T) {
 		c.files = true
 		c.foldPaste("2026-11-21T19:02:11Z INFO starting worker pool size=8\n" + strings.Repeat("2026-11-21T19:02:12Z DEBUG tick\n", 1400))
 	}
+	secrets := func(c *Composer) {
+		c.SetText("")
+		c.draft.Clear()
+		c.insertToken(c.draft.AddPart(Part{Kind: PartSecret, Label: "STAGING_KEY", Text: "/state/secret-1"}))
+		c.paste(Env{}, "is for staging, and push with "+fakeGitHub+" to example.com")
+	}
+	form := func(c *Composer) {
+		secrets(c)
+		c.openSecret(&c.heldKeys()[0])
+	}
 	shot := func(name string, th *theme.Theme, edit func(c *Composer)) {
 		const scale = 2
 		size := image.Pt(900*scale, 330*scale)
@@ -96,6 +106,10 @@ func TestContextShots(t *testing.T) {
 		t.Fatal(err)
 	}
 	shot("composer-context-light.png", light, nil)
+	shot("composer-secret-asks-dark.png", theme.Dark(), secrets)
+	shot("composer-secret-asks-light.png", light, secrets)
+	shot("composer-secret-form-dark.png", theme.Dark(), form)
+	shot("composer-secret-form-light.png", light, form)
 	shot("composer-remove-asks.png", theme.Dark(), func(c *Composer) { c.askRemove(1) })
 	shot("composer-quote-comment.png", theme.Dark(), func(c *Composer) {
 		c.editComment("[Quote #1]")

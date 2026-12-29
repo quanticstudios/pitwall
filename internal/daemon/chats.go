@@ -1856,6 +1856,9 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 	if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
 		return "", "", invalid("nothing to send")
 	}
+	if err := haveSecrets(c.id, m.Text); err != nil {
+		return "", "", err
+	}
 	if _, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), m); err != nil { // refuse bad attachments before queueing them
 		return "", "", err
 	}
@@ -1963,6 +1966,9 @@ func joinQueued(rows []session.QueuedMessage) session.Message {
 func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (string, string, error) {
 	if c.deleting {
 		return "", "", errDeleting
+	}
+	if err := haveSecrets(c.id, m.Text); err != nil { // a queued message of a chat that was archived
+		return "", "", err
 	}
 	// A git write in the checkout holds the turn in the queue until it ends.
 	release, ok := leases.turn(d.chatCheckout(ctx, c), func() {

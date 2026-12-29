@@ -66,6 +66,8 @@ type backend struct {
 	handOut   []chatin.Result                     // the answers to MoveToWorktree and ChatHandoff the window shows itself, not yet taken
 	// asides are, per chat, the side questions answered and not yet taken.
 	asides map[string][]proto.ChatAsideResult
+	// secrets are, per chat, the SecretSave answers not yet taken.
+	secrets map[string][]proto.SecretSaved
 	// rewinds is the daemon's answers to ChatRewindCheck, per chat, not
 	// taken yet.
 	rewinds map[string][]proto.ChatRewindFiles
@@ -771,6 +773,11 @@ func (b *backend) recvLoop() {
 				b.asides = map[string][]proto.ChatAsideResult{}
 			}
 			b.asides[m.Chat] = append(b.asides[m.Chat], m)
+		case proto.SecretSaved:
+			if b.secrets == nil {
+				b.secrets = map[string][]proto.SecretSaved{}
+			}
+			b.secrets[m.Chat] = append(b.secrets[m.Chat], m)
 		case proto.ChatFindResult:
 			if b.finds == nil {
 				b.finds = map[string]proto.ChatFindResult{}

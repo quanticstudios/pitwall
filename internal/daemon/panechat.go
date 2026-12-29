@@ -1277,6 +1277,9 @@ func (d *Daemon) paneSend(pc *paneChat, l paneLive, m proto.ChatSend) (note stri
 	if dialogCommand(m) && pc.dialog(l, strings.TrimSpace(m.Text)) {
 		return "", nil
 	}
+	if err := haveSecrets(pc.id, m.Text); err != nil {
+		return "", err
+	}
 	var joined []chatRow
 	if m.Join && m.Skill == nil && m.How != "queue" {
 		d.mu.Lock()
