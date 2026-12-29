@@ -66,6 +66,42 @@ func TestSendDoesNotBlock(t *testing.T) {
 	}
 }
 
+type closingConn struct {
+	net.Conn
+	onClose func()
+}
+
+func (c closingConn) Close() error {
+	c.onClose()
+	return c.Conn.Close()
+}
+
+func TestBackendWithdrawsPagesBeforeClose(t *testing.T) {
+	gui, daemon := net.Pipe()
+	defer gui.Close()
+	defer daemon.Close()
+	atClose := make(chan []app.HostPage, 1)
+	var b *backend
+	b = newBackend(proto.NewConn(closingConn{gui, func() { atClose <- b.TakePages() }}), "")
+	go b.recvLoop()
+	page := proto.OpenPage{Pane: "p", ID: "1", URL: "https://example.com"}
+	if err := proto.NewConn(daemon).Send(page); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "pending page", func() bool {
+		return reflect.DeepEqual(b.TakePages(), []app.HostPage{{Msg: page}})
+	})
+	daemon.Close()
+	select {
+	case got := <-atClose:
+		if !reflect.DeepEqual(got, []app.HostPage{{}}) {
+			t.Fatalf("want withdrawal during Close, got %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("connection did not close")
+	}
+}
+
 // TestBackendEndsWithConnection checks an idle writer exits when the daemon
 // closes the connection, and that Send then returns the error.
 func TestBackendEndsWithConnection(t *testing.T) {

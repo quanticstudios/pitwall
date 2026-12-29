@@ -17,6 +17,7 @@
 | Paired phones       | `~/.local/state/pitwall/remote/` (token hashes, mode 0600)    |
 | Web client token    | `~/.local/state/pitwall/web.json` (mode 0600, `pitwall web token --rotate`; `--grant git.write` adds `gitWriteToken`) |
 | Web client open code | `~/.local/state/pitwall/web-open.json` (a one-time code's hash, `pitwall web open`) |
+| Panes' `BROWSER`    | `~/.local/state/pitwall/pitwall-browser.js`, a script that runs `pitwall open-page`; the daemon writes it at each start |
 | Window state        | `~/.local/state/pitwall/gui.json` (left sidebar state for the window, folders and tabs) |
 
 Older installs may hold `~/.local/state/pitwall/decisions.jsonl`

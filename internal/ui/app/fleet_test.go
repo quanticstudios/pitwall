@@ -846,7 +846,7 @@ func TestFleetSurvivesCoveringViews(t *testing.T) {
 				st := b.State()
 				var ops op.Ops
 				gtx := gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
-				if !u.openReader(gtx, &st, "porch", md, image.Rect(0, 0, 100, 100)) {
+				if !openNow(t, u, gtx, &st, "porch", md, image.Rect(0, 0, 100, 100)) {
 					t.Fatal("openReader returned false")
 				}
 				frame()
@@ -1129,7 +1129,7 @@ func TestFleetSignOffFiles(t *testing.T) {
 	// The pane that wrote it is gone: the spec opens from the worktree.
 	spec := mdview.Resolve(so.Spec, signOffDir(&fs, w))
 	var ops op.Ops
-	if !u.openReader(gl.Context{Ops: &ops}, &fs, "gone", spec, image.Rect(0, 0, 100, 100)) || u.reader.Path() != filepath.Join(dir, "design", "ENG-1.md") {
+	if !openNow(t, u, gl.Context{Ops: &ops}, &fs, "gone", spec, image.Rect(0, 0, 100, 100)) || u.reader.Path() != filepath.Join(dir, "design", "ENG-1.md") {
 		t.Fatalf("spec opened at %q, notice %q", u.reader.Path(), u.notice)
 	}
 	u.fleet.on, u.fleet.view.Filter = true, "phone"

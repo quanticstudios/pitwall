@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/imgdecode"
+	"github.com/quanticstudios/pitwall/internal/textfile"
 )
 
 // Caps on what an image may cost.
@@ -51,6 +52,9 @@ func resolveImage(src, dir string, home bool) (Where, error) {
 		case "http", "https":
 			return Where{URL: src}, nil
 		case "file":
+			if !home {
+				return Where{Path: resolve(fileURLPath(u.Path), dir, false)}, nil
+			}
 			return Where{Path: filepath.FromSlash(u.Path)}, nil
 		}
 		return Where{}, fmt.Errorf("%s: images are not read", u.Scheme)
@@ -72,8 +76,11 @@ func resolve(p, dir string, home bool) string {
 	if !home {
 		// why: the path is the computer's to read, so it keeps slashes
 		// whichever system draws the reader.
-		if !path.IsAbs(p) && !strings.HasPrefix(p, "~/") && p != "~" {
-			p = path.Join(filepath.ToSlash(dir), p)
+		if !RemoteRooted(p) && p != "~" {
+			p = path.Join(driveSlashes(dir), p)
+		}
+		if driveRoot.MatchString(p) {
+			return p[:2] + path.Clean(driveSlashes(p)[2:])
 		}
 		return path.Clean(p)
 	}
@@ -100,37 +107,12 @@ func LoadImage(ctx context.Context, w Where, svgWidth int) (image.Image, error) 
 	if w.URL != "" {
 		b, err = fetch(ctx, w.URL)
 	} else {
-		b, err = readCapped(w.Path, MaxImageBytes)
+		b, _, err = textfile.Read(w.Path, MaxImageBytes)
 	}
 	if err != nil {
 		return nil, err
 	}
 	return Decode(b, svgWidth)
-}
-
-// readCapped reads the regular file at path, up to limit bytes. A FIFO
-// or a device is refused before it is opened, as os.Open would wait for
-// a FIFO's writer; the open does not wait either, and the type is checked
-// again on what it opened, in case the path changed in between.
-func readCapped(path string, limit int64) ([]byte, error) {
-	if fi, err := os.Stat(path); err != nil {
-		return nil, err
-	} else if !fi.Mode().IsRegular() {
-		return nil, errors.New("not a file")
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !fi.Mode().IsRegular() {
-		return nil, errors.New("not a file")
-	} else if fi.Size() > limit {
-		return nil, fmt.Errorf("larger than %d MiB", limit>>20)
-	}
-	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 // maxRedirects is how many redirects a download follows.

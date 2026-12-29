@@ -274,8 +274,11 @@ func TestDecodeCaps(t *testing.T) {
 	if err := os.WriteFile(big, make([]byte, 64), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readCapped(big, 32); err == nil {
-		t.Error("a file over the cap was read")
+	if err := os.Truncate(big, MaxImageBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadImage(context.Background(), Where{Path: big}, 0); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("an image over the cap: %v", err)
 	}
 }
 

@@ -31,6 +31,7 @@ agent status next to split terminal panes. Sessions survive the window closing
 | `internal/update`      | Find a newer GitHub release, install it over the binary        |
 | `internal/remote`      | The phone page: pairing, device tokens, its HTTP server        |
 | `internal/workfs`      | A trusted repo top's files for /ws and the phone: rules, list, read, search, write |
+| `internal/textfile`    | Read a text file: regular files only, never blocking, capped   |
 | `internal/qr`          | QR codes for pairing                                           |
 | `internal/web`         | The web protocol: listener, handshake, subscriptions           |
 | `internal/input`       | Gio events to PTY bytes                                        |
@@ -41,7 +42,7 @@ agent status next to split terminal panes. Sessions survive the window closing
 | `internal/ui/board`    | The board's columns, scopes, held cards, from the state        |
 | `internal/ui/term`     | Grid renderer and pane input                                   |
 | `internal/ui/chatin`   | The chat composer, image tokens, model names, the phone shares |
-| `internal/ui/mdview`   | The markdown reader: parse, flowcharts, images, its overlay    |
+| `internal/ui/mdview`   | The markdown reader and file viewer: parse, flowcharts, images, source |
 | `internal/ui/syntax`   | Code tokens for highlighting: a lexer per common language      |
 | `internal/ui/app`      | Window, splits, Alt navigation, switcher                       |
 | `cmd/pitwall`          | Entry point (orchestrator only)                                |

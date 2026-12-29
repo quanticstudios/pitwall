@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/daemon"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
@@ -27,9 +29,28 @@ func automationsCommand(args []string, out, errOut io.Writer) error {
 			}
 			fmt.Fprintf(errOut, "warning: %v\n", p) // another section's problem
 		}
+		var checks map[string]daemon.AutomationCheck
+		if list {
+			var err error
+			if checks, err = daemon.ReadAutomationChecks(daemon.AutomationChecksPath()); err != nil {
+				fmt.Fprintf(errOut, "warning: last checks: %v\n", err)
+			}
+		}
 		for _, a := range s.Automations {
 			if list || a.Name == args[1] {
-				fmt.Fprintf(out, "%s\tenabled=%t\t%s\t%s\t%s\tguarded=%t\n", a.Name, a.Enabled, cmp.Or(a.Event, a.Cron, a.Webhook), a.Repo, cmp.Or(a.Preset, a.Agent), a.Guarded)
+				fmt.Fprintf(out, "%s\tenabled=%t\t%s\t%s\t%s\tguarded=%t", a.Name, a.Enabled, cmp.Or(a.Event, a.Cron, a.Webhook), a.Repo, cmp.Or(a.Preset, a.Agent), a.Guarded)
+				if a.Check != "" {
+					last, ran := checks[a.Name]
+					switch {
+					case dry:
+						fmt.Fprintf(out, "\tcheck=%q\tcheck_timeout=%s", a.Check, a.CheckTimeout)
+					case ran:
+						fmt.Fprintf(out, "\tlast_check=%s\t%q", last.At.Local().Format(time.RFC3339), last.Result)
+					default:
+						fmt.Fprint(out, "\tlast_check=never")
+					}
+				}
+				fmt.Fprintln(out)
 				if dry {
 					return nil
 				}

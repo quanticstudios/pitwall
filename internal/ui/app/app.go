@@ -111,7 +111,7 @@ func Run(b Backend) error {
 		u.fleet.view.Messages = graph.MessagesToday
 		w.Option(app.Size(1440, 860))
 	}
-	u.reader.Invalidate, u.reader.OpenURL = w.Invalidate, openLink
+	u.reader.Invalidate, u.reader.OpenURL, u.reader.OpenFile = w.Invalidate, openLink, u.readerFile
 	u.faces.Invalidate = w.Invalidate
 	defer u.panel.stop()
 	defer u.usage.prune(nil)
@@ -419,9 +419,11 @@ type ui struct {
 	seeSent       map[string]time.Time // pane: the UpdatedAt its last SeePane was for
 	focusSent     string               // the pane the last SeePane named, "" for none
 	contentOrigin image.Point
-	clipSeq       uint64          // the last OSC 52 write put on the clipboard (State.Clipboard.Seq)
-	clipAsk       clipAsk         // another host's write waiting for the clipboard dialog
-	rings         map[string]ring // pane: its attention ring, see attentionRing
+	clipSeq       uint64               // the last OSC 52 write put on the clipboard (State.Clipboard.Seq)
+	clipAsk       clipAsk              // another host's write waiting for the clipboard dialog
+	page          pageAsk              // another host's page waiting for an answer
+	pageAt        map[string]time.Time // host: when it last opened a page or got an answer
+	rings         map[string]ring      // pane: its attention ring, see attentionRing
 
 	settings           settings.Page // shown in place of the panes
 	settingsWS         string        // the tab it was opened over; leaving it closes the page
@@ -492,6 +494,8 @@ type ui struct {
 	// panes of tab readerWS.
 	reader   mdview.View
 	readerWS string
+	readerID string    // the pane or tab whose machine has the reader's file
+	fileLink *fileLoad // the file link on its way into the reader, nil for none
 	// boardOn shows the board in place of the panes, opened over tab
 	// boardWS; showing another tab closes it.
 	boardOn bool
@@ -1107,6 +1111,7 @@ func (u *ui) layout(gtx gl.Context) {
 	}
 	fo.Pop()
 	u.syncMonitors(&st)
+	u.takeFile(pgtx)
 	u.takeSends(pgtx, &st)
 	u.takeHandoffs(&st)
 	u.tickReplyImage()
@@ -1190,6 +1195,9 @@ func (u *ui) layout(gtx gl.Context) {
 	u.drawPeek(gtx, &st)
 	u.layoutPicker(gtx, &st)
 	u.layoutModal(gtx, &st)
+	if u.hostPages(&st, gtx.Now) { // after the dialog, which may just have closed on one
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	u.tickReview(gtx, &st)
 	u.drawSessions(gtx, &st)
 	u.drawPalette(gtx, &st)
@@ -1882,7 +1890,7 @@ func (u *ui) layoutPane(gtx gl.Context, st *model.State, p *paneUI, id string, r
 	}
 	u.paneCopy(gtx, st, p, id, rect)
 	u.panePaste(gtx, p, id, rect, m)
-	if l := p.view.OpenLink(); l != "" && !u.openReader(gtx, st, id, l, rect) {
+	if l := p.view.OpenLink(); l != "" && !u.openReader(st, id, l, rect) {
 		u.openPaneLink(st, id, l)
 	}
 	if len(input) > 0 {

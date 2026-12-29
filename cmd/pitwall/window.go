@@ -16,6 +16,7 @@ import (
 	"time"
 
 	gioapp "gioui.org/app"
+	"github.com/quanticstudios/pitwall/internal/agentenv"
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -77,6 +78,7 @@ func runGUI(session string) error {
 	w, _ := logs.Start(filepath.Join(stateDir(), "gui.log"), "gui", versionString(), true)
 	defer w.Close(time.Second)
 	log.Printf("gui starting")
+	agentenv.UnsetBrowser() // why: a link clicked here must not go back to the pane that started the window
 	if err := crashOutput(); err != nil {
 		log.Printf("crash output: %q", err)
 	}

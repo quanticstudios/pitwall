@@ -7,11 +7,11 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/session"
-	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 )
 
 func editItem(id, tool, status string, in map[string]any, diff string, files ...session.ToolFile) session.Item {
@@ -179,31 +179,25 @@ func TestReadPreviewLimits(t *testing.T) {
 	}
 }
 
-func TestLocalFileRoutesToPanel(t *testing.T) {
-	root, out := t.TempDir(), t.TempDir()
-	for _, p := range []string{filepath.Join(root, "a.go"), filepath.Join(out, "b.go")} {
-		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+// TestLinksLeaveThePanelAlone: a click on a file's link goes to Open, and
+// the side panel stays as it was.
+func TestLinksLeaveThePanelAlone(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{"a.go", "b.go"} {
+		if err := os.WriteFile(filepath.Join(root, n), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	tr := &Transcript{Dir: root}
-	cases := map[string]string{
-		"a.go":                      filepath.Join(root, "a.go"),
-		filepath.Join(root, "a.go"): filepath.Join(root, "a.go"),
-		mdview.FileURL(filepath.Join(root, "a.go")): filepath.Join(root, "a.go"),
-		filepath.Join(out, "b.go"):                  "", // outside: opens outside pitwall
-		"https://example.com/a.go":                  "",
-		"gone.go":                                   "",
-		root:                                        "", // a folder
-	}
-	for in, want := range cases {
-		if got := tr.localFile(in); got != want {
-			t.Errorf("localFile(%q) = %q, want %q", in, got, want)
-		}
-	}
+	var opened []string
+	tr := &Transcript{Dir: root, Open: func(s string) { opened = append(opened, s) }}
 	tr.openTarget("a.go")
-	if !tr.FilesOpen() || !tr.side.file || tr.side.pv == nil || tr.side.pv.kind != previewText {
-		t.Errorf("openTarget(a.go): open %v file %v preview %v, want the File view on a.go", tr.FilesOpen(), tr.side.file, tr.side.pv)
+	if tr.FilesOpen() || !slices.Equal(opened, []string{filepath.Join(root, "a.go")}) {
+		t.Errorf("side panel %v, opened %q", tr.FilesOpen(), opened)
+	}
+	tr.showFile("b.go")
+	tr.openTarget("a.go")
+	if !tr.FilesOpen() || tr.side.path != "b.go" || len(opened) != 2 {
+		t.Errorf("side panel %v on %q, opened %q", tr.FilesOpen(), tr.side.path, opened)
 	}
 	if !tr.CloseFiles() || tr.FilesOpen() || tr.CloseFiles() {
 		t.Error("CloseFiles: want true once, then false")

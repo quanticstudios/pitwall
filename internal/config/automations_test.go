@@ -62,6 +62,11 @@ func TestAutomationChecks(t *testing.T) {
 		"event='tab_done'\ncooldown='-1s'",
 		"event='tab_done'\ncron='* * * * *'",
 		"event='tab_done'\nenabled='false'",
+		"event='tab_done'\ncheck=' '",
+		"event='tab_done'\ncheck_timeout='30s'",
+		"event='tab_done'\ncheck='make'\ncheck_timeout='soon'",
+		"event='tab_done'\ncheck='make'\ncheck_timeout='0s'",
+		"event='tab_done'\ncheck='make'\ncheck_timeout='6m'",
 	} {
 		data := "[[automations]]\nname='check'\nrepo='" + t.TempDir() + "'\nagent='codex'\nprompt='review'\n" + bad
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
@@ -69,6 +74,23 @@ func TestAutomationChecks(t *testing.T) {
 		}
 		if s, p := LoadFile(path); len(p) == 0 || len(s.Automations) != 0 {
 			t.Errorf("accepted %s", bad)
+		}
+	}
+}
+
+func TestAutomationCheckTimeout(t *testing.T) {
+	path := t.TempDir() + "/config.toml"
+	for row, want := range map[string]time.Duration{
+		"":                                 0,
+		"check='make'":                     30 * time.Second,
+		"check='make'\ncheck_timeout='5m'": 5 * time.Minute,
+	} {
+		data := "[[automations]]\nname='check'\nrepo='" + t.TempDir() + "'\nagent='codex'\nprompt='{{check}}'\nevent='tab_done'\n" + row
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if s, p := LoadFile(path); len(p) != 0 || s.Automations[0].CheckTimeout != want {
+			t.Errorf("%q: %v %v", row, p, s.Automations)
 		}
 	}
 }

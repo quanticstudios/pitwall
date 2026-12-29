@@ -103,7 +103,9 @@ func syncMsg(conn *cliConn, requests ...any) (proto.StateMsg, error) {
 		switch request.(type) {
 		case proto.DeleteWorkspace, proto.DeleteWorktree:
 			wait = teardown.Timeout + time.Minute
-		case proto.NewWorkspace, proto.TriggerAutomation:
+		case proto.TriggerAutomation:
+			wait = config.MaxCheckTimeout + time.Minute
+		case proto.NewWorkspace:
 			wait = max(wait, time.Minute) // git worktree add of a large repository
 		}
 	}

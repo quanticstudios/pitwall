@@ -333,7 +333,7 @@ func (u *ui) layoutFleet(gtx gl.Context, st *model.State) {
 			if ws := findWorkspace(&fs, w.ID); ws != nil {
 				spec = mdview.Resolve(spec, signOffDir(&fs, ws))
 			}
-			u.openReader(gtx, st, w.PaneID, spec, image.Rectangle{Max: gtx.Constraints.Max})
+			u.openReader(st, w.PaneID, spec, image.Rectangle{Max: gtx.Constraints.Max})
 		}
 		return
 	}

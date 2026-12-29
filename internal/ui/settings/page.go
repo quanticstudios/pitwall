@@ -1469,9 +1469,9 @@ func (p *Page) terminal() []section {
 	}}}, p.machines()...)
 }
 
-// machines is a row per host, [[hosts]] first, for whether programs there
-// may set this machine's clipboard: Ask, the default, Allow or Deny. None
-// without hosts.
+// machines is two rows per host, [[hosts]] first, for whether programs
+// there may set this machine's clipboard and open pages in its browser:
+// Ask, the default, Allow or Deny. None without hosts.
 func (p *Page) machines() []section {
 	var hosts []string
 	for _, h := range p.s.Hosts {
@@ -1479,25 +1479,33 @@ func (p *Page) machines() []section {
 			hosts = append(hosts, h.Name)
 		}
 	}
-	for _, h := range slices.Sorted(maps.Keys(p.s.HostClipboard)) {
-		if !slices.Contains(hosts, h) {
-			hosts = append(hosts, h)
+	for _, answers := range []map[string]string{p.s.HostClipboard, p.s.HostPages} {
+		for _, h := range slices.Sorted(maps.Keys(answers)) {
+			if !slices.Contains(hosts, h) {
+				hosts = append(hosts, h)
+			}
 		}
 	}
 	if len(hosts) == 0 {
 		return nil
 	}
-	sec := section{title: "Machines", desc: "Programs on another machine can set this machine's clipboard with OSC 52, as programs here can. Ask shows a dialog the first time a host writes."}
+	sec := section{title: "Machines", desc: "Programs on another machine can set this machine's clipboard with OSC 52, as programs here can. Commands there can open pages in this machine's browser. Ask shows a dialog the first time."}
+	answer := func(table string, answers map[string]string, h string) func(gl.Context) gl.Dimensions {
+		return p.labeled(table+"."+h, []string{"ask", "allow", "deny"}, []string{"Ask", "Allow", "Deny"}, cmp.Or(answers[h], "ask"), func(o string) {
+			if o == "ask" {
+				p.save(table, config.Key(h), nil)
+			} else {
+				p.saveValue(table, config.Key(h), config.Quote(o))
+			}
+		})
+	}
 	for _, h := range hosts {
 		sec.rows = append(sec.rows, row{label: "Clipboard from " + h, desc: "Whether programs on " + h + " may set your clipboard.",
-			extra: "osc52 osc 52 clipboard host hosts machine machines remote ssh host_clipboard",
-			control: p.labeled("host_clipboard."+h, []string{"ask", "allow", "deny"}, []string{"Ask", "Allow", "Deny"}, cmp.Or(p.s.HostClipboard[h], "ask"), func(o string) {
-				if o == "ask" {
-					p.save("host_clipboard", config.Key(h), nil)
-				} else {
-					p.saveValue("host_clipboard", config.Key(h), config.Quote(o))
-				}
-			})})
+			extra:   "osc52 osc 52 clipboard host hosts machine machines remote ssh host_clipboard",
+			control: answer("host_clipboard", p.s.HostClipboard, h)})
+		sec.rows = append(sec.rows, row{label: "Pages from " + h, desc: "Whether commands on " + h + ", such as gh auth login, may open pages in your browser.",
+			extra:   "browser open url link login host hosts machine machines remote ssh host_pages",
+			control: answer("host_pages", p.s.HostPages, h)})
 	}
 	return []section{sec}
 }

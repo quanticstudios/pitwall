@@ -495,7 +495,9 @@ Some things stay on the machine they belong to:
   connection (`<folder>.<repo>.localhost:7778` for a worktree port, or
   `p<port>.<host>.host.localhost:7778` for other ports; see
   [worktree ports and setup](usage.md#worktree-ports-and-setup)). A file link
-  names a file on the host and does nothing.
+  opens in the [file viewer](usage.md#file-viewer): the daemon on the host
+  reads the file, with your account's rights there. That needs protocol level
+  161; with an older pitwall on the host, the viewer says to update it.
 - A program on the host can set the clipboard here with OSC 52, as Neovim
   and tmux do, but only after you allow it, so a program there cannot
   silently change what you paste here. The first write from a host
@@ -516,6 +518,53 @@ Some things stay on the machine they belong to:
   `[[hosts]]` and each host with an answer. Ask removes the host's line.
   Writes from this machine's panes never ask, and `[terminal] osc52 =
   "off"` ignores every write.
+- A page a command on the host opens, as `gh auth login --web`, a device
+  login or a dev server's `--open` do, opens in the browser here when this
+  window shows the command's pane. The first page from a host opens a
+  dialog, "box wants to open a page", with the whole URL, Allow, Deny and
+  Remember for box. Control, right-to-left and other non-ASCII characters
+  in the URL show as codes such as `\u202e`. Enter answers nothing;
+  Escape and a click outside deny. Remember keeps the answer in
+  config.toml, and Settings, Terminal, Machines has it for each host:
+
+  ```toml
+  [host_pages]
+  box = "allow"
+  "gpu.example.com" = "deny"
+  ```
+
+  How it works, and where it stops:
+
+  - Panes on Linux and macOS get a `BROWSER` that runs
+    [`pitwall open-page`](cli.md). A `BROWSER` you set for pitwall's
+    daemon, in your shell's startup files or in a preset's `env` stays,
+    and then pages open as that one does. Panes opened before the host's
+    pitwall was updated have none.
+  - On macOS, when pitwall sets `BROWSER`, Vite can open a new Chrome
+    tab even if the development server is already open in another tab.
+  - With several windows on the pane, the one you last focused or typed
+    in decides. When that window is on the host itself, or no window shows
+    the pane, the host's own opener runs (`xdg-open`, or `open` on macOS)
+    and its exit code comes back. With no browser there, the command
+    prints the URL and fails, so `gh` and others go on to their own
+    instructions. After Deny, or two minutes without an answer, it does
+    the same.
+  - Only `http` and `https` URLs of up to 4096 bytes open here. A host
+    opens at most one page every 3 seconds, and one page waits for an
+    answer at a time; the rest fail at once.
+  - An HTTP `localhost` page opens through the dev proxy, as a clicked
+    link does.
+  - The URL can hold a login code. pitwall keeps it out of its logs, its
+    saved state and config.toml.
+  - A login that sends the browser back to a `localhost` port on the host
+    does not finish: that port is not forwarded. Use the tool's device
+    login instead, such as `gh auth login --web`.
+  - Programs that do not read `BROWSER` open pages on the host as before.
+    So does `xdg-open` on a host with a desktop session, which asks the
+    desktop first.
+  - Windows hosts, and commands that a chat runs instead of a pane, are
+    not covered. With an older pitwall here or on the host, pages open on
+    the host as before.
 - Open folder as group takes the folder's full path on the host, without
   completion.
 - The agent panel shows the agent's state, but not its transcript, which is on
