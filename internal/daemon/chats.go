@@ -99,7 +99,8 @@ type chat struct {
 	// so no turn may start that its preview did not show.
 	deleting bool
 
-	usesNewProvider atomic.Bool // mirrored from cfg for web lists
+	queuedTexts     atomic.Pointer[[]string] // secret expiry cannot wait for the chat loop
+	usesNewProvider atomic.Bool              // mirrored from cfg for web lists
 
 	warmMu sync.Mutex // serializes recap builds while a cancelled build exits
 
@@ -637,6 +638,7 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 			// An archive imported before ImportedCwd existed says so by Imported alone.
 			cfg.Workspace, cfg.Imported, cfg.ImportedCwd, cfg.Updated = w.ID, false, cfg.ImportedCwd || cfg.Imported, time.Now()
 			c.cfg = cfg
+			c.publishQueuedTexts()
 			c.usesNewProvider.Store(cfg.UsesNewProvider)
 			d.restoreAccount(c, w) // saved with the tab below
 			c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,
@@ -1095,6 +1097,7 @@ func (d *Daemon) loadChats() {
 		}
 		c := d.newChat(cfg.ID, d.o.Providers[cfg.Provider], title)
 		c.cfg = cfg
+		c.publishQueuedTexts()
 		c.usesNewProvider.Store(cfg.UsesNewProvider)
 		c.saved, _ = json.Marshal(cfg)
 		c.cfgDirty = false
@@ -2166,7 +2169,10 @@ func (c *chat) unsent() {
 	for _, q := range c.cfg.Queue {
 		sent = sent || q.Sending && slices.ContainsFunc(c.snap.Content, func(it session.Item) bool { return it.ID == q.ID })
 	}
-	c.cfg.Queue = slices.DeleteFunc(c.cfg.Queue, func(q session.QueuedMessage) bool { return sent && q.Sending })
+	if sent {
+		c.cfg.Queue = slices.DeleteFunc(c.cfg.Queue, func(q session.QueuedMessage) bool { return q.Sending })
+		c.publishQueuedTexts()
+	}
 	for i := range c.cfg.Queue {
 		if q := &c.cfg.Queue[i]; q.Sending {
 			q.Sending, q.Error = false, mayHaveSent
@@ -2212,6 +2218,7 @@ func (c *chat) syncQueue() {
 	}) && c.snap.QueuePaused == paused && c.snap.QueueReason == why && turn.Equal(c.snap.QueueTurn) {
 		return
 	}
+	c.publishQueuedTexts()
 	set, _ := json.Marshal(map[string]any{"queuedInputs": inputs, "queuePaused": paused, "queueReason": why, "queueTurn": turn})
 	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
 }

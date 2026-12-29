@@ -50,6 +50,15 @@ func TestSecretDeadline(t *testing.T) {
 		if saved.Err != "" {
 			t.Fatal(saved.Err)
 		}
+		// A busy chat cannot receive commands until the provider returns.
+		c := d.newChat("busy", nil, "")
+		defer c.cancel()
+		defer close(c.quit)
+		d.chats = map[string]*chat{c.id: c}
+		busy := d.saveSecret(proto.SecretSave{Chat: c.id, Value: "unused"})
+		if busy.Err != "" {
+			t.Fatal(busy.Err)
+		}
 		// Restart with the deadline between two minute checks.
 		time.Sleep(24*time.Hour - 10*time.Second)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -57,10 +66,15 @@ func TestSecretDeadline(t *testing.T) {
 		go d.secretLoop(ctx)
 		time.Sleep(10*time.Second - time.Nanosecond)
 		synctest.Wait()
-		_, err := os.Stat(saved.Path)
+		_, err := os.Stat(busy.Path)
+		must(t, err)
+		_, err = os.Stat(saved.Path)
 		must(t, err)
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
+		if !gone(busy.Path) {
+			t.Fatal("the busy chat kept an unqueued secret at its 24-hour deadline")
+		}
 		if !gone(saved.Path) {
 			t.Fatal("the unqueued secret remains at its 24-hour deadline")
 		}
@@ -181,7 +195,7 @@ func TestSecretRestart(t *testing.T) {
 		chatProvider(fake.Options{})(o)
 	}
 	hello := proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()}
-	sock, stop := runWith(t, f, opts)
+	d, sock, stop := runDaemon(t, f, opts)
 	gui := dialHello(t, sock, hello)
 	chat := chatCall[proto.ChatResult](gui, proto.ChatNew{Dir: t.TempDir(), Provider: model.ProviderClaude, Prompt: "approval"}).Chat
 	waitChat(gui, "approval", func(s model.State) bool { return chatOf(s).Pending == 1 })
@@ -192,6 +206,10 @@ func TestSecretRestart(t *testing.T) {
 	text := "use [Secret K, saved at " + saved.Path + "]"
 	if r := chatCall[proto.ChatResult](gui, proto.ChatSend{Chat: chat, Text: text, How: "queue"}); r.Message != "queued" {
 		t.Fatalf("queue: %+v", r)
+	}
+	d.sweepSecrets(time.Now().Add(24 * time.Hour))
+	if gone(saved.Path) {
+		t.Fatal("the live queue lost its secret")
 	}
 	stop()
 	if got := holding(t, state, value); len(got) != 1 || got[0] != saved.Path {
@@ -221,7 +239,7 @@ func TestSecretRestart(t *testing.T) {
 	must(t, os.Chtimes(other, later, later))
 	must(t, os.Chtimes(saved.Path, later, later))
 	dayLater := time.Now().Add(24 * time.Hour)
-	d, sock, stop := runDaemon(t, f, opts)
+	d, sock, stop = runDaemon(t, f, opts)
 	gui = dialHello(t, sock, hello)
 	waitUntil(t, "startup deletes the old file", func() bool { return gone(legacy) })
 	d.sweepSecrets(dayLater)

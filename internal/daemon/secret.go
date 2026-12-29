@@ -15,7 +15,6 @@ import (
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
-	"github.com/quanticstudios/pitwall/internal/session"
 )
 
 const secretTTL = 24 * time.Hour
@@ -145,17 +144,27 @@ func (d *Daemon) sweepSecrets(now time.Time) time.Time {
 			expireSecrets(paths, d.paneQueued(id))
 		}
 		d.mu.Unlock()
-		if c == nil || len(paths) == 0 {
-			continue
-		}
-		// why: only the chat's loop may read its queue, and that loop may be busy.
-		go c.do(func() {
+		if c != nil && len(paths) > 0 {
+			texts := c.queuedTexts.Load()
 			expireSecrets(paths, func(path string) bool {
-				return slices.ContainsFunc(c.cfg.Queue, func(q session.QueuedMessage) bool { return strings.Contains(q.Text, path) })
+				return texts != nil && slices.ContainsFunc(*texts, func(text string) bool { return strings.Contains(text, path) })
 			})
-		})
+		}
 	}
 	return next
+}
+
+// Copy only the text. The chat loop edits queue rows in place.
+func (c *chat) publishQueuedTexts() {
+	if len(c.cfg.Queue) == 0 {
+		c.queuedTexts.Store(nil)
+		return
+	}
+	texts := make([]string, len(c.cfg.Queue))
+	for i, q := range c.cfg.Queue {
+		texts[i] = q.Text
+	}
+	c.queuedTexts.Store(&texts)
 }
 
 // paneQueued reports whether a message waiting for pane id names path.
