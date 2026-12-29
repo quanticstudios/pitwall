@@ -89,6 +89,7 @@ optional name act on the pane's own tab.
 | `pitwall snapshots [restore <name>]`  | List the snapshots of your saved tabs, or stop the daemon and put one back (see [Snapshots](state.md#snapshots)) |
 | `pitwall remote pair` / `devices` / `revoke` / `tailscale on\|off\|status` | Pair a phone, list or unpair paired phones, or manage built-in Tailscale (tsnet) for the phone page (see [Phone](phone.md)) |
 | `pitwall browser <cmd>`               | Check, open, import bookmarks into or reset a [browser profile](#browser-profiles) |
+| `pitwall open-page <url>`             | Open a page in the browser of the machine whose window shows this pane, else with this machine's opener, whose exit code it returns. Panes on Linux and macOS run it as `BROWSER`; see [remote](remote.md) |
 | `pitwall web open`                    | Open the web client (`[web] bundle`) in the default browser, with a link that works once, within a minute (see [Web client](remote.md#web-client)) |
 | `pitwall web token --rotate`          | Give local web clients a new token in `web.json`; the old one stops working at once (see [Web protocol](web-protocol.md#connection)) |
 | `pitwall web token --grant git.write` / `--revoke git.write` | Add a second token to `web.json` that may also commit, push and open pull requests, or take it away (see [Git](web-protocol.md#git)) |

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -46,8 +47,17 @@ func localBackend(t *testing.T, st model.State) (*backend, end) {
 	return b, end{daemon, proto.NewConn(daemon)}
 }
 
-// recv is the next message the daemon end c reads, nil after a second.
+// recv is the next message the daemon end c reads, nil after a second. It
+// skips the PageWindow every remote host gets first; see TestMultiPages.
 func recv(e end) any {
+	for {
+		if m := recvAny(e); m != any(proto.PageWindow{}) {
+			return m
+		}
+	}
+}
+
+func recvAny(e end) any {
 	e.nc.SetReadDeadline(time.Now().Add(time.Second))
 	m, err := e.c.Recv()
 	if err != nil {
@@ -1649,4 +1659,99 @@ func TestMultiFramesSkipMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "a merge after the StateMsg", func() bool { return m.merges.Load() > base })
+}
+
+// A window tells every daemon on another machine, never this one's, that
+// it takes pages, and hands them on with the host they came from.
+func TestMultiPages(t *testing.T) {
+	local, ld := localBackend(t, hostState("ls", "lw", "lp"))
+	conns := make(chan end, 2)
+	m := newMulti(local, []hostDial{
+		{name: "box", dial: fakeDaemon(hostState("rs", "rw", "rp"), conns)},
+		{name: "old", dial: fakeDaemonAt(hostState("os", "ow", "op"), proto.OpenPageLevel-1, conns)},
+	})
+	var box end
+	told := 0
+	for range 2 {
+		c := <-conns
+		t.Cleanup(func() { c.nc.Close() })
+		for {
+			got := recvAny(c)
+			if _, ok := got.(proto.PageWindow); ok {
+				box, told = c, told+1
+				break
+			}
+			if got == nil {
+				break
+			}
+		}
+	}
+	if told != 1 {
+		t.Fatalf("%d daemons heard of the window, want box's alone", told)
+	}
+	if got := recvAny(ld); got != nil {
+		if _, ok := got.(proto.PageWindow); ok {
+			t.Fatal("this machine's daemon was told of a window on another")
+		}
+	}
+	waitFor(t, "box's state", func() bool { st := m.State(); return st.Session("rs") != nil })
+	page := proto.OpenPage{Pane: "rp", ID: "1", URL: "https://example.com/device?code=AB-12"}
+	box.c.Send(page)
+	var got []any
+	waitFor(t, "the page", func() bool {
+		for _, p := range m.TakePages() {
+			if p.Host != "box" {
+				t.Errorf("page from %q", p.Host)
+			}
+			got = append(got, p.Msg)
+		}
+		return len(got) == 1
+	})
+	if got[0] != page || len(m.TakePages()) != 0 {
+		t.Fatalf("pages %+v", got)
+	}
+	answer := proto.PageOpened{Pane: "rp", ID: "1", Opened: true}
+	if err := m.Send(answer); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		got := recv(box)
+		if got == nil {
+			t.Fatal("the answer never reached box")
+		}
+		if got, ok := got.(proto.PageOpened); ok && got == answer {
+			break
+		}
+	}
+	if b, err := json.Marshal(m.State()); err != nil || strings.Contains(string(b), "AB-12") {
+		t.Fatalf("the window's state holds the page: %v", err)
+	}
+}
+
+func TestMultiPagesDisconnect(t *testing.T) {
+	local, _ := localBackend(t, hostState("ls", "lw", "lp"))
+	conns := make(chan end, 1)
+	m := newMulti(local, []hostDial{{name: "box", dial: fakeDaemon(hostState("rs", "rw", "rp"), conns)}})
+	box := <-conns
+	defer box.nc.Close()
+	page := proto.OpenPage{Pane: "rp", ID: "1", URL: "https://example.com"}
+	if err := box.c.Send(page); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "box's page", func() bool {
+		return slices.Equal(m.TakePages(), []app.HostPage{{Host: "box", Msg: page}})
+	})
+	box.nc.Close()
+	select {
+	case next := <-conns:
+		defer next.nc.Close()
+		if _, ok := recvAny(next).(proto.PageWindow); !ok {
+			t.Fatal("box did not reconnect to the window")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("box did not reconnect")
+	}
+	if got := m.TakePages(); !slices.Equal(got, []app.HostPage{{Host: "box"}}) {
+		t.Fatalf("want box to withdraw its page across reconnect, got %+v", got)
+	}
 }

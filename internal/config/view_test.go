@@ -130,6 +130,7 @@ func TestEffectiveIsWhatLoads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(path, []byte(`
 host_clipboard = { box = "maybe", lab = "allow" }
+host_pages = { box = "maybe", lab = "deny" }
 
 [font]
 ui_size = nan
@@ -203,6 +204,7 @@ name = "box"
 		{at("chat", "claude"), at("chat", "codex"), "chat.claude"},
 		{at("stats", "exclude"), []any{"bot/*"}, "stats.exclude"},
 		{at("host_clipboard"), map[string]any{"lab": "allow"}, "host_clipboard"},
+		{at("host_pages"), map[string]any{"lab": "deny"}, "host_pages"},
 		{names(at("agents", "preset")), []string{"fast"}, "agents.preset"},
 		{names(at("hosts")), []string{"box"}, "hosts"},
 	} {

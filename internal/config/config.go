@@ -55,6 +55,8 @@ type Config struct {
 	HostColors map[string]string `toml:"host_colors" doc:"Each host's color in a shared session, a tab color such as \"teal\", keyed by its [[hosts]] name. A host with none takes one in turn. See docs/remote.md."`
 	// HostClipboard is whether each host's programs may set the clipboard.
 	HostClipboard map[string]string `toml:"host_clipboard" doc:"Whether programs on another machine may set this machine's clipboard with OSC 52, keyed by host name: \"allow\" or \"deny\". A host with neither asks the first time it writes. See docs/remote.md."`
+	// HostPages is whether each host's commands may open pages here.
+	HostPages map[string]string `toml:"host_pages" doc:"Whether commands on another machine may open pages in this machine's browser, keyed by host name: \"allow\" or \"deny\". A host with neither asks the first time. See docs/remote.md."`
 
 	Profiles map[string]Profile `toml:"profiles" doc:"Named Claude Code and Codex accounts. See docs/config.md."`
 }
@@ -468,6 +470,8 @@ type Settings struct {
 	// HostClipboard is [host_clipboard] without values other than
 	// "allow" and "deny".
 	HostClipboard map[string]string
+	// HostPages is [host_pages], as HostClipboard.
+	HostPages map[string]string
 	// Popups is [[popups]] without the entries with problems.
 	Popups []Popup
 	// Notes are things that work but should change, like an action under
@@ -766,16 +770,21 @@ func load(path string, data []byte, err error) (Settings, []Problem, []string) {
 		s.Hosts = append(s.Hosts, h)
 	}
 	s.HostColors = c.HostColors
-	for h, v := range c.HostClipboard {
-		if v != "allow" && v != "deny" {
-			fi = append(fi, issue{"host_clipboard." + h, fmt.Sprintf("%q is not allow or deny; asking", v)})
-			continue
+	answers := func(table string, in map[string]string) (out map[string]string) {
+		for h, v := range in {
+			if v != "allow" && v != "deny" {
+				fi = append(fi, issue{table + "." + h, fmt.Sprintf("%q is not allow or deny; asking", v)})
+				continue
+			}
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[h] = v
 		}
-		if s.HostClipboard == nil {
-			s.HostClipboard = map[string]string{}
-		}
-		s.HostClipboard[h] = v
+		return out
 	}
+	s.HostClipboard = answers("host_clipboard", c.HostClipboard)
+	s.HostPages = answers("host_pages", c.HostPages)
 	var pi []issue
 	s.Profiles, pi = resolveProfiles(c.Profiles)
 	fi = append(fi, pi...)

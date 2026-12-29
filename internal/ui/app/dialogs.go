@@ -50,6 +50,7 @@ const (
 	modalClose        // closing an agent mid-turn, see close.go
 	modalPaste        // a paste into another host's pane right after focus moved there, see shared.go
 	modalClipboard    // another host's OSC 52 write, see clipboard.go
+	modalOpenPage     // a page a command on another host opens, see openpage.go
 	modalSkillshare   // the skillshare popup, see skillshare.go
 	modalChatTerminal // stopping a chat's turn for its terminal view, see chathead.go
 	modalMove         // moving a tab to a worktree, see handoff.go
@@ -68,7 +69,7 @@ type modal struct {
 	agents       []string // agents whose turns the close stops
 	focus        bool     // move key focus into the dialog this frame
 	clip         clipAsk  // the write the clipboard dialog is about
-	remember     bool     // the clipboard dialog keeps its answer for the host
+	remember     bool     // the clipboard or page dialog keeps its answer for the host
 
 	check, cancel, ok widget.Clickable
 	stops             []event.Tag // the controls Tab goes round, as last drawn, in Tab order
@@ -216,6 +217,9 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 	if m.kind == modalClipboard {
 		u.clipboardEvents(gtx)
 	}
+	if m.kind == modalOpenPage {
+		u.pageEvents(gtx, st)
+	}
 	if m.kind == modalNone {
 		return
 	}
@@ -333,6 +337,8 @@ func (u *ui) layoutModal(gtx gl.Context, st *model.State) {
 		content = u.pasteBody
 	case modalClipboard:
 		content = u.clipboardBody
+	case modalOpenPage:
+		content = u.pageBody
 	case modalMove:
 		content = func(gtx gl.Context) gl.Dimensions { return u.moveBody(gtx, ws) }
 	case modalHandoff:

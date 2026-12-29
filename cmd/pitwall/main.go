@@ -34,6 +34,8 @@ const usage = `usage:
   pitwall tmux-shim -- <cmd...>
                              run cmd with tmux calls mapped to this tab
   pitwall browser <cmd>      status, open, import, reset (see docs/cli.md)
+  pitwall open-page <url>    open a page on the machine whose window shows this
+                             pane, else here; panes run it as BROWSER
   pitwall --version          print the version
   pitwall                    open a window: on the most recent session no
                              window shows, else on a new session here
@@ -280,6 +282,8 @@ func main() {
 		os.Exit(runStatusline(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "browser":
 		err = runBrowser(os.Args[2:], os.Stdout)
+	case "open-page":
+		os.Exit(runOpenPage(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	case "config":
 		os.Exit(runConfig(os.Args[2:], os.Stdout, os.Stderr))
 	case "theme":
@@ -416,6 +420,7 @@ func serveDaemon(d *daemon.Daemon, ln net.Listener) error {
 func daemonOptions() daemon.Options {
 	o := daemon.Defaults()
 	o.FetchRemoteDev = fetchRemoteDev
+	o.Browser = paneBrowser()
 	return o
 }
 

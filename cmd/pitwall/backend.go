@@ -56,6 +56,7 @@ type backend struct {
 	wsImgs    map[wsImageKey]*wsImgState          // per workspace image key, in-flight state and buffered reply
 	pastes    map[string]proto.PasteImageResult   // per pane, a PasteImage reply not yet taken
 	sends     map[string]proto.SendResult         // per pane, a SendResult not yet taken
+	pages     []app.HostPage                      // pages the host asks for or takes back, not yet taken by the window
 	imgs      images                              // the images frames place
 	moves     []proto.FocusDir                    // not yet taken by the window
 	ssID      uint64                              // the last Skillshare's ID
@@ -159,6 +160,7 @@ var (
 	_ app.Avatarer        = (*backend)(nil)
 	_ app.WorkspaceImager = (*backend)(nil)
 	_ app.SendReporter    = (*backend)(nil)
+	_ app.Pager           = (*backend)(nil)
 	_ app.Snapshotter     = (*backend)(nil)
 	_ app.ChatRedrawer    = (*backend)(nil)
 )
@@ -369,6 +371,9 @@ func (b *backend) sendLoop() {
 	b.outMu.Lock()
 	conn, done, wake := b.conn, b.done, b.outWake
 	b.outMu.Unlock()
+	if b.guest || app.Host != "" {
+		b.Send(proto.PageWindow{}) // an older daemon gets none, and opens pages there
+	}
 	for {
 		select {
 		case <-done:
@@ -416,19 +421,21 @@ func (b *backend) fail(conn *proto.Conn, err error, unsent int) {
 		b.outMu.Unlock()
 		return
 	}
+	b.mu.Lock()
 	b.outErr = err
 	unsent += len(b.out)
 	b.out = nil
 	close(b.done)
 	b.outMu.Unlock()
-	conn.Close()
-	b.mu.Lock()
 	b.link.Since, b.pingAt = time.Now(), time.Time{}
+	// Discard unread requests, but keep the withdrawal across reconnects.
+	b.pages = []app.HostPage{{}}
 	for _, ch := range b.syncWaits {
 		close(ch)
 	}
 	b.syncWaits = nil
 	b.mu.Unlock()
+	conn.Close()
 	log.Printf("daemon connection lost: %q; %d queued messages not sent", err, unsent)
 	b.setLink(app.LinkDown, "Reconnecting…")
 	if b.redial != nil {
@@ -677,7 +684,7 @@ func (b *backend) Focus() <-chan proto.FocusSession { return b.focus }
 // recvLoop applies the connection's messages until it fails.
 func (b *backend) recvLoop() {
 	b.outMu.Lock()
-	conn := b.conn
+	conn, done := b.conn, b.done
 	b.outMu.Unlock()
 	for {
 		msg, err := conn.Recv()
@@ -744,6 +751,14 @@ func (b *backend) recvLoop() {
 			b.pastes[m.Pane] = m
 		case proto.SendResult:
 			b.sends[m.Pane] = m
+		case proto.OpenPage, proto.PageOpened:
+			select {
+			case <-done: // fail already withdrew this connection's pages
+			default:
+				if len(b.pages) < maxPages {
+					b.pages = append(b.pages, app.HostPage{Msg: m})
+				}
+			}
 		case proto.ImageResult:
 			b.imgs.put(m.Image, b.keepImages)
 			pane = m.Pane
@@ -873,6 +888,18 @@ func (b *backend) TakeSendResult(pane string) (proto.SendResult, bool) {
 	r, ok := b.sends[pane]
 	delete(b.sends, pane)
 	return r, ok
+}
+
+// maxPages bounds what a host can pile up while the window draws no frame.
+const maxPages = 64
+
+// TakePages implements app.Pager.
+func (b *backend) TakePages() []app.HostPage {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.pages
+	b.pages = nil
+	return p
 }
 
 // Favicon implements app.Iconer: dir's FaviconResult, asked for once a

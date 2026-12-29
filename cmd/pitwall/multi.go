@@ -137,6 +137,7 @@ var (
 	_ app.Paster          = (*multi)(nil)
 	_ app.SessionSearcher = (*multi)(nil)
 	_ app.ClipboardHoster = (*multi)(nil)
+	_ app.Pager           = (*multi)(nil)
 	_ app.DevProxier      = (*multi)(nil)
 	_ app.Snapshotter     = (*multi)(nil)
 	_ app.ChatRedrawer    = (*multi)(nil)
@@ -1386,6 +1387,19 @@ func (m *multi) TakeSendResult(pane string) (proto.SendResult, bool) {
 		return h.b.TakeSendResult(pane)
 	}
 	return proto.SendResult{}, false
+}
+
+// TakePages implements app.Pager. The host is the connection's, never one
+// the message names.
+func (m *multi) TakePages() []app.HostPage {
+	var out []app.HostPage
+	for _, h := range m.hosts {
+		for _, p := range h.b.TakePages() {
+			p.Host = h.name
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (m *multi) Chat(id string) (session.Snapshot, bool) {

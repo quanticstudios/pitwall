@@ -92,23 +92,28 @@ func (u *ui) answerClipboard(gtx gl.Context, allow bool) {
 	m.close()
 }
 
-// rememberClipboard keeps host's answer in config.toml's [host_clipboard],
-// and in the loaded config until the window reads the file again.
+// rememberClipboard keeps host's answer in config.toml's [host_clipboard].
 func (u *ui) rememberClipboard(host string, allow bool) {
+	u.rememberHost("host_clipboard", &u.cfg.HostClipboard, host, allow)
+}
+
+// rememberHost keeps host's answer in config.toml's table, and in answers,
+// the loaded config's, until the window reads the file again.
+func (u *ui) rememberHost(table string, answers *map[string]string, host string, allow bool) {
 	v := "deny"
 	if allow {
 		v = "allow"
 	}
-	if u.cfg.HostClipboard == nil {
-		u.cfg.HostClipboard = map[string]string{}
+	if *answers == nil {
+		*answers = map[string]string{}
 	}
-	u.cfg.HostClipboard[host] = v
+	(*answers)[host] = v
 	if u.cfg.Path == "" {
 		return
 	}
 	path := u.cfg.Path
-	u.writeConfig("host clipboard", func() error {
-		return config.SetKey(path, "host_clipboard", config.Key(host), config.Quote(v))
+	u.writeConfig(table, func() error {
+		return config.SetKey(path, table, config.Key(host), config.Quote(v))
 	})
 }
 
