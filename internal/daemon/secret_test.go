@@ -302,3 +302,37 @@ func TestSecretGoneFromQueue(t *testing.T) {
 		t.Fatalf("send now: %v, the driver got %q, queue %+v", err, drv.got(), c.cfg.Queue)
 	}
 }
+
+type refusingInterrupt struct {
+	*stubDriver
+	sweep func()
+}
+
+func (d refusingInterrupt) Interrupt(context.Context) error {
+	d.sweep()
+	return session.ErrClosed
+}
+
+func TestSecretSendNowDuringInterrupt(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	c := &chat{id: "c1", snap: session.Snapshot{SessionState: session.StateRunning}}
+	d := &Daemon{chats: map[string]*chat{c.id: c}}
+	path, err := writeSecret(secretsDir(c.id), "unused")
+	must(t, err)
+	deadline := time.Now().Add(secretTTL)
+	c.drv = refusingInterrupt{&stubDriver{steer: session.ErrUnsupported}, func() {
+		d.sweepSecrets(deadline)
+		if gone(path) {
+			t.Error("Send Now lost its queued secret before Interrupt returned")
+		}
+	}}
+	m := session.Message{ID: "q1", Text: "use [Secret K, saved at " + path + "]"}
+	_, _, err = d.chatSend(t.Context(), c, m, "now")
+	if err != session.ErrClosed || len(c.cfg.Queue) != 0 {
+		t.Fatalf("refused interrupt: %v, queue %+v", err, c.cfg.Queue)
+	}
+	d.sweepSecrets(deadline)
+	if !gone(path) {
+		t.Fatal("the refused message kept its expired secret")
+	}
+}

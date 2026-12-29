@@ -1885,8 +1885,12 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 			q := queued(m)
 			q.Alone = true
 			c.cfg.Queue = slices.Insert(c.cfg.Queue, 0, q)
+			// A joined or retried message may already own secrets in the published queue.
+			before := c.queuedTexts.Load()
+			c.publishQueuedTexts()
 			if err := c.drv.Interrupt(ctx); err != nil {
 				c.cfg.Queue = c.cfg.Queue[1:]
+				c.queuedTexts.Store(before)
 				return "", "", err
 			}
 			return "", "interrupted", nil
