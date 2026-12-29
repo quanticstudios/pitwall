@@ -162,6 +162,11 @@ func (u *ui) chatBody(gtx gl.Context, st *model.State, ch Chatter, id string, ws
 			u.drawn = map[string]bool{}
 		}
 		u.drawn[id] = true
+		if s, ok := u.b.(SecretSaver); ok {
+			for _, r := range s.SecretsSaved(id) {
+				cmp.SecretSaved(r)
+			}
+		}
 		if f, ok := u.b.(ChatResulter); ok {
 			for _, r := range f.ChatResults(id) {
 				cmp.Result(r, gtx.Now)
@@ -294,6 +299,7 @@ func (u *ui) chatEnv(st *model.State, id string, s *session.Snapshot, t *panel.T
 		Commands: u.link().Level >= proto.SlashLevel}
 	env.Key, env.Esc, env.Answer, env.Reveal = t.Key, t.CloseFiles, t.Answer, t.Reveal
 	env.TextFiles = u.link().Level >= proto.PastedFileLevel
+	env.Secrets = u.link().Level >= proto.SecretLevel
 	env.History, env.Full = func() []chatin.Sent { return panel.Prompts(s) }, t.Full
 	env.Steer, env.CtrlEnter = u.cfg.Chat.Steer, u.cfg.Chat.CtrlEnter
 	env.Join = u.link().Level >= proto.JoinLevel

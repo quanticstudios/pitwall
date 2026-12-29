@@ -887,6 +887,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	wg.Go(func() { d.historyLoop(ctx, historyEvery) })
 	wg.Go(func() { d.livenessLoop(ctx) }) // waited for: tests swap the globals it reads
+	wg.Go(func() { d.secretLoop(ctx) })
 	wg.Go(func() { d.remoteLoop(ctx) })
 	wg.Go(func() { d.tailscaleLoop(ctx) })
 	wg.Go(func() { d.webLoop(ctx) })
@@ -1432,6 +1433,10 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if p, ok := m.(proto.PasteImage); ok {
 			c.queue(d.pasteImage(p)) // a reply to this client alone
+			continue
+		}
+		if s, ok := m.(proto.SecretSave); ok {
+			c.queue(d.saveSecret(s)) // a reply to this client alone
 			continue
 		}
 		if r, ok := m.(proto.ChatRead); ok {
@@ -2571,6 +2576,7 @@ func (d *Daemon) dropPane(id string) Pane {
 	d.dropResume(id)
 	delete(d.lim.seen, id)
 	d.st.Activities = slices.DeleteFunc(d.st.Activities, func(a model.Activity) bool { return a.PaneID == id })
+	dropSecrets(id)
 	return h
 }
 

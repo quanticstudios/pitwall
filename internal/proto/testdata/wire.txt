@@ -1,4 +1,4 @@
-18.162
+18.163
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -203,6 +203,8 @@ proto.SearchAll{ID uint64; Query string}
 proto.SearchAllResult{ID uint64; Matches []proto.SessionMatch; Done bool; More bool}
 proto.SearchResult{Pane string; Query string; Matches []vt.Match; More bool}
 proto.SecondOpinion{Pane string; Agent string}
+proto.SecretSave{Chat string; ID string; Value string}
+proto.SecretSaved{Chat string; ID string; Path string; Err string}
 proto.SeePane{Pane string}
 proto.SelectTab{WorkspaceID string; TabID string}
 proto.Send{Pane string; From string; Text string; Wait bool; Timeout time.Duration}

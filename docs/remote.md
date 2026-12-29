@@ -487,6 +487,9 @@ Some things stay on the machine they belong to:
   read, under its state directory, until the tab closes, and the agent gets that
   file's path. With an older pitwall on the host, text still pastes, and
   an image paste says under the pane that the host's pitwall is too old.
+- A [secret](chat.md#secrets) you give a chat on the host is saved to a
+  file there, not here. An older pitwall on the host saves none, and the
+  composer says so.
 - Ctrl+click opens a web link here. An HTTP `localhost` link from a remote
   pane or chat opens through the local dev proxy over the existing ssh
   connection (`<folder>.<repo>.localhost:7778` for a worktree port, or

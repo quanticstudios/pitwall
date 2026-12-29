@@ -26,17 +26,28 @@ type pattern struct {
 	// words are lower-case words one of which every match holds; text holding
 	// none skips the regexp, the slow part.
 	words []string
+	// kind names a token shape FindTokens looks for, such as "GitHub
+	// token"; "" for one only Redact uses. ok, when set, refuses a match
+	// that reads as an ordinary name.
+	kind string
+	ok   func(match string) bool
 }
 
 func pat(words []string, expr string) pattern {
 	re := regexp.MustCompile(expr)
-	return pattern{re, re.SubexpIndex("v"), words}
+	return pattern{re: re, v: re.SubexpIndex("v"), words: words}
+}
+
+func token(kind string, ok func(string) bool, words []string, expr string) pattern {
+	p := pat(words, expr)
+	p.kind, p.ok = kind, ok
+	return p
 }
 
 // patterns are applied in order.
 var patterns = []pattern{
 	// PEM private keys, closed or cut off.
-	pat([]string{"-----begin"}, `-----BEGIN[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?s:.*?)(-----END[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)`),
+	token("Private key", keyBody, []string{"-----begin"}, `-----BEGIN[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----(?s:.*?)(-----END[A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----|$)`),
 	// Authorization and cookie headers: the rest of the line.
 	pat(strings.Split(secretHeaders, "|"), `(?i)\b(?:proxy-)?(?:`+secretHeaders+`)\s*:\s*(?P<v>[^\r\n]+)`),
 	// Bearer and Basic tokens anywhere.
@@ -49,18 +60,18 @@ var patterns = []pattern{
 	// Credentials in URLs.
 	pat([]string{"://"}, `(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]*:(?P<v>[^\s/@]+)@`),
 	// Well-known token shapes.
-	pat([]string{"sk-", "pk-", "rk-"}, `\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}`),
-	pat([]string{"sk_", "rk_", "pk_"}, `\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}`),
-	pat([]string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, `\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}`),
-	pat([]string{"glpat-"}, `\bglpat-[A-Za-z0-9_-]{20,}`),
-	pat([]string{"xox"}, `\bxox[abposr]-[A-Za-z0-9-]{10,}`),
-	pat([]string{"akia", "asia"}, `\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
-	pat([]string{"aiza"}, `\bAIza[0-9A-Za-z_-]{35}\b`),
-	pat([]string{"npm_"}, `\bnpm_[A-Za-z0-9]{36}\b`),
-	pat([]string{"eyj", "eyk"}, `\bey[JK][A-Za-z0-9_-]{10,}\.ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
-	pat([]string{"ts-", "ts_"}, `\bts[-_](?:live|test|key)?[-_]?[A-Za-z0-9]{24,}`),
-	pat([]string{"tskey-"}, `\btskey-[A-Za-z0-9_-]{16,}`),
-	pat([]string{"lin_api_", "lin_oauth_"}, `\blin_(?:api|oauth)_[A-Za-z0-9]{32,}`),
+	token("API key", longRun, []string{"sk-", "pk-", "rk-"}, `\b(?:sk|pk|rk)-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}`),
+	token("Stripe key", hasDigit, []string{"sk_", "rk_", "pk_"}, `\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}`),
+	token("GitHub token", hasDigit, []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}, `\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}`),
+	token("GitLab token", hasDigit, []string{"glpat-"}, `\bglpat-[A-Za-z0-9_-]{20,}`),
+	token("Slack token", hasDigit, []string{"xox"}, `\bxox[abposr]-[A-Za-z0-9-]{10,}`),
+	token("AWS access key", nil, []string{"akia", "asia"}, `\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`),
+	token("Google API key", hasDigit, []string{"aiza"}, `\bAIza[0-9A-Za-z_-]{35}\b`),
+	token("npm token", hasDigit, []string{"npm_"}, `\bnpm_[A-Za-z0-9]{36}\b`),
+	token("JSON web token", nil, []string{"eyj", "eyk"}, `\bey[JK][A-Za-z0-9_-]{10,}\.ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`),
+	token("API key", notHash, []string{"ts-", "ts_"}, `\bts[-_](?:live|test|key)?[-_]?[A-Za-z0-9]{24,}`),
+	token("Tailscale key", hasDigit, []string{"tskey-"}, `\btskey-[A-Za-z0-9_-]{16,}`),
+	token("Linear key", hasDigit, []string{"lin_api_", "lin_oauth_"}, `\blin_(?:api|oauth)_[A-Za-z0-9]{32,}`),
 }
 
 // Redact replaces secrets in s: private keys, Authorization headers,

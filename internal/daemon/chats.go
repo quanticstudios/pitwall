@@ -99,6 +99,8 @@ type chat struct {
 	// so no turn may start that its preview did not show.
 	deleting bool
 
+	secretMu        sync.Mutex // guards queuedTexts through each expiry check and removal
+	queuedTexts     []string
 	usesNewProvider atomic.Bool // mirrored from cfg for web lists
 
 	warmMu sync.Mutex // serializes recap builds while a cancelled build exits
@@ -637,6 +639,7 @@ func (d *Daemon) chatUnarchive(ctx context.Context, m proto.ChatUnarchive) proto
 			// An archive imported before ImportedCwd existed says so by Imported alone.
 			cfg.Workspace, cfg.Imported, cfg.ImportedCwd, cfg.Updated = w.ID, false, cfg.ImportedCwd || cfg.Imported, time.Now()
 			c.cfg = cfg
+			c.publishQueuedTexts()
 			c.usesNewProvider.Store(cfg.UsesNewProvider)
 			d.restoreAccount(c, w) // saved with the tab below
 			c.sum = model.Chat{ID: c.id, WorkspaceID: w.ID, Provider: cfg.Provider, Model: cfg.Model, Effort: cfg.Effort, Mode: cfg.Mode,
@@ -1095,6 +1098,7 @@ func (d *Daemon) loadChats() {
 		}
 		c := d.newChat(cfg.ID, d.o.Providers[cfg.Provider], title)
 		c.cfg = cfg
+		c.publishQueuedTexts()
 		c.usesNewProvider.Store(cfg.UsesNewProvider)
 		c.saved, _ = json.Marshal(cfg)
 		c.cfgDirty = false
@@ -1856,6 +1860,9 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 	if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
 		return "", "", invalid("nothing to send")
 	}
+	if err := haveSecrets(c.id, m.Text); err != nil {
+		return "", "", err
+	}
 	if _, err := provide(c.cfg.Cwd, pasteDir(c.cfg.Workspace), m); err != nil { // refuse bad attachments before queueing them
 		return "", "", err
 	}
@@ -1879,8 +1886,16 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 			q := queued(m)
 			q.Alone = true
 			c.cfg.Queue = slices.Insert(c.cfg.Queue, 0, q)
-			if err := c.drv.Interrupt(ctx); err != nil {
+			// A joined or retried message may already own secrets in the published queue.
+			before := c.publishQueuedTexts()
+			// Expiry may have won while Steer was running. Recheck after publication.
+			err := haveSecrets(c.id, m.Text)
+			if err == nil {
+				err = c.drv.Interrupt(ctx)
+			}
+			if err != nil {
 				c.cfg.Queue = c.cfg.Queue[1:]
+				c.swapQueuedTexts(before)
 				return "", "", err
 			}
 			return "", "interrupted", nil
@@ -1891,7 +1906,14 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 		}
 	}
 	if how != "" || c.snap.Busy() || c.compacting {
-		c.cfg.Queue = append(c.cfg.Queue, queued(m))
+		queue := c.cfg.Queue
+		c.cfg.Queue = append(queue, queued(m))
+		before := c.publishQueuedTexts()
+		if err := haveSecrets(c.id, m.Text); err != nil {
+			c.cfg.Queue = queue
+			c.swapQueuedTexts(before)
+			return "", "", err
+		}
 		// why: a queue held at a usage limit goes when it resets and stands in for the limit resume, which would continue twice.
 		d.mu.Lock()
 		if d.dropResume(c.id) {
@@ -1963,6 +1985,9 @@ func joinQueued(rows []session.QueuedMessage) session.Message {
 func (d *Daemon) chatTurn(ctx context.Context, c *chat, m session.Message) (string, string, error) {
 	if c.deleting {
 		return "", "", errDeleting
+	}
+	if err := haveSecrets(c.id, m.Text); err != nil { // a queued message of a chat that was archived
+		return "", "", err
 	}
 	// A git write in the checkout holds the turn in the queue until it ends.
 	release, ok := leases.turn(d.chatCheckout(ctx, c), func() {
@@ -2160,7 +2185,10 @@ func (c *chat) unsent() {
 	for _, q := range c.cfg.Queue {
 		sent = sent || q.Sending && slices.ContainsFunc(c.snap.Content, func(it session.Item) bool { return it.ID == q.ID })
 	}
-	c.cfg.Queue = slices.DeleteFunc(c.cfg.Queue, func(q session.QueuedMessage) bool { return sent && q.Sending })
+	if sent {
+		c.cfg.Queue = slices.DeleteFunc(c.cfg.Queue, func(q session.QueuedMessage) bool { return q.Sending })
+		c.publishQueuedTexts()
+	}
 	for i := range c.cfg.Queue {
 		if q := &c.cfg.Queue[i]; q.Sending {
 			q.Sending, q.Error = false, mayHaveSent
@@ -2206,6 +2234,7 @@ func (c *chat) syncQueue() {
 	}) && c.snap.QueuePaused == paused && c.snap.QueueReason == why && turn.Equal(c.snap.QueueTurn) {
 		return
 	}
+	c.publishQueuedTexts()
 	set, _ := json.Marshal(map[string]any{"queuedInputs": inputs, "queuePaused": paused, "queueReason": why, "queueTurn": turn})
 	c.commit([]session.Delta{{Type: session.DeltaSessionPatch, Set: set}}, session.Stamp(time.Now()))
 }

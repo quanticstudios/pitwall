@@ -73,6 +73,10 @@ type Composer struct {
 	editHad           bool                      // the comment field has had the keys
 	inline            bool                      // the next paste goes in as text, as Ctrl+Shift+V asks
 	files             bool                      // the daemon takes pasted text as files (Env.TextFiles)
+	pendingKeys       map[string]string         // pasted values by chip, outside the draft and its undo history
+	secret            secretForm                // the open /secret form
+	keyB, keyTextB    widget.Clickable          // a pasted key's Save as secret and Paste as text
+	keyAsk            bool                      // give the keys to keyB
 	hov               map[int]*gesture.Hover    // per image, the pointer on its thumbnail
 	side              int                       // a thumbnail's side in pixels, as the last frame drew it
 	items             map[string]*widget.Clickable
@@ -164,6 +168,9 @@ type Env struct {
 	// TextFiles is whether the daemon saves pasted text to a file the
 	// agent reads (proto.PastedFileLevel): a big paste then goes as one.
 	TextFiles bool
+	// Secrets is whether the daemon saves a secret to a file for the agent
+	// (proto.SecretLevel).
+	Secrets bool
 	// Reveal scrolls the transcript to a quote's source and flashes it;
 	// false when the transcript no longer has it.
 	Reveal func(Source) bool
@@ -258,7 +265,7 @@ func (c *Composer) Deselect() { c.ed.ClearSelection() }
 func (c *Composer) SetText(s string) {
 	c.ed.SetText(glue(s))
 	c.ed.SetCaret(c.ed.Len(), c.ed.Len())
-	c.draft.Sync(s)
+	c.syncDraft()
 	if s == "" {
 		c.slash.ResetPicks()
 	}
@@ -521,6 +528,9 @@ func (c *Composer) submit(env Env, at time.Time, other bool) {
 	}
 	if c.waiting() {
 		c.note, c.noteOK = "Wait for the image to attach", false
+		return
+	}
+	if c.keyHeld() || c.typedSecret(text) {
 		return
 	}
 	if len(imgs) == 0 && len(c.draft.Parts) == 0 && !other && env.Answer != nil && asking(env.Snap) && c.typedFor == asked(env.Snap) && !SlashCommand(text) && env.Answer(text) {
@@ -786,7 +796,7 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 		if after >= 0 {
 			fs = append(fs, key.Filter{Focus: ed, Name: key.NameDeleteForward}, key.Filter{Focus: ed, Name: key.NameRightArrow})
 		}
-		if c.suggestion(env) != "" {
+		if c.suggestion(env) != "" || len(c.heldKeys()) > 0 {
 			fs = append(fs, key.Filter{Focus: ed, Name: key.NameTab})
 		}
 		if c.mention.open() || c.slash.open() {
@@ -858,7 +868,11 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 				ed.SetText(sug)
 				n := ed.Len()
 				ed.SetCaret(n, n)
-				c.draft.Sync(c.Text())
+				c.syncDraft()
+				break
+			}
+			if e.Modifiers == 0 { // to a pasted key's question
+				c.keyAsk = true
 				break
 			}
 			c.cycleMode(env, gtx.Now)
@@ -899,7 +913,7 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 			if after >= 0 && e.Modifiers == 0 {
 				ed.SetCaret(end, after)
 				ed.Insert("")
-				c.draft.Sync(c.Text())
+				c.syncDraft()
 			}
 		case key.NameDeleteBackward:
 			if e.Modifiers != 0 {
@@ -907,7 +921,7 @@ func (c *Composer) keyEvents(gtx layout.Context, env Env) {
 			}
 			ed.SetCaret(tok, end)
 			ed.Insert("")
-			c.draft.Sync(c.Text())
+			c.syncDraft()
 		}
 	}
 }
@@ -941,7 +955,7 @@ func (c *Composer) others(gtx layout.Context, env Env) {
 				c.submit(env, gtx.Now, false)
 			}
 		case widget.ChangeEvent:
-			c.draft.Sync(c.Text())
+			c.syncDraft()
 			c.typedFor = asked(env.Snap)
 			if !c.waiting() && c.Text() != c.noteAt {
 				c.note, c.noteAt = "", ""
@@ -1100,6 +1114,7 @@ func (c *Composer) Layout(gtx layout.Context, th *theme.Theme, env Env) layout.D
 	if !c.inited {
 		c.inited = true
 		c.ed.Submit = true
+		c.slash.own = []session.Command{secretCommand}
 		c.popT.Set(gtx.Now, 0, 0)
 	}
 	c.ed.LineHeight, c.ed.LineHeightScale = th.Sp(theme.Large)*1.5, 1 // follows the UI size

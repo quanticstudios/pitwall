@@ -1443,6 +1443,14 @@ func (m *multi) ChatAsides(id string) []proto.ChatAsideResult {
 	return nil
 }
 
+// SecretsSaved answers from the backend of the host that owns chat id.
+func (m *multi) SecretsSaved(id string) []proto.SecretSaved {
+	if h := m.of(id); h != nil {
+		return h.b.SecretsSaved(id)
+	}
+	return nil
+}
+
 // RewindChecks answers from the backend of the host that owns chat id.
 func (m *multi) RewindChecks(id string) []proto.ChatRewindFiles {
 	if h := m.of(id); h != nil {

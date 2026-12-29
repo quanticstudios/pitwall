@@ -178,6 +178,8 @@ for sign-in because it has no standalone status command.
   file with its own tools, and in Default mode an agent may ask first. A
   message takes 8 attachments, images and pasted texts together, and 8 MiB
   of pasted text.
+- **/secret** gives the agent a password, key or token without putting it
+  in the chat. See [Secrets](#secrets).
 - **/** lists the slash commands, with the ones that need the TUI marked.
   In Claude and Antigravity chats it opens for a /word in the middle of
   the draft too, with skills and custom commands only.
@@ -188,6 +190,45 @@ for sign-in because it has no standalone status command.
 - **1**, **2** and **3** answer an approval card; a question's options take
   their number keys and Enter.
 - **Ctrl+Backspace** deletes a word, or a whole chip.
+
+## Secrets
+
+A key pasted into a message goes to the model provider and stays in the
+transcript. **/secret** hands it over as a file instead. It works in New
+task chats and pane chats, with Claude Code, Codex and Antigravity.
+
+Type `/secret` and pick it from the menu. A small form opens with a name
+and a masked value. **Tab** moves between the fields, **Enter** saves and
+**Esc** cancels. A chip with the name goes in at the cursor. The message
+carries the name, the file's path, and a line that tells the agent to read
+the file only when it needs it and never print the value. The agent can
+still print what it reads, so give it keys you can revoke.
+
+**A pasted key** never lands in the draft. pitwall knows the shapes of
+private keys, JSON web tokens, and the keys of GitHub, GitLab, Slack, AWS,
+Google, npm, Stripe, Tailscale, Linear and services whose keys start with
+`sk-`. A chip takes the key's place, the text around it stays, and the
+composer names the kind and offers **Save as secret** and **Paste as text**.
+**Tab** goes to the two buttons, **Enter** presses one and **Esc** goes
+back to the draft. With several keys it asks about each in turn. Until you
+choose, the draft can't be sent, queued or stashed. A quote's comment field
+refuses a paste that holds a key. pitwall looks for keys in the window and
+sends nothing anywhere to do it. A password in no known shape goes in as
+text, so use `/secret` for it.
+
+The daemon on the agent's machine writes the value to a new file in
+`~/.local/state/pitwall/secrets/`, mode 0600 in a folder with mode 0700. In
+a `--host` window that is the host. The daemon deletes the file when
+the tab or chat closes or when the file reaches 24 hours old. On restart,
+the daemon checks for expired files and schedules the next check. If a
+queued message still needs the file, the daemon checks again every minute
+until the message leaves the queue. If the file has expired, pitwall asks
+you to save the secret again.
+A value takes up to 64 KiB. Spaces and line breaks count and stay intact.
+
+A daemon older than the window can't save secrets. The form says so and
+keeps what you typed, and a pasted key stays out of the draft until you
+update the daemon or choose **Paste as text**.
 
 ## Comments on a plan
 

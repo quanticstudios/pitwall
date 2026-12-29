@@ -215,3 +215,26 @@ func TestSecretsEnv(t *testing.T) {
 		t.Errorf("added twice: %q", again)
 	}
 }
+
+// An agent may read the file a chat gave it (ENG-4245): as cat, in a
+// command substitution and as a header, under both rules.
+func TestSecretFileReadable(t *testing.T) {
+	path := "/home/user/.local/state/pitwall/secrets/8c1f3a90d2e447a1/secret-1798571968000000000-1234567890"
+	for _, cmd := range []string{
+		"cat " + path,
+		`API_KEY="$(cat ` + path + `)" ./deploy.sh`,
+		`curl -H "Authorization: Bearer $(<` + path + `)" https://example.com`,
+		"wc -c < " + path,
+	} {
+		in, err := json.Marshal(map[string]any{"command": cmd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := CheckSecrets(in); got != "" {
+			t.Errorf("the secrets rule refuses %q: %s", cmd, got)
+		}
+		if got := Check(nil, in); got != "" {
+			t.Errorf("the guard refuses %q: %s", cmd, got)
+		}
+	}
+}
