@@ -420,8 +420,15 @@ const Version = 18
 // not hand off. An older peer drops it and still shows the tab as needing the
 // user, from its Activity.ReportStatus.
 //
+// Level 161 added ReadFile and ReadFileResult (ReadFileLevel, ENG-4246): a
+// file link clicked in a window on another machine. A window tells the user
+// that an older daemon cannot send it.
+//
 // Level 162 added PageWindow, OpenPage and PageOpened (OpenPageLevel).
 const Level = 162
+
+// ReadFileLevel added ReadFile.
+const ReadFileLevel = 161
 
 // LocalLevel added local-only workers. An older daemon would drop the flag
 // and tell the worker to push, so clients refuse to send it one.
@@ -796,6 +803,8 @@ func Since(msg any) int {
 		return LoadMsgLevel
 	case WorkspaceImage, WorkspaceImageResult:
 		return WorkspaceImageLevel
+	case ReadFile, ReadFileResult:
+		return ReadFileLevel
 	case CouncilStart, CouncilStop, CouncilSend:
 		return CouncilLevel
 	case SyncRemoteDev:
@@ -1422,6 +1431,22 @@ type WorkspaceImageResult struct {
 	Err       string
 }
 
+// ReadFile asks for the file at Path on the daemon's machine, absolute or
+// below ~/, for the window's reader: a file link was clicked there. The
+// daemon answers this client alone with a ReadFileResult of the same ID.
+type ReadFile struct {
+	ID   uint64
+	Path string
+}
+
+// ReadFileResult answers ReadFile with a text file's or a picture's bytes,
+// or with Err: not there, too large, not text, not a regular file.
+type ReadFileResult struct {
+	ID   uint64
+	Data []byte
+	Err  string
+}
+
 // Image asks for the pixels of an image a frame of Pane places
 // (vt.Placement.Image). The daemon answers this client alone with an
 // ImageResult. A window asks once per key: keys never name other pixels.
@@ -1925,6 +1950,7 @@ var Messages = []any{
 	WorkspaceImage{}, WorkspaceImageResult{},
 	MergeWhenGreen{},
 	PageWindow{}, OpenPage{}, PageOpened{},
+	ReadFile{}, ReadFileResult{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon

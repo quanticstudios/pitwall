@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1625,6 +1626,66 @@ func TestMultiWorkspaceImageRouting(t *testing.T) {
 	r, ok := m2.WorkspaceImage("rw2", "design/card.png", 480, 0)
 	if !ok || r.Err == "" {
 		t.Fatalf("older daemon WorkspaceImage = (%+v, %v), want immediate error", r, ok)
+	}
+}
+
+// TestMultiReadFile: a file is read by the daemon that owns the id, its
+// error comes back as it said it, and an older daemon or a lost one says
+// so at once.
+func TestMultiReadFile(t *testing.T) {
+	local, _ := localBackend(t, hostState("ls", "lw", "lp"))
+	conns := make(chan end, 4)
+	m := newMulti(local, []hostDial{{name: "box", dial: fakeDaemonAt(hostState("rs", "rw", "rp"), proto.Level, conns)}})
+	rd := <-conns
+	t.Cleanup(func() { rd.nc.Close() })
+	waitFor(t, "box up", func() bool { st := m.State(); return st.Workspace("rw") != nil })
+
+	type answer struct {
+		b   []byte
+		err error
+	}
+	ask := func(m *multi, id string) chan answer {
+		out := make(chan answer, 1)
+		go func() {
+			b, err := m.ReadFile(context.Background(), id, "/srv/app/main.go")
+			out <- answer{b, err}
+		}()
+		return out
+	}
+	for _, want := range []proto.ReadFileResult{{Data: []byte("package main\n")}, {Err: "larger than 10 MiB"}} {
+		got := ask(m, "rp")
+		req, ok := recv(rd).(proto.ReadFile)
+		if !ok || req.Path != "/srv/app/main.go" {
+			t.Fatalf("box got %+v", req)
+		}
+		want.ID = req.ID
+		if err := rd.c.Send(proto.ReadFileResult{ID: req.ID + 100, Err: "another window's"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := rd.c.Send(want); err != nil {
+			t.Fatal(err)
+		}
+		a := <-got
+		if string(a.b) != string(want.Data) || (a.err == nil) != (want.Err == "") || a.err != nil && a.err.Error() != want.Err {
+			t.Errorf("got %q, %v, want %+v", a.b, a.err, want)
+		}
+	}
+
+	got := ask(m, "rp")
+	recv(rd)
+	rd.nc.Close()
+	if a := <-got; a.err == nil || !strings.Contains(a.err.Error(), "connection was lost") {
+		t.Errorf("a lost daemon: %v", a.err)
+	}
+
+	local2, _ := localBackend(t, hostState("ls2", "lw2", "lp2"))
+	oldConns := make(chan end, 1)
+	m2 := newMulti(local2, []hostDial{{name: "oldbox", dial: fakeDaemonAt(hostState("rs2", "rw2", "rp2"), proto.ReadFileLevel-1, oldConns)}})
+	oldPeer := <-oldConns
+	t.Cleanup(func() { oldPeer.nc.Close() })
+	waitFor(t, "oldbox up", func() bool { st := m2.State(); return st.Workspace("rw2") != nil })
+	if a := <-ask(m2, "rw2"); a.err == nil || !strings.Contains(a.err.Error(), "too old") {
+		t.Errorf("an older daemon: %v", a.err)
 	}
 }
 

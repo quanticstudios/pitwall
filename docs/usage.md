@@ -1145,8 +1145,10 @@ still copies.
 
 Links in panes are underlined, both URLs in the text and OSC 8 hyperlinks.
 Ctrl+click one (Cmd+click on macOS) to open it in your browser, even inside
-Claude Code or Codex. Paths to markdown files (`.md`, `.markdown`) are links
-too, and they open in the [markdown reader](#markdown-reader).
+Claude Code or Codex. Paths to files are links too. Markdown files (`.md`,
+`.markdown`) open in the [markdown reader](#markdown-reader) and other text
+files in the [file viewer](#file-viewer). A path that is not markdown gets
+its underline once you hold Ctrl over it.
 Set `links = false` under `[terminal]` to turn this off.
 
 In a pane running Claude Code, Codex or Antigravity, Ctrl+V and the paste key
@@ -1693,10 +1695,13 @@ beside it, and `style` lines are ignored. Other diagram types,
 and flowcharts of more than 200 nodes or 500 arrows, show as code with a
 note saying so.
 
-A click on a link to another markdown file opens it in the reader, and the
-back arrow or Backspace returns to the file before; the forward arrow or
-Shift+Backspace goes to the file you came back from. Other links open as
-they do in a pane. The reader checks the file twice a second and draws it
+A click on a link to another file opens it in the reader, markdown drawn
+and other text as its [source](#file-viewer), and the back arrow or
+Backspace returns to the file before; the forward arrow or Shift+Backspace
+goes to the file you came back from. A link to a line of a markdown file,
+such as `plan.md#L12`, shows its source at that line, and the code button
+in the header switches between the drawn file and its source. Web links
+open in your browser. The reader checks the file twice a second and draws it
 again when it changes, at the same scroll position.
 
 - j/k or Down/Up scroll a little, Space and PageDown/PageUp a screen
@@ -1715,8 +1720,41 @@ again when it changes, at the same scroll position.
   again. Switching tabs closes it as well.
 
 A markdown file printed in a pane of another machine (`pitwall --host`,
-or a tab of a `[[hosts]]` entry, peeked or not) is on that machine, and
-the reader says so instead of opening the file of that path here.
+or a tab of a `[[hosts]]` entry, peeked or not) is read on that machine,
+and the header names it, as `docs on box`.
+
+### File viewer
+
+Click a file link in a chat, or Ctrl+click (Cmd+click on macOS) a path a
+pane prints, and pitwall shows the file over the chat or the panes, read
+only, in the terminal font with line numbers and syntax colors. Escape
+closes it, and the chat is where you left it: the scroll, your draft and
+the side panel.
+
+`main.go:42`, `main.go:42:7`, `main.go#L42` and `main.go#L42-L60` scroll to
+the line and mark it. A line past the end of the file says so and shows
+the end.
+
+In a pane, Ctrl+click a path with a folder and an extension, or a line
+number as in `/srv/README:42`. Pitwall also recognizes bare names such as
+`notes.txt` and `main.go`. It resolves relative paths from the pane's folder.
+Opening a path in [hints mode](#hints) shows it here too.
+
+Keys, find, Back and the header buttons are the
+[markdown reader](#markdown-reader)'s. Drag to select, double-click for a
+word, triple-click for a line, and Ctrl+C (Cmd+C on macOS) copies. The
+pencil button opens the file in its own app when it is on this machine.
+
+The viewer draws text up to 10 MiB. On this machine a folder, a binary file
+or a larger one opens in your desktop's app instead. Devices, pipes and
+sockets are refused, and a file that is not there says so.
+
+A file of a tab on another machine is read there by its daemon, which needs
+protocol level 161. An older one gets a message to update pitwall there. A
+binary or too large file there is not opened, and the viewer says why.
+
+With `[terminal] open_path` set, file links from chats and panes open in the
+popup, including Markdown files.
 
 ### Grouping
 
@@ -2132,9 +2170,9 @@ row is not joined to the next.
 Shift and a label opens:
 
 - a URL in your browser.
-- a path with your desktop's opener (xdg-open, open on macOS), without its
-  `:line`. A relative path is read from the pane's folder. A path that is not
-  on this machine, or a window on a `--host`, copies instead.
+- a path in the [file viewer](#file-viewer), at its line. A relative path is
+  read from the pane's folder, on the pane's machine. A path with no file on
+  this machine is copied, and a notice says so.
 - a `#number` or a hash on GitHub, as the tab's pull request or commit: the
   repository comes from the tab's pull request, else from its `origin`
   remote on github.com.
@@ -2154,11 +2192,10 @@ quotes and leading dashes. In a `--host` tab the popup runs on that host,
 and `~/` means the host's home folder. The viewer must be installed there.
 Path popups need daemon Level 60 or newer. Quit the viewer or use the
 Close pane action to close the popup; its current key appears on the border.
-Unset `open_path`, or set it to `[]`, to keep the desktop opener. Web links
+Unset `open_path`, or set it to `[]`, to use the file viewer. Web links
 still open in the browser.
 
-A local hint that names no regular file copies its text instead. A daemon
-refusal or a viewer that fails or closes immediately shows a notice.
+A daemon refusal or a viewer that fails or closes immediately shows a notice.
 Windows path popups refuse viewers that resolve to `.bat` or `.cmd` files
 because cmd.exe can read file names as commands. Use an executable viewer.
 

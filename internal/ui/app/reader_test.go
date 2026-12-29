@@ -1,11 +1,16 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"image"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
 	gl "gioui.org/layout"
@@ -18,7 +23,7 @@ import (
 
 // TestOpenReader checks a Ctrl+clicked markdown path opens in the reader
 // from the pane's folder, a web link does not, and a window on a Host
-// says the file is not here.
+// reads the file there.
 func TestOpenReader(t *testing.T) {
 	defer func(h string) { Host = h }(Host)
 	dir := t.TempDir()
@@ -31,22 +36,74 @@ func TestOpenReader(t *testing.T) {
 	var ops op.Ops
 	gtx := gl.Context{Ops: &ops}
 	r := image.Rect(0, 0, 100, 100)
-	if u.openReader(gtx, &st, "p", "https://example.com/README.md", r) {
+	if openNow(t, u, gtx, &st, "p", "https://example.com/README.md", r) {
 		t.Error("a web link opened in the reader")
 	}
 	Host = "box"
-	if !u.openReader(gtx, &st, "p", "README.md", r) || u.reader.On() || !strings.Contains(u.notice, "on box") {
-		t.Errorf("host: reader %v, notice %q", u.reader.On(), u.notice)
+	st.Panes[0].Cwd = "/repo"
+	if !openNow(t, u, gtx, &st, "p", "README.md", r) || u.reader.On() || !strings.Contains(u.notice, "on box") {
+		t.Errorf("a backend that reads no files: reader %v, notice %q", u.reader.On(), u.notice)
 	}
 	Host = ""
+	st.Panes[0].Cwd = dir
 	u.boardOn = true
-	if !u.openReader(gtx, &st, "p", "./README.md:4", r) || !u.reader.On() || u.reader.Path() != filepath.Join(dir, "README.md") || u.readerWS != "w" || u.boardOn {
+	if !openNow(t, u, gtx, &st, "p", "./README.md:4", r) || !u.reader.On() || u.reader.Path() != filepath.Join(dir, "README.md") || u.readerWS != "w" || u.boardOn {
 		t.Errorf("local: reader %v at %q, tab %q, board %v", u.reader.On(), u.reader.Path(), u.readerWS, u.boardOn)
 	}
 	u.reader.Close()
-	if !u.openReader(gtx, &st, "p", "missing.md", r) || u.reader.On() || !strings.Contains(u.notice, "Cannot open missing.md") {
+	if !openNow(t, u, gtx, &st, "p", "missing.md", r) || u.reader.On() || !strings.Contains(u.notice, "Cannot open missing.md") {
 		t.Errorf("missing: reader %v, notice %q", u.reader.On(), u.notice)
 	}
+}
+
+// openNow is openReader and the frames after it, until the file it reads is
+// shown or refused.
+func openNow(t *testing.T, u *ui, gtx gl.Context, st *model.State, pane, link string, r image.Rectangle) bool {
+	t.Helper()
+	ok := u.openReader(st, pane, link, r)
+	settleFile(t, u, gtx)
+	return ok
+}
+
+func settleFile(t *testing.T, u *ui, gtx gl.Context) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); u.fileLink != nil; time.Sleep(time.Millisecond) {
+		if u.takeFile(gtx); time.Now().After(end) {
+			t.Fatal("the file did not come")
+		}
+	}
+}
+
+// hostFiles is paneHosts whose box answers for files.
+type hostFiles struct {
+	paneHosts
+	files map[string]string
+	mu    sync.Mutex
+	got   []string // "id:path"
+}
+
+func (h *hostFiles) ReadFile(_ context.Context, id, path string) ([]byte, error) {
+	h.mu.Lock()
+	h.got = append(h.got, id+":"+path)
+	h.mu.Unlock()
+	if s, ok := h.files[path]; ok {
+		return []byte(s), nil
+	}
+	return nil, errors.New("no such file or directory")
+}
+
+// asked is what box was asked for, once it was.
+func (h *hostFiles) asked() []string {
+	for range 1000 {
+		h.mu.Lock()
+		got := slices.Clone(h.got)
+		h.mu.Unlock()
+		if len(got) > 0 {
+			return got
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return nil
 }
 
 // paneHosts is a window of two machines whose pane "far" is on box.
@@ -71,17 +128,21 @@ func TestReaderUsesPaneHost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Here\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	u := &ui{b: paneHosts{NewFakeBackend()}}
+	there := &hostFiles{paneHosts: paneHosts{NewFakeBackend()}, files: map[string]string{"/repo/README.md": "# There\n"}}
+	u := &ui{b: there}
 	u.nav.workspace, u.nav.peek = "w", "far"
-	st := model.State{Panes: []model.Pane{{ID: "p", WorkspaceID: "w", Cwd: dir}, {ID: "far", WorkspaceID: "x", Cwd: dir}}}
+	st := model.State{Panes: []model.Pane{{ID: "p", WorkspaceID: "w", Cwd: dir}, {ID: "far", WorkspaceID: "x", Cwd: "/repo"}}}
 	var ops op.Ops
 	gtx := gl.Context{Ops: &ops}
 	r := image.Rect(0, 0, 100, 100)
-	if !u.openReader(gtx, &st, "far", "README.md", r) || u.reader.On() || !strings.Contains(u.notice, "on box") {
-		t.Errorf("remote pane: reader %v, notice %q", u.reader.On(), u.notice)
+	if !openNow(t, u, gtx, &st, "far", "README.md", r) || !u.reader.On() || u.reader.Host != "box" {
+		t.Errorf("remote pane: reader %v on %q, notice %q", u.reader.On(), u.reader.Host, u.notice)
+	}
+	if got := there.asked(); len(got) != 1 || got[0] != "far:/repo/README.md" {
+		t.Errorf("box was asked for %q", got)
 	}
 	defer u.reader.Close()
-	if !u.openReader(gtx, &st, "p", "README.md", r) || !u.reader.On() {
+	if !openNow(t, u, gtx, &st, "p", "README.md", r) || !u.reader.On() || u.reader.Host != "" || u.reader.Fetch != nil {
 		t.Errorf("local pane: reader %v, notice %q", u.reader.On(), u.notice)
 	}
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -145,6 +146,14 @@ type HostAvatarer interface {
 // answer to a proto.WorkspaceImage for ws and path, asked for when wanted.
 type WorkspaceImager interface {
 	WorkspaceImage(ws, path string, maxWidth int, modTime int64) (proto.WorkspaceImageResult, bool)
+}
+
+// FileReader is optionally implemented by a Backend: the file at path,
+// absolute or below ~/, on the machine that owns the tab, pane or chat id.
+// It waits for the daemon's answer, so it is called off the window's
+// goroutine.
+type FileReader interface {
+	ReadFile(ctx context.Context, id, path string) ([]byte, error)
 }
 
 // workspaceImage fetches an image from the daemon that owns ws. Returns

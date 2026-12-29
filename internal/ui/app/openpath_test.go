@@ -29,7 +29,7 @@ func TestHintOpenPath(t *testing.T) {
 	var opened []string
 	hintOpen = func(s string) error { opened = append(opened, s); return nil }
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a b.txt"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "a b.txt"), []byte("a\x00b"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	b := NewFakeBackend()
@@ -39,7 +39,8 @@ func TestHintOpenPath(t *testing.T) {
 	gtx := gl.Context{Ops: &ops}
 	path := hintTarget{"p", term.HintMatch{Kind: term.HintPath, Text: "a b.txt:12:3"}}
 	u.hintAct(gtx, &st, path, true)
-	if u.notice != "Opened a b.txt:12:3" {
+	settleFile(t, u, gtx)
+	if u.notice != "Opened a b.txt in its app" {
 		t.Fatalf("unset opener notice: %q", u.notice)
 	}
 	if !slices.Equal(opened, []string{fileURL(filepath.Join(dir, "a b.txt"))}) || len(b.Sent()) != 0 {
@@ -67,6 +68,7 @@ func TestHintOpenPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	u.hintAct(gtx, &st, hintTarget{"p", term.HintMatch{Kind: term.HintPath, Text: "plan.md:3"}}, true)
+	settleFile(t, u, gtx)
 	defer u.reader.Close()
 	if !u.reader.On() || u.reader.Path() != md {
 		t.Fatalf("markdown hint: reader on %v at %q", u.reader.On(), u.reader.Path())

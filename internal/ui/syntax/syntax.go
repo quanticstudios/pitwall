@@ -44,7 +44,11 @@ const Limit = 100_000
 // knows), in order and not overlapping; nil when lang is one it does not
 // know or plain text. A block without a language whose first line starts
 // with a "$ " prompt lexes as a shell session.
-func Lex(lang, src string) []Token {
+func Lex(lang, src string) []Token { return LexN(lang, src, Limit) }
+
+// LexN is Lex reading limit runes in place of Limit, for a whole file
+// lexed off the window's goroutine.
+func LexN(lang, src string, limit int) []Token {
 	l := Lang(lang)
 	if l == "" && Prompted(src) {
 		l = "shell"
@@ -53,8 +57,8 @@ func Lex(lang, src string) []Token {
 		return nil
 	}
 	r := []rune(src)
-	if len(r) > Limit {
-		r = r[:Limit]
+	if len(r) > limit {
+		r = r[:limit]
 	}
 	x := &lexer{r: r}
 	switch l {
@@ -120,6 +124,21 @@ func init() {
 	}
 }
 
+// KnownFile reports whether a name identifies a file, including plain
+// text files that have no lexer.
+func KnownFile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	switch base {
+	case "readme", "license", "changelog", "go.mod", "go.sum", "go.work":
+		return true
+	}
+	switch filepath.Ext(base) {
+	case ".txt", ".log", ".lock":
+		return true
+	}
+	return FromPath(base) != ""
+}
+
 // FromPath is the lexer for a file's name, as Lang names it; "" when its
 // extension is not one it knows.
 func FromPath(path string) string {
@@ -127,16 +146,12 @@ func FromPath(path string) string {
 	switch base {
 	case "makefile", "gnumakefile", "dockerfile", ".bashrc", ".zshrc", ".profile", ".bash_profile", ".zprofile", ".envrc":
 		return "shell"
-	case "go.mod", "go.sum", "go.work":
-		return ""
 	}
 	if strings.HasPrefix(base, "dockerfile.") || strings.HasSuffix(base, ".dockerfile") {
 		return "shell"
 	}
 	ext := strings.TrimPrefix(filepath.Ext(base), ".")
 	switch ext {
-	case "", "txt", "log", "lock":
-		return ""
 	case "yml", "yaml":
 		return "yaml"
 	}

@@ -4,6 +4,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -134,6 +135,7 @@ var (
 	_ app.Avatarer        = (*multi)(nil)
 	_ app.HostAvatarer    = (*multi)(nil)
 	_ app.WorkspaceImager = (*multi)(nil)
+	_ app.FileReader      = (*multi)(nil)
 	_ app.Paster          = (*multi)(nil)
 	_ app.SessionSearcher = (*multi)(nil)
 	_ app.ClipboardHoster = (*multi)(nil)
@@ -1543,6 +1545,14 @@ func (m *multi) WorkspaceImage(ws, path string, maxWidth int, modTime int64) (pr
 		return h.b.WorkspaceImage(ws, path, maxWidth, modTime)
 	}
 	return proto.WorkspaceImageResult{Workspace: ws, Path: path, MaxWidth: maxWidth, Err: "workspace host not found"}, true
+}
+
+// ReadFile implements app.FileReader: the daemon that owns id reads it.
+func (m *multi) ReadFile(ctx context.Context, id, path string) ([]byte, error) {
+	if h := m.of(id); h != nil {
+		return h.b.ReadFile(ctx, id, path)
+	}
+	return nil, errors.New("its tab is gone")
 }
 
 func (m *multi) TakeMoves() []proto.FocusDir {

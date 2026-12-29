@@ -73,7 +73,7 @@ func TestGithubURL(t *testing.T) {
 }
 
 // TestHintURL checks what Shift and a label opens: a URL as it is, www.
-// on https, a path that is here as a file URL without its line, a #number
+// on https, a path that is here as a file URL at its line, a #number
 // and a commit on the tab's GitHub repo, and nothing for the rest.
 func TestHintURL(t *testing.T) {
 	dir := t.TempDir()
@@ -95,7 +95,7 @@ func TestHintURL(t *testing.T) {
 		{term.HintURL, "https://example.com/a", "https://example.com/a"},
 		{term.HintURL, "www.example.com", "https://www.example.com"},
 		{term.HintURL, "file:///etc/hosts", ""},
-		{term.HintPath, "main.go:12:3", want},
+		{term.HintPath, "main.go:12:3", want + "#L12"},
 		{term.HintPath, filepath.Join(dir, "main.go"), want},
 		{term.HintPath, "missing.go:1", ""},
 		{term.HintNumber, "#279", "https://github.com/o/r/pull/279"},

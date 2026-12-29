@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -48,23 +49,25 @@ type backend struct {
 	fleetMsgs []proto.FleetMessagesResult
 	found     map[string]proto.SearchResult // per pane, the reply to its last Search
 	allID     uint64
-	all       []proto.SearchAllResult             // unconsumed batches of the current session search
-	tree      proto.WorktreeInfo                  // the reply to the last WorktreeQuery, cleared when one is sent
-	texts     map[string]proto.TextResult         // per pane, a Text reply not yet taken
-	icons     map[string]*proto.FaviconResult     // per folder, the daemon's FaviconResult, nil while it is out
-	avatars   map[string]*proto.AgentAvatarResult // per avatar hash, the daemon's AgentAvatarResult, nil while it is out
-	wsImgs    map[wsImageKey]*wsImgState          // per workspace image key, in-flight state and buffered reply
-	pastes    map[string]proto.PasteImageResult   // per pane, a PasteImage reply not yet taken
-	sends     map[string]proto.SendResult         // per pane, a SendResult not yet taken
-	pages     []app.HostPage                      // pages the host asks for or takes back, not yet taken by the window
-	imgs      images                              // the images frames place
-	moves     []proto.FocusDir                    // not yet taken by the window
-	ssID      uint64                              // the last Skillshare's ID
-	ssWaits   map[uint64]*ssWait                  // Skillshare calls waiting for their replies
-	chats     map[string]*chatCache               // the transcripts of the chats on screen, by id
-	chatReq   map[string][]any                    // per chat, the Chat* requests waiting for their replies, oldest first
-	chatOut   map[string][]chatin.Result          // per chat, the answers to the window's requests, not yet taken
-	handOut   []chatin.Result                     // the answers to MoveToWorktree and ChatHandoff the window shows itself, not yet taken
+	all       []proto.SearchAllResult              // unconsumed batches of the current session search
+	tree      proto.WorktreeInfo                   // the reply to the last WorktreeQuery, cleared when one is sent
+	texts     map[string]proto.TextResult          // per pane, a Text reply not yet taken
+	icons     map[string]*proto.FaviconResult      // per folder, the daemon's FaviconResult, nil while it is out
+	avatars   map[string]*proto.AgentAvatarResult  // per avatar hash, the daemon's AgentAvatarResult, nil while it is out
+	wsImgs    map[wsImageKey]*wsImgState           // per workspace image key, in-flight state and buffered reply
+	pastes    map[string]proto.PasteImageResult    // per pane, a PasteImage reply not yet taken
+	sends     map[string]proto.SendResult          // per pane, a SendResult not yet taken
+	pages     []app.HostPage                       // pages the host asks for or takes back, not yet taken by the window
+	imgs      images                               // the images frames place
+	moves     []proto.FocusDir                     // not yet taken by the window
+	ssID      uint64                               // the last Skillshare's ID
+	fileID    uint64                               // the last ReadFile's ID
+	files     map[uint64]chan proto.ReadFileResult // ReadFile calls waiting for their replies
+	ssWaits   map[uint64]*ssWait                   // Skillshare calls waiting for their replies
+	chats     map[string]*chatCache                // the transcripts of the chats on screen, by id
+	chatReq   map[string][]any                     // per chat, the Chat* requests waiting for their replies, oldest first
+	chatOut   map[string][]chatin.Result           // per chat, the answers to the window's requests, not yet taken
+	handOut   []chatin.Result                      // the answers to MoveToWorktree and ChatHandoff the window shows itself, not yet taken
 	// asides are, per chat, the side questions answered and not yet taken.
 	asides map[string][]proto.ChatAsideResult
 	// rewinds is the daemon's answers to ChatRewindCheck, per chat, not
@@ -159,6 +162,7 @@ var (
 	_ app.Iconer          = (*backend)(nil)
 	_ app.Avatarer        = (*backend)(nil)
 	_ app.WorkspaceImager = (*backend)(nil)
+	_ app.FileReader      = (*backend)(nil)
 	_ app.SendReporter    = (*backend)(nil)
 	_ app.Pager           = (*backend)(nil)
 	_ app.Snapshotter     = (*backend)(nil)
@@ -808,6 +812,11 @@ func (b *backend) recvLoop() {
 			}
 		case proto.AgentAvatarResult:
 			b.avatars[m.Hash] = &m
+		case proto.ReadFileResult:
+			if ch := b.files[m.ID]; ch != nil {
+				ch <- m // room for the one reply
+				delete(b.files, m.ID)
+			}
 		case proto.WorkspaceImageResult:
 			key := wsImageKey{m.Workspace, m.Path, m.MaxWidth}
 			s := b.wsImgs[key]
@@ -956,6 +965,51 @@ func (b *backend) AgentAvatar(hash string) (proto.AgentAvatarResult, bool) {
 		}
 	}
 	return proto.AgentAvatarResult{}, false
+}
+
+// fileWait is how long ReadFile waits for the daemon's reply.
+const fileWait = 30 * time.Second
+
+// ReadFile implements app.FileReader.
+func (b *backend) ReadFile(ctx context.Context, _, path string) ([]byte, error) {
+	ch := make(chan proto.ReadFileResult, 1)
+	b.mu.Lock()
+	b.fileID++
+	id := b.fileID
+	if b.files == nil {
+		b.files = map[uint64]chan proto.ReadFileResult{}
+	}
+	b.files[id] = ch
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		delete(b.files, id)
+		b.mu.Unlock()
+	}()
+	b.outMu.Lock()
+	gone := b.done
+	b.outMu.Unlock()
+	if err := b.Send(proto.ReadFile{ID: id, Path: path}); errors.Is(err, errOlderDaemon) {
+		return nil, errors.New("pitwall there is too old to send files, update it")
+	} else if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, fileWait)
+	defer cancel()
+	select {
+	case r := <-ch:
+		if r.Err != "" {
+			return nil, errors.New(r.Err)
+		}
+		return r.Data, nil
+	case <-gone:
+		return nil, errors.New("the connection was lost, try again")
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, errors.New("no answer from pitwall there")
+		}
+		return nil, ctx.Err()
+	}
 }
 
 // WorkspaceImage implements app.WorkspaceImager: asks the daemon once per

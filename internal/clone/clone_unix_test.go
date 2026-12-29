@@ -2,7 +2,10 @@
 
 package clone
 
-import "syscall"
+import (
+	"syscall"
+	"time"
+)
 
 // sameDevice reports whether a and b are on one device, or either fails.
 func sameDevice(a, b string) bool {
@@ -12,9 +15,14 @@ func sameDevice(a, b string) bool {
 
 // killIfAlive kills pid and reports whether it was still running.
 func killIfAlive(pid int) bool {
-	if syscall.Kill(pid, 0) != nil {
-		return false
+	// A killed grandchild keeps its PID until its new parent reaps it.
+	deadline := time.Now().Add(time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			syscall.Kill(pid, syscall.SIGKILL)
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	syscall.Kill(pid, syscall.SIGKILL)
-	return true
+	return false
 }

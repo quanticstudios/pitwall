@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -27,13 +28,14 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/textfile"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// MaxDocBytes is the largest markdown file the reader opens.
-const MaxDocBytes = 10 << 20
+// MaxDocBytes is the largest file the reader opens.
+const MaxDocBytes = textfile.MaxBytes
 
 // pollEvery is how often an open file is checked for changes.
 const pollEvery = 500 * time.Millisecond
@@ -50,8 +52,13 @@ var maxHeld = 256 << 20
 // loadImage loads an image for the reader; tests replace it.
 var loadImage = LoadImage
 
-// View is the reader: one markdown file over the panes, with Back
-// through the files its links opened.
+// loadHint is how long a file takes to come before the reader says it is
+// loading, so one that comes at once does not flash.
+const loadHint = 150 * time.Millisecond
+
+// View is the reader: one file over the panes, markdown as a page and any
+// other text as its numbered lines, with Back through the files its links
+// opened.
 type View struct {
 	// Invalidate asks for a frame. The file watcher and image loads call
 	// it from their goroutines.
@@ -64,6 +71,12 @@ type View struct {
 	// Paths stay as the links wrote them, ~/ too, for Fetch to resolve,
 	// and no file is watched for changes.
 	Fetch func(ctx context.Context, path string) ([]byte, error)
+	// OpenFile handles local file links so the desktop can open files
+	// the reader cannot display. With Fetch the reader follows rendered
+	// Markdown links itself.
+	OpenFile func(Place)
+	// Host is the other machine Fetch reads from, for the header.
+	Host string
 	// Size is the text's size; zero is the type scale's Title step.
 	Size unit.Sp
 	// NoteSize is the size of Mermaid fallback notes and missing-image
@@ -74,17 +87,18 @@ type View struct {
 	path    string
 	history []entry
 	forward []entry // the files Back left, the last one first to come back
-	// prev and prevScroll are where go2 left.
-	prev       string
-	prevScroll int
-	scroll     int    // pixels from the top
-	anchor     string // a heading to scroll to once laid out
-	note       string // why the last link did not open
-	moved      bool   // a link or Back changed the file or the place mid-frame
+	scroll  int     // pixels from the top
+	anchor  string  // a heading to scroll to once laid out
+	mark    Lines   // the lines a link named, marked in the source
+	toMark  bool    // scroll to mark once laid out
+	note    string  // why the last link did not open
+	moved   bool    // a link or Back changed the file or the place mid-frame
 
 	mu     sync.Mutex
 	doc    []Block
-	gen    int // counts loads and reloads
+	source bool    // the file shows as its numbered lines, src
+	src    *source // nil while it is on its way
+	gen    int     // counts loads and reloads
 	stamp  stamp
 	ctx    context.Context
 	stop   context.CancelFunc
@@ -94,9 +108,10 @@ type View struct {
 	visit  int       // counts the files shown, for picture.used
 	queue  []loadJob // images waiting for a loader
 	loads  int       // loader goroutines running
-	// With Fetch: the file is on its way, or failed says why it did not
+	// The file is on its way since loadAt, or failed says why it did not
 	// come.
 	loading bool
+	loadAt  time.Time
 	failed  string
 
 	// The UI goroutine's alone.
@@ -115,6 +130,8 @@ type View struct {
 	toc       outline
 	tocBtn    widget.Clickable
 	findBtn   widget.Clickable
+	srcBtn    widget.Clickable // markdown's page to its source and back
+	sv        srcView
 	tag       int // takes the reader's keys and presses
 	focus     bool
 	scr       gesture.Scroll
@@ -133,6 +150,38 @@ const noteFor = 5 * time.Second
 type entry struct {
 	path   string
 	scroll int
+	source bool
+	mark   Lines
+}
+
+// File is a file read for the reader, off the window's goroutine.
+type File struct {
+	path  string
+	doc   []Block
+	src   *source // in place of doc, for its numbered lines
+	stamp stamp
+}
+
+// Load reads the file at path on this machine: its numbered lines for
+// source, else the page of a markdown file. Its errors are textfile's.
+func Load(path string, source bool) (File, error) {
+	b, fi, err := textfile.Read(path, MaxDocBytes)
+	if err != nil {
+		return File{}, err
+	}
+	f, err := parseFile(path, b, source)
+	f.stamp = stamp{fi.ModTime(), fi.Size()}
+	return f, err
+}
+
+func parseFile(path string, b []byte, source bool) (File, error) {
+	if textfile.Binary(b, false) {
+		return File{}, textfile.ErrBinary
+	}
+	if !source {
+		return File{path: path, doc: Parse(b)}, nil
+	}
+	return File{path: path, src: newSource(path, string(b))}, nil
 }
 
 type stamp struct {
@@ -157,6 +206,7 @@ type picture struct {
 
 type loadJob struct {
 	ctx      context.Context
+	fetch    func(context.Context, string) ([]byte, error) // View.Fetch when it was asked for
 	w        Where
 	svgWidth int
 	p        *picture
@@ -181,17 +231,64 @@ func (v *View) Open(path, frag string) error {
 	if v.Fetch != nil {
 		v.history, v.forward, v.note = nil, nil, ""
 		v.on, v.focus = true, true
-		v.fetch(path, frag, 0)
+		v.fetch(entry{path: path}, frag)
 		return nil
 	}
-	b, st, err := readDoc(path)
+	f, err := Load(path, false)
 	if err != nil {
 		return errors.New(plainErr(err))
 	}
 	v.history, v.forward, v.scroll, v.note, v.anchor = nil, nil, 0, "", frag
-	v.load(path, b, st)
+	v.load(f)
 	v.on, v.focus = true, true
 	return nil
+}
+
+// Show opens f at p. keep leaves the file shown now to go Back to.
+func (v *View) Show(f File, p Place, keep bool) {
+	if v.arrive(p, keep) {
+		return
+	}
+	v.load(f)
+	v.scroll, v.anchor, v.note, v.mark, v.toMark = 0, p.Frag, "", p.Lines, true
+}
+
+// OpenAt is Show for a file still to be read, through Fetch when it is
+// set: the reader opens at once and the file, or why not, follows.
+func (v *View) OpenAt(p Place, keep bool) {
+	if !v.arrive(p, keep) {
+		v.fetch(entry{path: p.Path, source: p.Source(), mark: p.Lines}, p.Frag)
+		v.toMark = true
+	}
+}
+
+// arrive turns the reader on for p, and reports whether p is in the file
+// it already shows, now at p.
+func (v *View) arrive(p Place, keep bool) bool {
+	keep = keep && v.on
+	if keep && v.goHere(p) {
+		return true
+	}
+	if keep {
+		v.history, v.forward = append(v.history, v.here()), nil
+	} else {
+		v.Close() // the images too: they may be another machine's
+	}
+	v.on, v.focus = true, true
+	return false
+}
+
+// here is the file shown and where in it.
+func (v *View) here() entry { return entry{v.path, v.scroll, v.source, v.mark} }
+
+// goHere goes to p when the reader shows its file already, and reports
+// whether it does.
+func (v *View) goHere(p Place) bool {
+	if p.Path != v.path || p.Source() != v.source {
+		return false
+	}
+	v.anchor, v.mark, v.toMark, v.moved = p.Frag, p.Lines, true, true
+	return true
 }
 
 // Close hides the reader and stops watching its file.
@@ -202,8 +299,9 @@ func (v *View) Close() {
 	if v.stop != nil {
 		v.stop()
 	}
-	v.doc, v.imgs, v.stop, v.queue, v.held = nil, nil, nil, nil, 0
+	v.doc, v.src, v.imgs, v.stop, v.queue, v.held = nil, nil, nil, nil, nil, 0
 	v.mu.Unlock()
+	v.sv.src = nil
 }
 
 // Back shows the file before this one, where it was scrolled to.
@@ -211,10 +309,9 @@ func (v *View) Back() {
 	if len(v.history) == 0 {
 		return
 	}
-	if v.go2(v.history[len(v.history)-1]) {
-		v.forward = append(v.forward, entry{v.prev, v.prevScroll})
-		v.history = v.history[:len(v.history)-1]
-	}
+	v.forward = append(v.forward, v.here())
+	v.fetch(v.history[len(v.history)-1], "")
+	v.history = v.history[:len(v.history)-1]
 }
 
 // Forward shows the file the last Back left, where it was scrolled to.
@@ -222,59 +319,31 @@ func (v *View) Forward() {
 	if len(v.forward) == 0 {
 		return
 	}
-	if v.go2(v.forward[len(v.forward)-1]) {
-		v.history = append(v.history, entry{v.prev, v.prevScroll})
-		v.forward = v.forward[:len(v.forward)-1]
-	}
+	v.history = append(v.history, v.here())
+	v.fetch(v.forward[len(v.forward)-1], "")
+	v.forward = v.forward[:len(v.forward)-1]
 }
 
-// go2 shows h's file at its scroll, leaving the file shown before in
-// prev and prevScroll; false, with a note, when it cannot be read.
-func (v *View) go2(h entry) bool {
-	v.prev, v.prevScroll = v.path, v.scroll
-	if v.Fetch != nil {
-		v.fetch(h.path, "", h.scroll)
-		return true
-	}
-	b, st, err := readDoc(h.path)
-	if err != nil {
-		v.note = "Cannot open " + filepath.Base(h.path) + ": " + plainErr(err)
-		return false
-	}
-	v.load(h.path, b, st)
-	v.scroll, v.note = h.scroll, ""
-	return true
+// load shows f, already read.
+func (v *View) load(f File) {
+	ctx := v.turn(f.path, f.src != nil)
+	v.mu.Lock()
+	v.doc, v.src, v.stamp = f.doc, f.src, f.stamp
+	v.mu.Unlock()
+	go v.watch(ctx, f.path)
 }
 
-// navigate opens a markdown file a link in this one points to.
-func (v *View) navigate(path, frag string) {
-	if path == v.path {
-		v.anchor, v.moved = frag, true
-		return
-	}
-	if v.Fetch != nil {
-		v.history, v.forward = append(v.history, entry{v.path, v.scroll}), nil
-		v.fetch(path, frag, 0)
-		return
-	}
-	b, st, err := readDoc(path)
-	if err != nil {
-		v.note = "Cannot open " + filepath.Base(path) + ": " + plainErr(err)
-		return
-	}
-	v.history, v.forward = append(v.history, entry{v.path, v.scroll}), nil
-	v.load(path, b, st)
-	v.scroll, v.anchor, v.note = 0, frag, ""
-}
-
-func (v *View) load(path string, b []byte, st stamp) {
-	doc := Parse(b)
+// turn leaves the file shown for path, its content still to be set, and
+// returns what is done once path is left in turn.
+func (v *View) turn(path string, source bool) context.Context {
 	ctx, stop := context.WithCancel(context.Background())
 	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.stop != nil {
 		v.stop()
 	}
-	v.path, v.doc, v.stamp, v.ctx, v.stop = path, doc, st, ctx, stop
+	v.path, v.source, v.doc, v.src, v.ctx, v.stop = path, source, nil, nil, ctx, stop
+	v.loading, v.failed = false, ""
 	v.gen++
 	v.visit++
 	v.moved = true
@@ -284,35 +353,27 @@ func (v *View) load(path string, b []byte, st stamp) {
 		}
 	}
 	v.queue = nil
-	v.mu.Unlock()
-	go v.watch(ctx, path)
+	return ctx
 }
 
-// fetch shows path through Fetch, scrolled to scroll or to the heading
-// frag once it comes.
-func (v *View) fetch(path, frag string, scroll int) {
-	ctx, stop := context.WithCancel(context.Background())
+// fetch shows h's file, read off the window's goroutine through Fetch or
+// from this machine, at h's scroll or at the heading frag once it comes.
+func (v *View) fetch(h entry, frag string) {
+	ctx, path, read := v.turn(h.path, h.source), h.path, v.Fetch
 	v.mu.Lock()
-	if v.stop != nil {
-		v.stop()
-	}
-	v.path, v.doc, v.ctx, v.stop, v.loading, v.failed = path, nil, ctx, stop, true, ""
-	v.gen++
-	v.visit++
-	v.moved = true
-	for k, p := range v.imgs {
-		if !p.done || p.err != "" {
-			delete(v.imgs, k)
-		}
-	}
-	v.queue = nil
+	v.loading, v.loadAt = true, time.Now()
 	v.mu.Unlock()
-	v.scroll, v.anchor, v.note = scroll, frag, ""
+	v.scroll, v.anchor, v.mark, v.note, v.toMark = h.scroll, frag, h.mark, "", false
 	go func() {
-		b, err := v.Fetch(ctx, path)
-		var doc []Block
-		if err == nil {
-			doc = Parse(b)
+		var f File
+		var err error
+		if read == nil {
+			f, err = Load(path, h.source)
+		} else {
+			var b []byte
+			if b, err = read(ctx, path); err == nil {
+				f, err = parseFile(path, b, h.source)
+			}
 		}
 		v.mu.Lock()
 		if ctx.Err() != nil { // closed, or another file shown
@@ -323,26 +384,17 @@ func (v *View) fetch(path, frag string, scroll int) {
 		if err != nil {
 			v.failed = plainErr(err)
 		} else {
-			v.doc = doc
+			v.doc, v.src, v.stamp = f.doc, f.src, f.stamp
 			v.gen++
+			if read == nil {
+				go v.watch(ctx, path)
+			}
 		}
 		v.mu.Unlock()
 		if v.Invalidate != nil {
 			v.Invalidate()
 		}
 	}()
-}
-
-func readDoc(path string) ([]byte, stamp, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return nil, stamp{}, err
-	}
-	b, err := readCapped(path, MaxDocBytes)
-	if err != nil {
-		return nil, stamp{}, err
-	}
-	return b, stamp{fi.ModTime(), fi.Size()}, nil
 }
 
 func (v *View) watch(ctx context.Context, path string) {
@@ -354,9 +406,12 @@ func (v *View) watch(ctx context.Context, path string) {
 			return
 		case <-t.C:
 		}
+		at := time.Now()
 		if v.reload(ctx, path) && v.Invalidate != nil {
 			v.Invalidate()
 		}
+		// why: a big log that grows all the time is not read all the time.
+		t.Reset(max(pollEvery, 10*time.Since(at)))
 	}
 }
 
@@ -371,22 +426,21 @@ func (v *View) reload(ctx context.Context, path string) bool {
 		return false
 	}
 	v.mu.Lock()
-	same := v.stamp == stamp{fi.ModTime(), fi.Size()}
+	same, source := v.stamp == stamp{fi.ModTime(), fi.Size()}, v.source
 	v.mu.Unlock()
 	if same {
 		return false
 	}
-	b, st, err := readDoc(path)
+	f, err := Load(path, source)
 	if err != nil {
 		return false
 	}
-	doc := Parse(b)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if ctx.Err() != nil || v.path != path {
 		return false
 	}
-	v.doc, v.stamp = doc, st
+	v.doc, v.src, v.stamp = f.doc, f.src, f.stamp
 	v.gen++
 	v.visit++ // a remote image the file no longer shows can make room
 	for k, p := range v.imgs {
@@ -419,7 +473,7 @@ func (v *View) picture(w Where, svgWidth int) *picture {
 	}
 	p := &picture{url: w.URL != "", used: v.visit}
 	v.imgs[key] = p
-	v.queue = append(v.queue, loadJob{v.ctx, w, svgWidth, p})
+	v.queue = append(v.queue, loadJob{v.ctx, v.Fetch, w, svgWidth, p})
 	if v.loads < maxLoads {
 		v.loads++
 		go v.loader()
@@ -442,7 +496,7 @@ func (v *View) loader() {
 		if j.ctx.Err() != nil {
 			continue // another file is shown
 		}
-		img, err := v.loadImg(j.ctx, j.w, j.svgWidth)
+		img, err := j.load()
 		v.mu.Lock()
 		if v.imgs[j.w.Path+j.w.URL] != j.p { // Close, load or reload dropped it meanwhile
 			v.mu.Unlock()
@@ -465,16 +519,16 @@ func (v *View) loader() {
 	}
 }
 
-// loadImg loads the image at w, a local one through Fetch when set.
-func (v *View) loadImg(ctx context.Context, w Where, svgWidth int) (image.Image, error) {
-	if v.Fetch == nil || w.URL != "" {
-		return loadImage(ctx, w, svgWidth)
+// load loads j's image, a local one through fetch when set.
+func (j loadJob) load() (image.Image, error) {
+	if j.fetch == nil || j.w.URL != "" {
+		return loadImage(j.ctx, j.w, j.svgWidth)
 	}
-	b, err := v.Fetch(ctx, w.Path)
+	b, err := j.fetch(j.ctx, j.w.Path)
 	if err != nil {
 		return nil, err
 	}
-	return Decode(b, svgWidth)
+	return Decode(b, j.svgWidth)
 }
 
 // hold makes room for n more bytes of images, dropping images of files
@@ -542,6 +596,9 @@ func (v *View) Keys(gtx gl.Context) {
 			key.Filter{Focus: tag, Name: "G", Optional: key.ModShift},
 			key.Filter{Focus: tag, Name: key.NameDeleteBackward, Optional: key.ModShift})
 	}
+	if v.sv.src != nil && !v.box.on {
+		filters = append(filters, srcKeys(&v.tag)...)
+	}
 	line := gtx.Dp(40)
 	page := max(v.viewH-gtx.Dp(48), line)
 	slash := false
@@ -563,6 +620,9 @@ func (v *View) Keys(gtx gl.Context) {
 		}
 		e, ok := ev.(key.Event)
 		if !ok || e.State != key.Press {
+			continue
+		}
+		if v.srcKey(gtx, e) {
 			continue
 		}
 		switch e.Name {
@@ -685,6 +745,10 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}
+	for v.srcBtn.Clicked(gtx) {
+		v.fetch(entry{path: v.path, source: !v.source}, "")
+		v.focus = true
+	}
 	for v.editBtn.Clicked(gtx) {
 		if v.OpenURL != nil {
 			v.OpenURL(FileURL(v.path))
@@ -724,18 +788,32 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 		gtx.Execute(op.InvalidateCmd{At: v.copiedAt.Add(copiedFor)})
 	}
 	right -= button(&v.copyBtn, right, icon(copyIcon), true)
+	if v.OpenFile != nil && IsMarkdown(v.path) {
+		other := "code"
+		if v.source {
+			other = "book-open"
+		}
+		right -= button(&v.srcBtn, right, icon(other), true)
+	}
 	right -= button(&v.findBtn, right, icon("search"), true) + gtx.Dp(theme.SpaceS)
 	x := r.Min.X + pad
-	x += button(&v.tocBtn, x, func(gtx gl.Context, c color.NRGBA, size int) {
-		sidebar.IconPath(gtx, "M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13", size, c)
-	}, false)
+	if !v.source {
+		x += button(&v.tocBtn, x, func(gtx gl.Context, c color.NRGBA, size int) {
+			sidebar.IconPath(gtx, "M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13", size, c)
+		}, false)
+	}
 	if len(v.history) > 0 || len(v.forward) > 0 {
 		x += button(&v.backBtn, x, icon("chevron-left"), false)
 		x += button(&v.fwdBtn, x, icon("chevron-right"), false)
 	}
 	x += gtx.Dp(theme.SpaceXS)
 	maxX := right
-	name, dir := filepath.Base(v.path), tildeDir(filepath.Dir(v.path))
+	name, dir := filepath.Base(v.path), v.fileDir()
+	if v.Host == "" {
+		dir = tildeDir(dir)
+	} else {
+		dir += " on " + v.Host
+	}
 	x += label(gtx, th, image.Pt(x, r.Min.Y), r.Dy(), maxX-x, semibold(th.UIFont), th.Sp(theme.Large), th.Fg, name) + gtx.Dp(theme.SpaceS)
 	if v.note != "" && v.note != v.noteShown {
 		v.noteShown, v.noteAt = v.note, gtx.Now
@@ -749,6 +827,13 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 	} else {
 		label(gtx, th, image.Pt(x, r.Min.Y), r.Dy(), maxX-x, th.UIFont, th.Sp(theme.Body), th.TextQuiet, dir)
 	}
+}
+
+func (v *View) fileDir() string {
+	if v.Fetch != nil {
+		return path.Dir(v.path)
+	}
+	return filepath.Dir(v.path)
 }
 
 // tildeDir is dir with the home folder as ~.
@@ -807,7 +892,7 @@ func (v *View) Body(gtx gl.Context, th *theme.Theme) {
 
 func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	v.mu.Lock()
-	doc, gen, imgGen, loading, failed := v.doc, v.gen, v.imgGen, v.loading, v.failed
+	doc, src, gen, imgGen, loading, failed, loadAt := v.doc, v.src, v.gen, v.imgGen, v.loading, v.failed, v.loadAt
 	v.mu.Unlock()
 	if v.docGen != gen || v.d.Picture == nil {
 		if v.foldPath == v.path {
@@ -830,6 +915,10 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	if loading || failed != "" {
 		// why: the scroll stays as Back set it until the file comes.
 		s := "Loading " + filepath.Base(v.path) + "…"
+		if wait := loadHint - time.Since(loadAt); loading && wait > 0 {
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(wait)})
+			s = ""
+		}
 		if failed != "" {
 			s = "Cannot open " + filepath.Base(v.path) + ": " + failed
 		}
@@ -838,6 +927,13 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 		t := op.Offset(image.Pt(x0, area.Min.Y+top)).Push(gtx.Ops)
 		widget.Label{}.Layout(lg, th.Shaper, th.UIFont, v.d.size(th), s, colorCall(gtx, th.TextQuiet))
 		t.Pop()
+		return
+	}
+	if v.sv.src != src || v.sv.gen != gen {
+		v.sv.reset(src, gen)
+	}
+	if src != nil {
+		v.sourceBody(gtx, th, area)
 		return
 	}
 	if m := (measure{col, gen, imgGen, v.d.shape, th}); m != v.measured || len(v.heights) != len(doc) {
@@ -866,7 +962,7 @@ func (v *View) body(gtx gl.Context, th *theme.Theme, area image.Rectangle) {
 	}
 	jumpTo, jumpLine := -1, 0
 	if v.find.on {
-		v.find.update(doc, gen)
+		v.find.update(gen, func(q string) []hit { return findAll(doc, q) })
 	}
 	v.find.marks(&v.d)
 	if v.find.on && v.find.jump && len(v.find.hits) > 0 {
@@ -1029,19 +1125,23 @@ func (v *View) follow(link string) {
 		v.anchor, v.moved = frag, true
 		return
 	}
-	dir := filepath.Dir(v.path)
 	home := v.Fetch == nil
-	if p, frag, ok := linkPath(link, dir, home); ok {
-		v.navigate(p, frag)
-		return
-	}
-	if !strings.Contains(link, ":") {
-		p, _, _ := strings.Cut(link, "#")
-		if !home {
-			v.note = filepath.Base(p) + " is on the computer; only markdown files open here"
+	if p, ok := FileLink(link); ok {
+		p = p.From(v.fileDir(), home)
+		switch {
+		case IsMarkdown(p.Path) && (v.OpenFile == nil || !home && !p.Source()):
+			v.OpenAt(Place{Path: p.Path, Frag: p.Frag}, true)
 			return
+		case v.OpenFile != nil:
+			v.OpenFile(p)
+			return
+		case strings.HasPrefix(strings.ToLower(link), "file:"):
+		case !home:
+			v.note = filepath.Base(p.Path) + " is on the computer; only markdown files open here"
+			return
+		default:
+			link = FileURL(p.Path)
 		}
-		link = FileURL(Resolve(p, dir))
 	}
 	if !openable(link) {
 		scheme, _, _ := strings.Cut(link, ":")
@@ -1060,7 +1160,7 @@ func (v *View) boxSource() string {
 		return ""
 	}
 	im := v.d.blocks[v.box.block].Imgs[v.box.n]
-	w, err := resolveImage(im.Src, filepath.Dir(v.path), v.Fetch == nil)
+	w, err := resolveImage(im.Src, v.fileDir(), v.Fetch == nil)
 	if err != nil {
 		return im.Src
 	}
@@ -1073,7 +1173,7 @@ func (v *View) boxSource() string {
 // pic is what image im shows, for a block width pixels wide, loading it
 // the first time.
 func (v *View) pic(im Img, width int) Pic {
-	where, err := resolveImage(im.Src, filepath.Dir(v.path), v.Fetch == nil)
+	where, err := resolveImage(im.Src, v.fileDir(), v.Fetch == nil)
 	if err != nil {
 		return Pic{Note: "Image not available: " + plainErr(err)}
 	}

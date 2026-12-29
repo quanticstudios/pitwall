@@ -3,6 +3,7 @@
 package mdview
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -35,7 +36,7 @@ func TestReadRefusesFIFO(t *testing.T) {
 			err := v.Open(p, "")
 			v.Close()
 			if err == nil {
-				_, err = readCapped(p, MaxImageBytes)
+				_, err = LoadImage(context.Background(), Where{Path: p}, 0)
 			}
 			done <- err
 		}()

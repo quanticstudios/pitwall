@@ -25,6 +25,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/mdview"
+	"github.com/quanticstudios/pitwall/internal/ui/syntax"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -174,58 +175,66 @@ func sp(marker string) string {
 }
 
 // pathLike is inline code that names a file: a path with a dot or a
-// slash, a :line after it or not, and no spaces.
-var pathLike = regexp.MustCompile(`^[\w.@~+-]*[/.][\w./@~+-]*\w(:\d+){0,2}$`)
+// slash, a :line or #L42-L60 after it or not, and no spaces.
+var pathLike = regexp.MustCompile(`^[\w.@~+-]*[/.][\w./@~+-]*\w(?:(?::\d+){0,2}|#L\d+(?:-L?\d+)?)$`)
+
+// hasExt is a file's name with an extension, as main.go but not ../.. or
+// origin/main.
+var hasExt = regexp.MustCompile(`\.[a-z][a-z0-9]{0,6}$`)
 
 // href is what a link to link opens: a URL as it is, a path as the file
-// under the chat's folder when it is there, else "". code says link is
-// inline code, which opens only when it is a path to a file.
+// under the chat's folder, at its line. code says link is inline code,
+// which opens only when it names a file that is there; of a chat on
+// another machine, which this one cannot look on, when it looks like one.
+// A link the agent made opens either way, so the click says what is wrong.
 func (t *Transcript) href(link string, code bool) string {
 	if code && !pathLike.MatchString(link) && !filepath.IsAbs(link) {
 		return ""
 	}
-	if strings.Contains(link, "://") || strings.HasPrefix(link, "mailto:") {
+	p, ok := mdview.FileLink(link)
+	if !ok {
+		if code || !strings.Contains(link, "://") && !strings.HasPrefix(link, "mailto:") {
+			return ""
+		}
+		return link
+	}
+	if strings.Contains(link, "://") {
 		if code {
 			return ""
 		}
 		return link
 	}
-	p, _, _ := strings.Cut(link, "#")
-	p = lineSuffix.ReplaceAllString(p, "")
-	if p == "" {
+	if t.Dir == "" && !mdview.RemoteRooted(p.Path) && !filepath.IsAbs(p.Path) {
 		return ""
 	}
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		home, err := os.UserHomeDir()
-		if err != nil {
+	p = p.From(t.Dir, !t.Remote)
+	if t.Remote {
+		if code && p.Lines.From == 0 && (!hasExt.MatchString(p.Path) || !strings.Contains(link, "/") && syntax.FromPath(p.Path) == "") {
 			return ""
 		}
-		p = filepath.Join(home, rest)
+		return p.URL()
 	}
-	if !filepath.IsAbs(p) {
-		if t.Dir == "" {
-			return ""
-		}
-		p = filepath.Join(t.Dir, p)
+	if code && !t.isFile(p.Path) {
+		return ""
 	}
-	key := t.Dir + "\x00" + p
-	if got, ok := t.hrefs[key]; ok {
-		return got
-	}
-	res := ""
-	if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-		res = mdview.FileURL(p)
-	}
-	if t.hrefs == nil {
-		t.hrefs = map[string]string{}
-	} else if len(t.hrefs) >= 4096 {
-		clear(t.hrefs)
-	}
-	t.hrefs[key] = res
-	return res
+	return p.URL()
 }
 
-var lineSuffix = regexp.MustCompile(`(:\d+)+$`)
+// isFile reports whether path p is a file on this machine, looked up
+// once.
+func (t *Transcript) isFile(p string) bool {
+	if got, ok := t.files[p]; ok {
+		return got
+	}
+	fi, err := os.Stat(p)
+	if t.files == nil {
+		t.files = map[string]bool{}
+	} else if len(t.files) >= 4096 {
+		clear(t.files)
+	}
+	t.files[p] = err == nil && fi.Mode().IsRegular()
+	return t.files[p]
+}
 
 // tokenLink is one file path inside a span: runes [lo, hi) of it, and
 // what a click opens.
@@ -251,7 +260,7 @@ func tokenLinks(t string, code bool, href func(link string, code bool) string) [
 		w := strings.TrimRight(t[start:end], ".,;:!?)]}\"'")
 		w = strings.TrimLeft(w, "([{\"'")
 		lead := strings.Index(t[start:end], w)
-		if w != "" && (code || filepath.IsAbs(w) || strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~/")) {
+		if w != "" && (code || mdview.RemoteRooted(w) || filepath.IsAbs(w)) {
 			if h := href(w, true); h != "" {
 				lo := endRunes - utf8.RuneCountInString(t[start:end]) + utf8.RuneCountInString(t[start:start+lead])
 				out = append(out, tokenLink{lo, lo + utf8.RuneCountInString(w), h})

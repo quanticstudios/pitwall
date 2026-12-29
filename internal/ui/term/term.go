@@ -422,7 +422,7 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 			switch {
 			case v.hover.osc:
 				v.links = oscLinks(v.links[:0], cells)
-			case y >= v.hover.at.Y && y <= v.hover.last:
+			case v.hover.spansRow(y):
 				v.links = v.lineLinks(v.links[:0], g, y)
 			default:
 				v.links = v.links[:0]
@@ -431,6 +431,9 @@ func (v *View) drawRows(ops *op.Ops, g *vt.Grid, n, h int) {
 				if v.hovered(l) {
 					v.hovLinks = append(v.hovLinks, l)
 				}
+			}
+			if v.hover.path && v.hover.spansRow(y) {
+				v.hovLinks = append(v.hovLinks, v.hover.onRow(y, g.Cols))
 			}
 		}
 		cur := v.finds(g, y)
@@ -566,6 +569,9 @@ func (v *View) prepare(j *rowJob, g *vt.Grid, s0, s1, y, cur int) {
 	j.st = v.resolveStyles(j.st[:0], j.cells, s0, s1)
 	if v.Links {
 		v.links = v.lineLinks(v.links[:0], g, y)
+		if v.hoverOn && v.hover.path && v.hover.spansRow(y) {
+			v.links = append(v.links, v.hover.onRow(y, g.Cols))
+		}
 		for _, l := range v.links {
 			hot := v.hovered(l)
 			for x := l.x0; x < min(l.x1, len(j.st)); x++ {

@@ -7,10 +7,7 @@ import (
 	"image"
 	"image/color"
 	"io"
-	"net/url"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -149,6 +146,7 @@ func (t *Transcript) readSide() {
 		root := t.Dir
 		s.md.Fetch = func(_ context.Context, p string) ([]byte, error) { return readInside(root, p) }
 		s.md.OpenURL = t.openTarget
+		s.md.OpenFile = func(p mdview.Place) { t.openTarget(p.URL()) }
 		s.md.Invalidate = t.Invalidate
 		_ = s.md.Open(pv.path, "")
 	}
@@ -171,40 +169,6 @@ func readInside(root, p string) ([]byte, error) {
 		return nil, errors.New("over 5 MiB")
 	}
 	return b, err
-}
-
-// localFile is target as a file under Dir for the File view: a path,
-// relative to Dir or absolute, or a file URL; "" for a URL, a folder,
-// what is not there, and a file outside Dir, which Open still opens.
-func (t *Transcript) localFile(target string) string {
-	p := target
-	if strings.HasPrefix(target, "file://") {
-		u, err := url.Parse(target)
-		if err != nil {
-			return ""
-		}
-		p = u.Path
-		if runtime.GOOS == "windows" && len(p) > 2 && p[0] == '/' && p[2] == ':' {
-			p = p[1:] // file:///C:/x.go
-		}
-		p = filepath.FromSlash(p)
-	} else if strings.Contains(target, "://") || strings.HasPrefix(target, "mailto:") {
-		return ""
-	}
-	abs := p
-	if !filepath.IsAbs(abs) {
-		if t.Dir == "" {
-			return ""
-		}
-		abs = filepath.Join(t.Dir, abs)
-	}
-	if fi, err := os.Stat(abs); err != nil || !fi.Mode().IsRegular() {
-		return ""
-	}
-	if _, err := insideRoot(t.Dir, abs); err != nil {
-		return ""
-	}
-	return abs
 }
 
 // sideWidth is the panel's width in a chat full wide, 0 while it is shut.
@@ -639,7 +603,7 @@ func (t *Transcript) fileView(gtx layout.Context, d *cdraw, size image.Point) {
 	th := d.th
 	s := &t.side
 	if s.pv == nil {
-		d.sideNote(gtx, "file", "Click a file's path in the chat to read it here")
+		d.sideNote(gtx, "file", "Click a file's name in Changes to read it here")
 		return
 	}
 	pv := s.pv
@@ -787,11 +751,10 @@ func (t *Transcript) linesView(gtx layout.Context, d *cdraw, size image.Point) {
 	}
 }
 
-// openOutside opens p as the chat's links did before the panel: in the
-// editor or the desktop's app.
+// openOutside opens p in the editor or the desktop's app.
 func (t *Transcript) openOutside(p string) {
-	if t.Open != nil && p != "" {
-		t.Open(p)
+	if t.OpenOutside != nil && p != "" {
+		t.OpenOutside(p)
 	}
 }
 

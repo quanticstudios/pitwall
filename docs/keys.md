@@ -588,3 +588,10 @@ Ctrl+C (Cmd+C in mac) copies the selection. Ctrl+F (Cmd+F in mac) or /
 opens the find bar; Enter goes to the next match, Shift+Enter to the one
 before. Escape closes the lightbox, the outline or the find bar, whichever is
 open, and then the reader.
+
+The [file viewer](usage.md#file-viewer), which a click on a file in a chat or
+a Ctrl+click on a path in a pane opens, has the same keys. Left and Right
+scroll a line wider than the window, and Ctrl+A (Cmd+A in mac) selects the
+whole file. Tab reaches the header's buttons: find, copy the path, open the
+file in its app, and for markdown switch between the drawn file and its
+source.

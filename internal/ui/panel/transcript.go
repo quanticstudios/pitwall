@@ -40,6 +40,9 @@ type Transcript struct {
 	// Dir is the chat's folder: tool rows and requests show the paths
 	// under it relative to it.
 	Dir string
+	// Remote is a chat on another machine: its files are not on this one's
+	// disk.
+	Remote bool
 	// Copy puts text on the clipboard: the window's clipboard path. Nil
 	// writes it directly.
 	Copy func(gtx layout.Context, text string)
@@ -57,6 +60,9 @@ type Transcript struct {
 	// path under Dir, or a tool row's, a URL or a file's absolute path. Nil
 	// leaves links inert.
 	Open func(link string)
+	// OpenOutside opens a file's absolute path in the editor or the
+	// desktop's app, for the File view's button.
+	OpenOutside func(path string)
 	// Run, when set, takes the command of a shell code block's Run: it
 	// types it where the user presses Enter to run it, never runs it.
 	Run func(cmd string)
@@ -140,9 +146,9 @@ type Transcript struct {
 	wakeAt     time.Time
 	epoch      time.Time
 	now        time.Time
-	hrefs      map[string]string // memoized os.Stat -> FileURL (or "") by abs path
-	monoFor    *theme.Theme      // theme monoScale was measured for
-	monoScale  float32           // inline code scale matching UI x-height
+	files      map[string]bool // whether a path is a file here, by absolute path
+	monoFor    *theme.Theme    // theme monoScale was measured for
+	monoScale  float32         // inline code scale matching UI x-height
 
 	open   map[string]bool // folds the user opened or closed, by id
 	fold   []int           // the items of the fold buildRows lays out
@@ -2027,6 +2033,9 @@ func rowGap(rows []trow, i int) unit.Dp {
 	}
 	return gapInTurn
 }
+
+// Position returns the transcript's current scroll position.
+func (t *Transcript) Position() layout.Position { return t.list.Position }
 
 // ToEnd scrolls to the newest row and follows it again, as sending does.
 func (t *Transcript) ToEnd() {

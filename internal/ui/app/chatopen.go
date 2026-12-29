@@ -1,37 +1,61 @@
 package app
 
 import (
+	"cmp"
+	"errors"
+	"image"
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/model"
-	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 )
 
-// openChatTarget opens a link a chat's transcript clicked: a URL, a file
-// URL from a reply included, as openLink does; a tool row's file path the
-// way a pane's path hint opens one, in the open_path popup when it is
-// set, else with the desktop opener.
+// openChatTarget opens a link a chat's transcript clicked: a file, from a
+// reply or a tool row, in the open_path popup when it is set, else over
+// the chat; a URL as openLink does.
 func (u *ui) openChatTarget(st *model.State, chat, dir, target string) {
-	if strings.Contains(target, "://") {
+	if mdview.RemoteRooted(target) {
+		target = mdview.FileURL(target) // a tool row's: a % or # is the name's own
+	}
+	p, ok := mdview.FileLink(target)
+	if !ok {
 		u.openChatLink(st, chat, target)
 		return
 	}
-	if c := findChat(st, chat); len(u.cfg.OpenPath) > 0 && c != nil && u.link().Level >= proto.PopupPathLevel {
-		u.send(proto.OpenPopup{WorkspaceID: c.WorkspaceID, Cmd: u.cfg.OpenPath, Dir: dir, Path: target})
+	ws := chatOwner(st, chat)
+	if !u.filePopup(ws, dir, p.Path) {
+		u.openFile(ws, dir, p, image.Rectangle{}, false)
+	}
+}
+
+// chatOwner is the tab chat is in: a managed chat's, or a pane's shown as
+// one.
+func chatOwner(st *model.State, chat string) string {
+	if c := findChat(st, chat); c != nil {
+		return c.WorkspaceID
+	}
+	if pn := findPane(st, chat); pn != nil {
+		return pn.WorkspaceID
+	}
+	return ""
+}
+
+// openOutside opens the file at path p of a chat in the open_path popup
+// when it is set, else in the desktop's app.
+func (u *ui) openOutside(st *model.State, chat, dir, p string) {
+	ws := chatOwner(st, chat)
+	if u.filePopup(ws, dir, p) {
 		return
 	}
-	if curHost() != "" || !filepath.IsAbs(target) {
-		log.Printf("chat: %s is not on this machine", target)
-		return
+	err := errors.New("it is not on this machine")
+	if cmp.Or(u.hostOf(ws), Host) == "" && filepath.IsAbs(p) {
+		if _, err = os.Stat(p); err == nil {
+			err = hintOpen(fileURL(p))
+		}
 	}
-	if _, err := os.Stat(target); err != nil {
-		log.Printf("chat: open %s: %v", target, err)
-		return
-	}
-	if err := hintOpen(fileURL(target)); err != nil {
-		log.Printf("chat: open %s: %v", target, err)
+	if err != nil {
+		log.Printf("chat: open %s: %v", p, err)
 	}
 }
