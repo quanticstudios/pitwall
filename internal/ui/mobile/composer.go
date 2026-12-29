@@ -159,6 +159,9 @@ func answerable(t remote.Tab) bool {
 // oldest first, or why the last message was not sent, or a message that
 // was not sent, which waits for the box to empty.
 func queueLine(t remote.Tab, ps []*phone.Pending, notSent string) (bold, rest string, bad bool) {
+	if notSent == phone.ErrUnconfirmed.Error() {
+		return "Delivery unknown.", "Check the tab before trying again.", true
+	}
 	if notSent != "" {
 		return "Not sent:", notSent, true
 	}

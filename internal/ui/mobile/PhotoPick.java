@@ -9,6 +9,10 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.ContentInfo;
@@ -18,6 +22,8 @@ import android.view.inputmethod.InputContentInfo;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 
 // A Fragment receives the picker result without changing GioActivity.
 @SuppressWarnings("deprecation")
@@ -27,8 +33,14 @@ public final class PhotoPick {
 
     // openURL hands url to the app that views it, a browser for a web page; false when there is none.
     public static boolean openURL(final View view, final String url) {
-        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-        i.addCategory(Intent.CATEGORY_BROWSABLE);
+        Intent i;
+        if ("tailscale:".equals(url)) {
+            i = view.getContext().getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
+            if (i == null) return false;
+        } else {
+            i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addCategory(Intent.CATEGORY_BROWSABLE);
+        }
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             view.getContext().startActivity(i);
@@ -36,6 +48,47 @@ public final class PhotoPick {
         } catch (ActivityNotFoundException | SecurityException e) {
             return false;
         }
+    }
+
+    static native void onNetwork(boolean connected, boolean vpn);
+    private static ConnectivityManager manager;
+    private static Network active;
+    private static Set<Network> routes;
+
+    // The default network can stay a VPN while Wi-Fi changes underneath it.
+    private static void watchNetwork(Context context) {
+        if (manager != null) return;
+        manager = context.getSystemService(ConnectivityManager.class);
+        manager.registerDefaultNetworkCallback(new Changes());
+        manager.registerNetworkCallback(new NetworkRequest.Builder()
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), new Changes());
+        reportNetwork();
+    }
+
+    private static final class Changes extends ConnectivityManager.NetworkCallback {
+        @Override public void onAvailable(Network n) { reportNetwork(); }
+        @Override public void onLost(Network n) { reportNetwork(); }
+    }
+
+    private static synchronized void reportNetwork() {
+        Network current = manager.getActiveNetwork();
+        Set<Network> next = new HashSet<>();
+        boolean vpn = false;
+        for (Network n : manager.getAllNetworks()) {
+            NetworkCapabilities caps = manager.getNetworkCapabilities(n);
+            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                vpn = true;
+                next.add(n);
+            }
+        }
+        if (vpn) {
+            for (Network n : manager.getAllNetworks()) next.add(n);
+        }
+        if (java.util.Objects.equals(active, current) && next.equals(routes)) return;
+        active = current;
+        routes = next;
+        onNetwork(current != null, vpn);
     }
 
     static native void onImage(byte[] data, String type, int error);
@@ -56,6 +109,7 @@ public final class PhotoPick {
         view.post(new Runnable() { public void run() {
             Activity activity = (Activity) view.getContext();
             if (mode == 2) {
+                watchNetwork(activity.getApplicationContext());
                 if (Build.VERSION.SDK_INT >= 31) view.setOnReceiveContentListener(new String[]{"image/*"}, new Insert());
             } else if (mode == 1) {
                 ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);

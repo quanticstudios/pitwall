@@ -459,6 +459,33 @@ change, keeps the pairing until you revoke it there with **Revoke** in
 Settings, Phone, or `pitwall remote revoke`. Back folds an open machine
 before it leaves the screen.
 
+### If the app loses its connection
+
+The Android app keeps the last tab list on screen. After two seconds offline,
+a banner explains the problem. Check the phone's network first. For a
+Tailscale address, **Open Tailscale** appears when Android sees no VPN.
+If the computer is unreachable, check that it is awake and connected.
+If pitwall does not answer, check the phone page on the computer.
+
+For a direct HTTPS connection, the app saves the last IP address with the
+pairing. It tries the name first. If DNS fails or takes over a second, the
+app tries the saved IP with the same certificate name or pin. A successful
+lookup can replace the saved address. Plain HTTP and proxies skip this
+fallback.
+
+The app checks a quiet connection after six seconds and allows three seconds
+for a reply. It pauses checks and retries in the background. When you return,
+it checks the open stream. A network change starts a fresh connection
+without waiting for the next retry.
+
+If you see **Delivery unknown**, check the tab before sending again. The
+computer may have received your message, answer or key. The app keeps the
+draft and does not repeat the action.
+
+Tap the machine in **Machines**, then **Copy connection log** to copy its
+last 32 connection changes since the app opened or the pairing list changed.
+The log includes local times and reasons. It leaves out tokens and messages.
+
 ### Use
 
 **Tabs** and **Agents** open on a large title with round icon buttons in the

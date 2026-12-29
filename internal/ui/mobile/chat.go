@@ -72,6 +72,7 @@ type chatEnv struct {
 	Tab      remote.Tab // the open tab as the latest list shows it
 	Open     bool       // the tab is in that list
 	Online   bool
+	Quiet    bool
 	Offline  string // the offline line's text
 	Retry    func() // reconnects now; nil hides Retry
 	// Foreground says the app has the screen: only then does the open
@@ -317,7 +318,7 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 	total := gtx.Constraints.Max.Y
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {
-			if env.Online {
+			if env.Online || env.Quiet {
 				return D{}
 			}
 			return offlineLine(gtx, th, env.Offline, &c.retry, env.Retry != nil)
@@ -446,6 +447,9 @@ func offlineLine(gtx C, th *theme.Theme, text string, retry *widget.Clickable, c
 			layout.Rigid(func(gtx C) D {
 				if !canRetry {
 					return D{}
+				}
+				if text == tailscaleOff {
+					return linkButton(gtx, th, retry, "Open Tailscale")
 				}
 				return linkButton(gtx, th, retry, "Retry")
 			}),

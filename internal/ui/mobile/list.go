@@ -161,7 +161,7 @@ func (a *App) listLayout(gtx C) {
 	}
 	shown := a.shown()
 	if l.retry.Clicked(gtx) && shown != nil {
-		shown.conn.Retry()
+		a.retry(shown)
 	}
 	searchOn := l.feed && a.triage.searching || !l.feed && !l.usage && l.searching
 	if l.menu != "" || searchOn {
@@ -678,17 +678,7 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 				return d
 			})
 		})
-		if ln != nil && !ln.online && !ln.resuming(gtx.Now) {
-			for _, rw := range secRows {
-				r := rw
-				rows = append(rows, func(gtx C) D {
-					defer paint.PushOpacity(gtx.Ops, 0.55).Pop()
-					return r(gtx)
-				})
-			}
-		} else {
-			rows = append(rows, secRows...)
-		}
+		rows = append(rows, secRows...)
 	}
 
 	if !matchedAny && query != "" {
@@ -834,7 +824,7 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 		return D{}
 	}
 	b := l.tabBtn(w.ID)
-	// why: an offline machine's row is dimmed, and an answer to it could only fail.
+	// Cached tabs stay readable. Answers need a fresh tab list.
 	online := a.links[m.ID] != nil && a.links[m.ID].online
 	canAnswer := online && !t.Exited && t.Answer && t.State == string(model.StatePendingApproval)
 	canRestart := !canAnswer && a.restartable(w.ID)
@@ -1249,7 +1239,7 @@ func (a *App) offlineLine(gtx C) D {
 		return D{}
 	}
 	if l.resuming(gtx.Now) {
-		gtx.Execute(op.InvalidateCmd{At: l.resumed.Add(resumeGrace)})
+		gtx.Execute(op.InvalidateCmd{At: l.since.Add(resumeGrace)})
 		return D{}
 	}
 	th := a.th
@@ -1299,7 +1289,7 @@ func (a *App) offlineLine(gtx C) D {
 					)
 				})
 			}),
-			layout.Rigid(func(gtx C) D { return realTextButton(gtx, th, &a.list.retry, "Retry") }),
+			layout.Rigid(func(gtx C) D { return realTextButton(gtx, th, &a.list.retry, l.retryLabel()) }),
 		)
 	})
 	paint.FillShape(gtx.Ops, theme.Mix(th.Bg, th.Red, 0.3), clip.Rect{Min: image.Pt(0, d.Size.Y-1), Max: d.Size}.Op())
