@@ -57,7 +57,8 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	if err != nil {
 		return err
 	}
-	if r, ok := m.(handoffRequest); !ok || r.Version != handoffVersion {
+	req, ok := m.(handoffRequest)
+	if !ok || req.Version != handoffVersion {
 		return fmt.Errorf("handoff request %#v, want version %d", m, handoffVersion)
 	}
 	if unit, user := supervised(); unit != "" {
@@ -104,7 +105,11 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 		err = fault("old:freeze")
 	}
 	if err == nil {
-		err = f.send(uc, conn, d.o.StateLock, d.fleetJournal.seq, d.fleetJournal.close)
+		var lock *os.File
+		if req.StateLock {
+			lock = d.o.StateLock
+		}
+		err = f.send(uc, conn, lock, d.fleetJournal.seq, d.fleetJournal.close)
 	}
 	if err != nil {
 		d.fleetJournal.openWriter()
@@ -413,7 +418,7 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 	if err := conn.Send(proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "handoff"}); err != nil {
 		return nil, nil, err
 	}
-	if err := conn.Send(handoffRequest{Version: handoffVersion}); err != nil {
+	if err := conn.Send(handoffRequest{Version: handoffVersion, StateLock: o.OnTakeover != nil}); err != nil {
 		return nil, nil, err
 	}
 	uc.SetReadDeadline(time.Now().Add(handoffTimeout))

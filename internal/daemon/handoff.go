@@ -39,7 +39,10 @@ func fault(step string) error {
 
 // The handoff's messages, after Hello{Kind: "handoff"}.
 type (
-	handoffRequest struct{ Version int }
+	handoffRequest struct {
+		Version   int
+		StateLock bool
+	}
 	// handoffBundle is followed by Panes handoffPanes, then FDs
 	// descriptors: the listener, then each running pane's PTY master in
 	// order, then the optional state lock.

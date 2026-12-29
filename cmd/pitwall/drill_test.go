@@ -114,9 +114,8 @@ func TestUpdateDrill(t *testing.T) {
 	}
 }
 
-// TestReleaseHandoff runs the last release's own pitwall update, and this
-// checkout's pitwall-core update, against a daemon of that release, the way
-// users will update to this checkout. The handoff CI job sets
+// TestReleaseHandoff checks updates in both directions between this
+// checkout and the last release. The handoff CI job sets
 // PITWALL_BASELINE to the release's Linux binary and fails on a skip.
 func TestReleaseHandoff(t *testing.T) {
 	base := os.Getenv("PITWALL_BASELINE")
@@ -154,6 +153,19 @@ func TestReleaseHandoff(t *testing.T) {
 	t.Run("core-update", func(t *testing.T) {
 		t.Parallel()
 		drill(t, drillRun{daemon: base, updater: coreOld, release: core, tag: "v99.0.0", flavor: "pitwall-core"})
+	})
+	t.Run("downgrade", func(t *testing.T) {
+		t.Parallel()
+		out, err := exec.Command(base, "--version").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag, isCore := strings.CutSuffix(strings.TrimPrefix(strings.TrimSpace(string(out)), "pitwall "), " (core)")
+		daemon := desktop
+		if isCore {
+			daemon = core
+		}
+		drill(t, drillRun{daemon: daemon, release: base, tag: tag, flavor: filepath.Base(daemon), version: true})
 	})
 }
 
@@ -483,7 +495,10 @@ exec ` + r.release + " \"$@\"\n"
 		owner, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		return owner > 1 && owner != old.Process.Pid
 	})
-	checkStateOwner(t, upd, d, owner)
+	// The baseline release may predate the state folder lock.
+	if r.release != os.Getenv("PITWALL_BASELINE") {
+		checkStateOwner(t, upd, d, owner)
+	}
 
 	if r.refuse {
 		for _, want := range []string{"could not take over (drill: the release refuses)", "The daemon restarted."} {

@@ -79,7 +79,7 @@ says it is ready, so exactly one daemon ever reads the PTYs.
 | Item | How |
 | --- | --- |
 | PTY master, one per running pane | fd over `SCM_RIGHTS` |
-| state folder lock | final fd over `SCM_RIGHTS` when `handoffBundle.StateLock` is set |
+| state folder lock | the receiver requests the lock with `handoffRequest.StateLock`. The sender sets `handoffBundle.StateLock` when it sends the lock as the final fd over `SCM_RIGHTS` |
 | listening socket | fd over `SCM_RIGHTS` |
 | pane id, PID, size | `handoffPane` |
 | screen, scrollback, modes, parser state | `vt.Save` snapshot; kitty graphics images are not kept, so they vanish from the panes |
@@ -94,7 +94,10 @@ message refuses the handoff. The sender reads each fd through `SyscallConn`:
 `File.Fd` would switch the file description, shared with the old daemon's
 own copy, to blocking mode.
 
-Both daemons hold the same lock on `daemon.lock` until one exits.
+A receiver such as v0.6.11 does not request the lock. The sender omits
+the descriptor and holds `daemon.lock` until it exits.
+
+When the lock transfers, both daemons hold `daemon.lock` until one exits.
 The receiver checks that the descriptor belongs to its state folder
 before opening logs or restoring panes. When the sender has no state
 lock, as in v0.6.11, the receiver takes the lock itself.
