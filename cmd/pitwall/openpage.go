@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,13 +35,13 @@ func writeLauncher(dir, exe string) (string, error) {
 	if strings.ContainsAny(path, " \t\n:%'\"\\$`*?[]{}()<>|&;#~!") {
 		return "", fmt.Errorf("the path %q cannot go in BROWSER", path)
 	}
-	js, err := json.Marshal(exe)
-	if err != nil {
-		return "", err
+	// A JavaScript line break would end the // comment around the shell command.
+	if strings.ContainsAny(exe, "\r\n\u2028\u2029") {
+		return "", errors.New("the executable path contains a line break")
 	}
 	script := "#!/bin/sh\n" +
-		`":" //; exec '` + strings.ReplaceAll(exe, "'", `'\''`) + `' open-page "$@"` + "\n" +
-		`import("node:child_process").then((c) => process.exit(c.spawnSync(` + string(js) + `, ["open-page", ...process.argv.slice(-1)], { stdio: "inherit" }).status ?? 1));` + "\n"
+		`":" //; exec ` + shellQuote(exe) + ` open-page "$@"` + "\n" +
+		`import("node:child_process").then((c) => process.exit(c.spawnSync("/bin/sh", [process.argv[1], ...process.argv.slice(-1)], { stdio: "inherit" }).status ?? 1));` + "\n"
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}

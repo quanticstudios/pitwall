@@ -182,6 +182,31 @@ func TestLauncherUnderNode(t *testing.T) {
 	}
 }
 
+func TestLauncherExecutablePath(t *testing.T) {
+	dir := launcherDir(t)
+	exe := filepath.Join(dir, "it's \"pitwall\"\\bin")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\nexit 7\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher, err := writeLauncher(dir, exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"sh", "node"} {
+		if _, err := exec.LookPath(tool); tool == "node" && err != nil {
+			continue
+		}
+		if code, out := runTool(t, tool, launcher, somePage); code != 7 || out != "open-page\n"+somePage+"\n" {
+			t.Errorf("%s: exit %d, output %q", tool, code, out)
+		}
+	}
+	for _, sep := range []string{"\n", "\r", "\u2028", "\u2029"} {
+		if got, err := writeLauncher(dir, exe+sep+"next"); got != "" || err == nil {
+			t.Errorf("accepted line break %q in executable path", sep)
+		}
+	}
+}
+
 // A launcher in a folder that tools would split BROWSER at is not used.
 func TestLauncherPath(t *testing.T) {
 	for _, name := range []string{"a b", "a:b", "a%sb", "a'b", "a$b"} {
