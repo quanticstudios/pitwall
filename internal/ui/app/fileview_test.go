@@ -125,7 +125,7 @@ func TestFileOverChat(t *testing.T) {
 		t.Fatalf("the chat did not scroll, or side panel %v", tr.FilesOpen())
 	}
 
-	tr.Open("file://" + filepath.ToSlash(dir) + "/composer.go#L14-L16")
+	tr.Open(mdview.FileURL(filepath.Join(dir, "composer.go")) + "#L14-L16")
 	settleFile(t, u, gl.Context{Ops: new(op.Ops)})
 	frame()
 	if !u.reader.On() || u.reader.Path() != filepath.Join(dir, "composer.go") {

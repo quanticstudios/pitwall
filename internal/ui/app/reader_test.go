@@ -40,10 +40,12 @@ func TestOpenReader(t *testing.T) {
 		t.Error("a web link opened in the reader")
 	}
 	Host = "box"
+	st.Panes[0].Cwd = "/repo"
 	if !openNow(t, u, gtx, &st, "p", "README.md", r) || u.reader.On() || !strings.Contains(u.notice, "on box") {
 		t.Errorf("a backend that reads no files: reader %v, notice %q", u.reader.On(), u.notice)
 	}
 	Host = ""
+	st.Panes[0].Cwd = dir
 	u.boardOn = true
 	if !openNow(t, u, gtx, &st, "p", "./README.md:4", r) || !u.reader.On() || u.reader.Path() != filepath.Join(dir, "README.md") || u.readerWS != "w" || u.boardOn {
 		t.Errorf("local: reader %v at %q, tab %q, board %v", u.reader.On(), u.reader.Path(), u.readerWS, u.boardOn)
@@ -126,17 +128,17 @@ func TestReaderUsesPaneHost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Here\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	there := &hostFiles{paneHosts: paneHosts{NewFakeBackend()}, files: map[string]string{filepath.ToSlash(dir) + "/README.md": "# There\n"}}
+	there := &hostFiles{paneHosts: paneHosts{NewFakeBackend()}, files: map[string]string{"/repo/README.md": "# There\n"}}
 	u := &ui{b: there}
 	u.nav.workspace, u.nav.peek = "w", "far"
-	st := model.State{Panes: []model.Pane{{ID: "p", WorkspaceID: "w", Cwd: dir}, {ID: "far", WorkspaceID: "x", Cwd: dir}}}
+	st := model.State{Panes: []model.Pane{{ID: "p", WorkspaceID: "w", Cwd: dir}, {ID: "far", WorkspaceID: "x", Cwd: "/repo"}}}
 	var ops op.Ops
 	gtx := gl.Context{Ops: &ops}
 	r := image.Rect(0, 0, 100, 100)
 	if !openNow(t, u, gtx, &st, "far", "README.md", r) || !u.reader.On() || u.reader.Host != "box" {
 		t.Errorf("remote pane: reader %v on %q, notice %q", u.reader.On(), u.reader.Host, u.notice)
 	}
-	if got := there.asked(); len(got) != 1 || got[0] != "far:"+filepath.ToSlash(dir)+"/README.md" {
+	if got := there.asked(); len(got) != 1 || got[0] != "far:/repo/README.md" {
 		t.Errorf("box was asked for %q", got)
 	}
 	defer u.reader.Close()
