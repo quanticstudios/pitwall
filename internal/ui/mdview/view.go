@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -807,7 +808,7 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 	}
 	x += gtx.Dp(theme.SpaceXS)
 	maxX := right
-	name, dir := filepath.Base(v.path), filepath.Dir(v.path)
+	name, dir := filepath.Base(v.path), v.fileDir()
 	if v.Host == "" {
 		dir = tildeDir(dir)
 	} else {
@@ -826,6 +827,13 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 	} else {
 		label(gtx, th, image.Pt(x, r.Min.Y), r.Dy(), maxX-x, th.UIFont, th.Sp(theme.Body), th.TextQuiet, dir)
 	}
+}
+
+func (v *View) fileDir() string {
+	if v.Fetch != nil {
+		return path.Dir(v.path)
+	}
+	return filepath.Dir(v.path)
 }
 
 // tildeDir is dir with the home folder as ~.
@@ -1119,7 +1127,7 @@ func (v *View) follow(link string) {
 	}
 	home := v.Fetch == nil
 	if p, ok := FileLink(link); ok {
-		p = p.From(filepath.Dir(v.path), home)
+		p = p.From(v.fileDir(), home)
 		switch {
 		case IsMarkdown(p.Path) && (v.OpenFile == nil || !home && !p.Source()):
 			v.OpenAt(Place{Path: p.Path, Frag: p.Frag}, true)
@@ -1152,7 +1160,7 @@ func (v *View) boxSource() string {
 		return ""
 	}
 	im := v.d.blocks[v.box.block].Imgs[v.box.n]
-	w, err := resolveImage(im.Src, filepath.Dir(v.path), v.Fetch == nil)
+	w, err := resolveImage(im.Src, v.fileDir(), v.Fetch == nil)
 	if err != nil {
 		return im.Src
 	}
@@ -1165,7 +1173,7 @@ func (v *View) boxSource() string {
 // pic is what image im shows, for a block width pixels wide, loading it
 // the first time.
 func (v *View) pic(im Img, width int) Pic {
-	where, err := resolveImage(im.Src, filepath.Dir(v.path), v.Fetch == nil)
+	where, err := resolveImage(im.Src, v.fileDir(), v.Fetch == nil)
 	if err != nil {
 		return Pic{Note: "Image not available: " + plainErr(err)}
 	}

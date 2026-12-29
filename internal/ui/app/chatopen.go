@@ -6,7 +6,6 @@ import (
 	"image"
 	"log"
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -17,7 +16,7 @@ import (
 // reply or a tool row, in the open_path popup when it is set, else over
 // the chat; a URL as openLink does.
 func (u *ui) openChatTarget(st *model.State, chat, dir, target string) {
-	if path.IsAbs(target) || filepath.IsAbs(target) {
+	if mdview.RemoteRooted(target) {
 		target = mdview.FileURL(target) // a tool row's: a % or # is the name's own
 	}
 	p, ok := mdview.FileLink(target)

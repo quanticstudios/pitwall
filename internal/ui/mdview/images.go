@@ -52,6 +52,9 @@ func resolveImage(src, dir string, home bool) (Where, error) {
 		case "http", "https":
 			return Where{URL: src}, nil
 		case "file":
+			if !home {
+				return Where{Path: resolve(fileURLPath(u.Path), dir, false)}, nil
+			}
 			return Where{Path: filepath.FromSlash(u.Path)}, nil
 		}
 		return Where{}, fmt.Errorf("%s: images are not read", u.Scheme)
@@ -73,8 +76,11 @@ func resolve(p, dir string, home bool) string {
 	if !home {
 		// why: the path is the computer's to read, so it keeps slashes
 		// whichever system draws the reader.
-		if !path.IsAbs(p) && !strings.HasPrefix(p, "~/") && p != "~" {
-			p = path.Join(filepath.ToSlash(dir), p)
+		if !RemoteRooted(p) && p != "~" {
+			p = path.Join(driveSlashes(dir), p)
+		}
+		if driveRoot.MatchString(p) {
+			return p[:2] + path.Clean(driveSlashes(p)[2:])
 		}
 		return path.Clean(p)
 	}

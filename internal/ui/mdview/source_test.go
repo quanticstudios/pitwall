@@ -7,7 +7,6 @@ import (
 	"image"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -53,9 +52,6 @@ func TestFileLink(t *testing.T) {
 		if got, ok := FileLink(c.link); got != c.want || ok != c.ok {
 			t.Errorf("FileLink(%q) = %+v %v, want %+v %v", c.link, got, ok, c.want, c.ok)
 		}
-	}
-	if runtime.GOOS == "windows" {
-		return
 	}
 	for _, p := range []Place{
 		{Path: "/srv/my notes#1.go", Lines: Lines{4, 9}},
@@ -413,4 +409,20 @@ func BenchmarkSource(b *testing.B) {
 			s.find("e")
 		}
 	})
+}
+
+func TestRemoteFilePaths(t *testing.T) {
+	for _, c := range []struct{ dir, link, want string }{
+		{"/srv/app", "src/main.go", "/srv/app/src/main.go"},
+		{"/srv/app", "file:///etc/my%20notes.md", "/etc/my notes.md"},
+		{"/srv/app", "~/notes.md", "~/notes.md"},
+		{`C:\repo\src`, "../main.go", "C:/repo/main.go"},
+		{"/srv/app", `D:\src\main.go`, "D:/src/main.go"},
+		{"/srv/app", "file:///D:/src/main.go", "D:/src/main.go"},
+	} {
+		p, ok := FileLink(c.link)
+		if got := p.From(c.dir, false).Path; !ok || got != c.want || !RemoteRooted(got) {
+			t.Errorf("%q from %q = %q, want %q", c.link, c.dir, got, c.want)
+		}
+	}
 }

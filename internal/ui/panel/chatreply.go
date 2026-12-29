@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -205,7 +204,7 @@ func (t *Transcript) href(link string, code bool) string {
 		}
 		return link
 	}
-	if t.Dir == "" && !path.IsAbs(p.Path) && !filepath.IsAbs(p.Path) && !strings.HasPrefix(p.Path, "~/") {
+	if t.Dir == "" && !mdview.RemoteRooted(p.Path) && !filepath.IsAbs(p.Path) {
 		return ""
 	}
 	p = p.From(t.Dir, !t.Remote)
@@ -261,7 +260,7 @@ func tokenLinks(t string, code bool, href func(link string, code bool) string) [
 		w := strings.TrimRight(t[start:end], ".,;:!?)]}\"'")
 		w = strings.TrimLeft(w, "([{\"'")
 		lead := strings.Index(t[start:end], w)
-		if w != "" && (code || filepath.IsAbs(w) || strings.HasPrefix(w, "/") || strings.HasPrefix(w, "~/")) {
+		if w != "" && (code || mdview.RemoteRooted(w) || filepath.IsAbs(w)) {
 			if h := href(w, true); h != "" {
 				lo := endRunes - utf8.RuneCountInString(t[start:end]) + utf8.RuneCountInString(t[start:start+lead])
 				out = append(out, tokenLink{lo, lo + utf8.RuneCountInString(w), h})

@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -18,6 +17,28 @@ func IsMarkdown(path string) bool {
 		return true
 	}
 	return false
+}
+
+var driveRoot = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+// RemoteRooted accepts paths the daemon can resolve without a pane directory.
+func RemoteRooted(p string) bool {
+	return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/") || driveRoot.MatchString(p)
+}
+
+func driveSlashes(p string) string {
+	if driveRoot.MatchString(p) {
+		return strings.ReplaceAll(p, `\`, "/")
+	}
+	return p
+}
+
+// File URLs put a slash before a drive or the remote home marker.
+func fileURLPath(p string) string {
+	if strings.HasPrefix(p, "/") && (driveRoot.MatchString(p[1:]) || strings.HasPrefix(p, "/~/")) {
+		return p[1:]
+	}
+	return p
 }
 
 var lineSuffix = regexp.MustCompile(`(:\d+)+$`)
@@ -101,12 +122,7 @@ func FileLink(link string) (p Place, ok bool) {
 			return Place{}, false
 		}
 		path, frag = u.Path, u.Fragment
-		if runtime.GOOS == "windows" && len(path) > 2 && path[0] == '/' && path[2] == ':' {
-			path = path[1:] // file:///C:/x.md
-		}
-		if strings.HasPrefix(path, "/~/") {
-			path = path[1:] // Place.URL of a path below another machine's home
-		}
+		path = fileURLPath(path)
 	} else {
 		// why: a folder may have a # in its name, a fragment has no slash.
 		if i := strings.LastIndexByte(path, '#'); i >= 0 && !strings.Contains(path[i:], "/") {
@@ -130,9 +146,6 @@ func FileLink(link string) (p Place, ok bool) {
 	}
 	if l := &p.Lines; l.To < l.From {
 		l.To = l.From
-	}
-	if isURL {
-		path = filepath.Clean(filepath.FromSlash(path))
 	}
 	p.Path, p.Frag = path, frag
 	return p, true
@@ -171,7 +184,7 @@ func openable(link string) bool {
 
 // FileURL is the file URL of absolute path p.
 func FileURL(p string) string {
-	p = filepath.ToSlash(p)
+	p = driveSlashes(p)
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
 	}

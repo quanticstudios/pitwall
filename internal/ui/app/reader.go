@@ -7,9 +7,7 @@ import (
 	"image"
 	"io/fs"
 	"log"
-	"path"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 
 	gl "gioui.org/layout"
@@ -63,8 +61,6 @@ func (u *ui) filePopup(ws, dir, path string) bool {
 	return u.send(proto.OpenPopup{WorkspaceID: ws, Cmd: u.cfg.OpenPath, Dir: dir, Path: path})
 }
 
-func remoteRooted(p string) bool { return path.IsAbs(p) || strings.HasPrefix(p, "~/") }
-
 // openFile opens p, read from dir on the machine that owns id, in the
 // reader. A file here is read off the window's goroutine first, as one
 // that is not text opens in the desktop's app instead; takeFile does the
@@ -74,9 +70,11 @@ func (u *ui) openFile(id, dir string, p mdview.Place, r image.Rectangle, keep bo
 	p = p.From(dir, host == "")
 	l := &fileLoad{ws: u.nav.workspace, id: id, host: host, place: p, keep: keep, r: r}
 	u.fileLink = l
-	rooted := filepath.IsAbs(p.Path)
+	var rooted bool
 	if host != "" {
-		rooted = remoteRooted(p.Path)
+		rooted = mdview.RemoteRooted(p.Path)
+	} else {
+		rooted = filepath.IsAbs(p.Path)
 	}
 	if !rooted {
 		l.err = errors.New("the tab's folder is unknown")
