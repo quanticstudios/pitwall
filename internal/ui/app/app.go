@@ -419,9 +419,11 @@ type ui struct {
 	seeSent       map[string]time.Time // pane: the UpdatedAt its last SeePane was for
 	focusSent     string               // the pane the last SeePane named, "" for none
 	contentOrigin image.Point
-	clipSeq       uint64          // the last OSC 52 write put on the clipboard (State.Clipboard.Seq)
-	clipAsk       clipAsk         // another host's write waiting for the clipboard dialog
-	rings         map[string]ring // pane: its attention ring, see attentionRing
+	clipSeq       uint64               // the last OSC 52 write put on the clipboard (State.Clipboard.Seq)
+	clipAsk       clipAsk              // another host's write waiting for the clipboard dialog
+	page          pageAsk              // another host's page waiting for an answer
+	pageAt        map[string]time.Time // host: when it last opened a page or got an answer
+	rings         map[string]ring      // pane: its attention ring, see attentionRing
 
 	settings           settings.Page // shown in place of the panes
 	settingsWS         string        // the tab it was opened over; leaving it closes the page
@@ -1190,6 +1192,9 @@ func (u *ui) layout(gtx gl.Context) {
 	u.drawPeek(gtx, &st)
 	u.layoutPicker(gtx, &st)
 	u.layoutModal(gtx, &st)
+	if u.hostPages(&st, gtx.Now) { // after the dialog, which may just have closed on one
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	u.tickReview(gtx, &st)
 	u.drawSessions(gtx, &st)
 	u.drawPalette(gtx, &st)

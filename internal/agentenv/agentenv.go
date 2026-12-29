@@ -5,6 +5,7 @@ package agentenv
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -39,9 +40,27 @@ func Clean(env []string) []string {
 	})
 }
 
-// Unset removes the markers from this process's environment, so every
-// child it starts from then on goes without them.
+// Launcher is the file name of the command pitwall gives panes as BROWSER.
+const Launcher = "pitwall-browser.js"
+
+// Opening is set for the opener that command runs, so that the command
+// refuses to run again under it.
+const Opening = "PITWALL_OPENING_PAGE"
+
+// UnsetBrowser removes pitwall's own BROWSER from this process's
+// environment, which has it when it was started from a pane, and keeps one
+// the user set.
+func UnsetBrowser() {
+	if filepath.Base(os.Getenv("BROWSER")) == Launcher {
+		os.Unsetenv("BROWSER")
+	}
+	os.Unsetenv(Opening)
+}
+
+// Unset removes the markers and pitwall's own BROWSER from this process's
+// environment, so every child it starts from then on goes without them.
 func Unset() {
+	UnsetBrowser()
 	for _, kv := range os.Environ() {
 		if name, _, _ := strings.Cut(kv, "="); Marker(name) {
 			os.Unsetenv(name)

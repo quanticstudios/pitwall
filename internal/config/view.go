@@ -42,6 +42,7 @@ func Effective(path string) (cfg map[string]any, problems, notes []Problem) {
 		{"popups", func() { c.Popups = s.Popups }},
 		{"hosts", func() { c.Hosts = s.Hosts }},
 		{"host_clipboard", func() { c.HostClipboard = s.HostClipboard }},
+		{"host_pages", func() { c.HostPages = s.HostPages }},
 		{"profiles", func() { c.Profiles = s.Profiles }},
 		{"stats.exclude", func() { c.Stats.Exclude = s.Stats.Exclude }},
 		{"council.seats", func() { c.Council.Seats = s.Council.Seats }},

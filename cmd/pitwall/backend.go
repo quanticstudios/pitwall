@@ -56,6 +56,7 @@ type backend struct {
 	wsImgs    map[wsImageKey]*wsImgState          // per workspace image key, in-flight state and buffered reply
 	pastes    map[string]proto.PasteImageResult   // per pane, a PasteImage reply not yet taken
 	sends     map[string]proto.SendResult         // per pane, a SendResult not yet taken
+	pages     []app.HostPage                      // pages the host asks for or takes back, not yet taken by the window
 	imgs      images                              // the images frames place
 	moves     []proto.FocusDir                    // not yet taken by the window
 	ssID      uint64                              // the last Skillshare's ID
@@ -159,6 +160,7 @@ var (
 	_ app.Avatarer        = (*backend)(nil)
 	_ app.WorkspaceImager = (*backend)(nil)
 	_ app.SendReporter    = (*backend)(nil)
+	_ app.Pager           = (*backend)(nil)
 	_ app.Snapshotter     = (*backend)(nil)
 	_ app.ChatRedrawer    = (*backend)(nil)
 )
@@ -369,6 +371,9 @@ func (b *backend) sendLoop() {
 	b.outMu.Lock()
 	conn, done, wake := b.conn, b.done, b.outWake
 	b.outMu.Unlock()
+	if b.guest || app.Host != "" {
+		b.Send(proto.PageWindow{}) // an older daemon gets none, and opens pages there
+	}
 	for {
 		select {
 		case <-done:
@@ -543,6 +548,7 @@ func (b *backend) attach(conn *proto.Conn, initial proto.StateMsg) {
 	b.conn, b.done, b.outWake, b.out, b.outErr = conn, make(chan struct{}), make(chan struct{}, 1), nil, nil
 	b.outMu.Unlock()
 	b.mu.Lock()
+	b.pages = nil // the old connection's, which its daemon gave up
 	b.state, b.hasState, b.frames, b.found = initial.State, true, map[string]proto.Frame{}, map[string]proto.SearchResult{}
 	b.all, b.chats = nil, nil
 	clear(b.chatReq) // the new connection answers none of them
@@ -744,6 +750,10 @@ func (b *backend) recvLoop() {
 			b.pastes[m.Pane] = m
 		case proto.SendResult:
 			b.sends[m.Pane] = m
+		case proto.OpenPage, proto.PageOpened:
+			if len(b.pages) < maxPages {
+				b.pages = append(b.pages, app.HostPage{Msg: m})
+			}
 		case proto.ImageResult:
 			b.imgs.put(m.Image, b.keepImages)
 			pane = m.Pane
@@ -873,6 +883,18 @@ func (b *backend) TakeSendResult(pane string) (proto.SendResult, bool) {
 	r, ok := b.sends[pane]
 	delete(b.sends, pane)
 	return r, ok
+}
+
+// maxPages bounds what a host can pile up while the window draws no frame.
+const maxPages = 64
+
+// TakePages implements app.Pager.
+func (b *backend) TakePages() []app.HostPage {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.pages
+	b.pages = nil
+	return p
 }
 
 // Favicon implements app.Iconer: dir's FaviconResult, asked for once a

@@ -93,6 +93,8 @@ type Pane interface {
 // pass fakes to NewWith.
 type Options struct {
 	DevProxy config.DevProxySettings // local dev servers; fixed until daemon restart
+	// Browser is the command panes get as BROWSER, "" for none; see browserEnv.
+	Browser string
 	// Hosts reads [[hosts]] for resolving remote ssh destinations in the dev proxy.
 	Hosts func() []config.Host
 	// DialRemote opens a TCP stream to loopback port on a remote host over ssh;
@@ -342,6 +344,8 @@ type Daemon struct {
 	views          map[string]*view                                         // scroll positions, see scroll.go
 	clients        map[*client]struct{}                                     // gui clients only
 	watchers       map[*client]struct{}                                     // watch clients: StateMsg and PaneExited, no frames
+	pages          map[string]pageAsk                                       // page id: who asked for it and the window that answers, see page.go
+	useSeq         uint64                                                   // the last client.used
 	formOwner      map[string]*client                                       // form id: the connection of its pitwall form, see forms.go
 	formCallbacks  map[string]func(context.Context, proto.FormAnswer) error // daemon-owned forms, see forms.go
 	stageAdvancing map[string]bool                                          // workspace id: stage hand-off in flight, see fleet_stages.go
@@ -989,9 +993,11 @@ type client struct {
 	// gets at the live screen, from View.Live. Both guarded by Daemon.mu.
 	view   map[string]bool
 	live   map[string]bool
-	level  int  // the client's Hello.Level
-	diffs  bool // the GUI takes FrameRows
-	moves  bool // the GUI takes FocusDir
+	pages  bool   // a GUI on another machine that takes OpenPage, from PageWindow; guarded by Daemon.mu
+	used   uint64 // orders the GUIs by when each was last focused or typed into; guarded by Daemon.mu
+	level  int    // the client's Hello.Level
+	diffs  bool   // the GUI takes FrameRows
+	moves  bool   // the GUI takes FocusDir
 	wake   chan struct{}
 	mu     sync.Mutex
 	state  bool
@@ -1162,6 +1168,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 
 	c := &client{conn: conn, nc: nc, level: hello.Level, wake: make(chan struct{}, 1), frames: map[string]proto.Frame{}}
 	defer d.dropForms(c)
+	defer d.dropPages(c)
 	cid := newID()[:6]
 	// errs keeps an input flood into a pane that stopped reading from
 	// logging a line per message.
@@ -1209,6 +1216,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		var reqs []connectReq
 		d.mu.Lock()
 		d.clients[c] = struct{}{}
+		d.use(c)
 		if hello.Level >= proto.Since(proto.View{}) {
 			c.view = map[string]bool{}
 		}
@@ -1513,6 +1521,20 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			}
 			continue
 		}
+		if _, ok := m.(proto.PageWindow); ok {
+			d.mu.Lock()
+			c.pages = hello.Kind == "gui"
+			d.mu.Unlock()
+			continue
+		}
+		if p, ok := m.(proto.OpenPage); ok {
+			d.openPage(c, p)
+			continue
+		}
+		if p, ok := m.(proto.PageOpened); ok {
+			d.pageOpened(c, p)
+			continue
+		}
 		if w, ok := m.(proto.MonitorWatch); ok {
 			if hello.Kind == "gui" && hello.Level >= proto.MonitorLevel {
 				d.watchMonitor(ctx, c, w.WorkspaceID, w.Interval)
@@ -1529,6 +1551,9 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			d.mu.Lock()
 			was := c.focus
 			c.focus = see.Pane
+			if see.Pane != "" {
+				d.use(c)
+			}
 			d.awayLooks(was)
 			d.awayLooks(see.Pane)
 			d.mu.Unlock()
@@ -1598,6 +1623,9 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			}
 		}
 		if in, ok := m.(proto.Input); ok && herr == nil {
+			d.mu.Lock()
+			d.use(c)
+			d.mu.Unlock()
 			d.noteUserKey(in.Pane, in.Data) // why: here, not in handle, which the daemon's own typing calls
 		}
 		if took := time.Since(start); took > slowHandler {
@@ -3243,7 +3271,7 @@ func (d *Daemon) startVT(id string, cmd []string, cwd string, ports model.PortBl
 			log.Printf("pane %s: %s", id, note)
 		}
 	}
-	p, err := d.o.StartPane(pane.Config{ID: id, Cmd: cmd, Cwd: cwd, Env: append(portVars, env...), Cols: size[0], Rows: size[1], NewVT: d.paneVT(id, ports, newVT)})
+	p, err := d.o.StartPane(pane.Config{ID: id, Cmd: cmd, Cwd: cwd, Env: slices.Concat(d.browserEnv(), portVars, env), Cols: size[0], Rows: size[1], NewVT: d.paneVT(id, ports, newVT)})
 	if err != nil {
 		return err
 	}
@@ -3265,6 +3293,16 @@ func (d *Daemon) startVT(id string, cmd []string, cwd string, ports model.PortBl
 	log.Printf("pane %s: started %q, provider %q, %dx%d", id, program, provider, size[0], size[1])
 	d.run(id, p, size, nil)
 	return nil
+}
+
+// browserEnv is BROWSER for a new pane: Options.Browser, which opens a page
+// on the machine whose window shows the pane. A BROWSER the user set for the
+// daemon stays, an empty one too, and a preset's comes later and wins.
+func (d *Daemon) browserEnv() []string {
+	if _, set := os.LookupEnv("BROWSER"); set || d.o.Browser == "" {
+		return nil
+	}
+	return []string{"BROWSER=" + d.o.Browser}
 }
 
 // paneVT is newVT with pane id's notifications and, for a pane in a tab

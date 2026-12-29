@@ -419,7 +419,9 @@ const Version = 18
 // Level 159 added model.StageStep.Hold (ENG-4044): why a stage's DONE did
 // not hand off. An older peer drops it and still shows the tab as needing the
 // user, from its Activity.ReportStatus.
-const Level = 159
+//
+// Level 162 added PageWindow, OpenPage and PageOpened (OpenPageLevel).
+const Level = 162
 
 // LocalLevel added local-only workers. An older daemon would drop the flag
 // and tell the worker to push, so clients refuse to send it one.
@@ -788,6 +790,8 @@ const ProfileLevel = 35
 // knows. A client sends msg only to a daemon at that Level or above.
 func Since(msg any) int {
 	switch m := msg.(type) {
+	case PageWindow, OpenPage, PageOpened:
+		return OpenPageLevel
 	case LoadMsg:
 		return LoadMsgLevel
 	case WorkspaceImage, WorkspaceImageResult:
@@ -1920,6 +1924,7 @@ var Messages = []any{
 	CouncilStart{}, CouncilStop{}, CouncilSend{},
 	WorkspaceImage{}, WorkspaceImageResult{},
 	MergeWhenGreen{},
+	PageWindow{}, OpenPage{}, PageOpened{},
 }
 
 // Chats (docs/managed-sessions.md, "Socket messages and CLI"). The daemon
