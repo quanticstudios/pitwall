@@ -12,6 +12,26 @@ mise exec -- go test -race ./...
 Before every push, run `sh scripts/preflight.sh`, CI's cheap checks in one
 command; see [CONTRIBUTING.md](../CONTRIBUTING.md#preflight).
 
+## Run an isolated daemon
+
+Changing only `XDG_RUNTIME_DIR` gives the daemon a different socket.
+It still reads the same saved tabs and can resume your agents twice on
+versions that lack a state lock. Build first, then run in a subshell.
+
+```sh
+(
+  dir=$(mktemp -d) || exit 1
+  export HOME="$dir" XDG_STATE_HOME="$dir" XDG_CONFIG_HOME="$dir"
+  export XDG_DATA_HOME="$dir" XDG_CACHE_HOME="$dir" XDG_RUNTIME_DIR="$dir"
+  unset PITWALL_SOCKET PITWALL_PANE PITWALL_ATTACH
+  echo "Check $dir/pitwall/daemon.log"
+  ./pitwall daemon
+)
+```
+
+Check the log in the temporary folder. Stop the daemon with Ctrl+C
+before removing that folder.
+
 ## pitwall-core
 
 pitwall-core is `cmd/pitwall` built with the `nogui` tag: the daemon and

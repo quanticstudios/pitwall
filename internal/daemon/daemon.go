@@ -92,6 +92,11 @@ type Pane interface {
 // Options are the daemon's collaborators. New wires the real packages; tests
 // pass fakes to NewWith.
 type Options struct {
+	// The command owns StateLock. OnTakeover receives it (nil for older
+	// daemons) before opening any state files and supplies the real options.
+	StateLock  *os.File
+	OnTakeover func(*os.File) (Options, error)
+
 	DevProxy config.DevProxySettings // local dev servers; fixed until daemon restart
 	// Browser is the command panes get as BROWSER, "" for none; see browserEnv.
 	Browser string

@@ -215,10 +215,7 @@ func dialOrStart(session string, restart bool) (*proto.Conn, proto.StateMsg, err
 	} else {
 		// The user chose Restart, whose text says programs in panes stop.
 		log.Printf("handoff: %q; restarting the daemon", hErr)
-		if stopErr := stopIncompatibleDaemon(path); stopErr != nil {
-			return nil, proto.StateMsg{}, fmt.Errorf("daemon handshake failed: %v; %w", err, stopErr)
-		}
-		nc, err = startDaemon(path)
+		nc, err = replaceDaemon(path, "")
 	}
 	if err != nil {
 		return nil, proto.StateMsg{}, err

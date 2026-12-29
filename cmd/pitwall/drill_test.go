@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -113,9 +114,8 @@ func TestUpdateDrill(t *testing.T) {
 	}
 }
 
-// TestReleaseHandoff runs the last release's own pitwall update, and this
-// checkout's pitwall-core update, against a daemon of that release, the way
-// users will update to this checkout. The handoff CI job sets
+// TestReleaseHandoff checks updates in both directions between this
+// checkout and the last release. The handoff CI job sets
 // PITWALL_BASELINE to the release's Linux binary and fails on a skip.
 func TestReleaseHandoff(t *testing.T) {
 	base := os.Getenv("PITWALL_BASELINE")
@@ -153,6 +153,19 @@ func TestReleaseHandoff(t *testing.T) {
 	t.Run("core-update", func(t *testing.T) {
 		t.Parallel()
 		drill(t, drillRun{daemon: base, updater: coreOld, release: core, tag: "v99.0.0", flavor: "pitwall-core"})
+	})
+	t.Run("downgrade", func(t *testing.T) {
+		t.Parallel()
+		out, err := exec.Command(base, "--version").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag, isCore := strings.CutSuffix(strings.TrimPrefix(strings.TrimSpace(string(out)), "pitwall "), " (core)")
+		daemon := desktop
+		if isCore {
+			daemon = core
+		}
+		drill(t, drillRun{daemon: daemon, release: base, tag: tag, flavor: filepath.Base(daemon), version: true})
 	})
 }
 
@@ -237,6 +250,7 @@ func drill(t *testing.T, r drillRun) {
 	d := &drillDir{dir: dir, sock: filepath.Join(run, "pitwall", "pitwall.sock"), env: os.Environ()}
 	for k, v := range map[string]string{
 		"HOME": filepath.Join(dir, "home"), "XDG_STATE_HOME": filepath.Join(dir, "state"),
+		"XDG_DATA_HOME": filepath.Join(dir, "data"), "PITWALL_ATTACH": "",
 		"XDG_CONFIG_HOME": filepath.Join(dir, "config"), "XDG_CACHE_HOME": filepath.Join(dir, "cache"),
 		"CLAUDE_CONFIG_DIR": filepath.Join(dir, "claude"), "CODEX_HOME": filepath.Join(dir, "codex"),
 		"PI_CODING_AGENT_DIR": filepath.Join(dir, "pi"), "OPENCODE_CONFIG_DIR": filepath.Join(dir, "opencode"),
@@ -250,7 +264,16 @@ func drill(t *testing.T, r drillRun) {
 		refusal = "handoff request" // preinstalled candidate has another handoffVersion
 	} else if r.refuse {
 		release = filepath.Join(dir, "refusing")
-		script := "#!/bin/sh\nif [ \"$2\" = --handoff ]; then printf 'drill: the release refuses' >&3; exit 1; fi\nexec " + r.release + " \"$@\"\n"
+		script := `#!/bin/sh
+if [ "$2" = --handoff ]; then printf 'drill: the release refuses' >&3; exit 1; fi
+if [ "$1" = daemon ] && [ "$XDG_RUNTIME_DIR" = "$DRILL_RUN" ]; then
+  echo ready > "$DRILL_RUN/restarting"
+  while [ ! -f "$DRILL_RUN/continue" ]; do sleep 0.02; done
+fi
+exec ` + r.release + " \"$@\"\n"
+		if r.restart {
+			d.env = append(d.env, "DRILL_RUN="+run)
+		}
 		if err := os.WriteFile(release, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -360,7 +383,20 @@ func drill(t *testing.T, r drillRun) {
 	}
 	cmd := exec.Command(upd, args...)
 	cmd.Env = d.env
-	out, err := cmd.CombinedOutput()
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if r.restart {
+		func() {
+			defer os.WriteFile(filepath.Join(run, "continue"), nil, 0600)
+			until(t, "restart between daemons", func() bool { _, err := os.Stat(filepath.Join(run, "restarting")); return err == nil })
+			checkStateOwner(t, r.release, d, cmd.Process.Pid)
+		}()
+	}
+	err = cmd.Wait()
+	out := output.Bytes()
 	kept := r.refuse && !r.restart // the update keeps the old daemon and fails
 	if (err != nil) != kept {
 		t.Fatalf("pitwall %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -452,6 +488,17 @@ func drill(t *testing.T, r drillRun) {
 		m, err := drillDoctor(d.sock)
 		return err == nil && m.Build == r.tag
 	})
+
+	var owner int
+	until(t, "replacement daemon pid", func() bool {
+		b, _ := os.ReadFile(d.sock + ".lock")
+		owner, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		return owner > 1 && owner != old.Process.Pid
+	})
+	// The baseline release may predate the state folder lock.
+	if r.release != os.Getenv("PITWALL_BASELINE") {
+		checkStateOwner(t, upd, d, owner)
+	}
 
 	if r.refuse {
 		for _, want := range []string{"could not take over (drill: the release refuses)", "The daemon restarted."} {
@@ -705,5 +752,55 @@ func until(t *testing.T, what string, ok func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
+	}
+}
+
+// A different runtime directory gives a second daemon its own socket.
+func checkStateOwner(t *testing.T, bin string, d *drillDir, pid int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	second := exec.CommandContext(ctx, bin, "daemon")
+	second.Env = append(d.env, "XDG_RUNTIME_DIR="+filepath.Join(filepath.Dir(filepath.Dir(d.sock)), "other"))
+	out, err := second.CombinedOutput()
+	if err == nil || ctx.Err() != nil {
+		t.Fatalf("second daemon did not refuse startup: %v, %s", err, out)
+	}
+	for _, want := range []string{filepath.Join(d.dir, "state", "pitwall"), strconv.Itoa(pid), d.sock} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("refusal %q missing %q", out, want)
+		}
+	}
+}
+
+func TestDaemonStateLock(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "pwlock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	bin := filepath.Join(dir, "pitwall-core")
+	buildPitwall(t, bin, "v0.0.1", true)
+	d := &drillDir{dir: dir, sock: filepath.Join(dir, "pitwall", "pitwall.sock"), env: []string{
+		"HOME=" + dir, "XDG_STATE_HOME=" + filepath.Join(dir, "state"),
+		"XDG_DATA_HOME=" + dir, "XDG_CONFIG_HOME=" + dir, "XDG_CACHE_HOME=" + dir,
+		"XDG_RUNTIME_DIR=" + dir, "PATH=" + os.Getenv("PATH"), "PITWALL_TEST_OFFLINE=1",
+	}}
+	for range 2 {
+		first := exec.CommandContext(t.Context(), bin, "daemon")
+		first.Env = d.env
+		first.Stderr = os.Stderr
+		if err := first.Start(); err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			defer first.Wait()
+			defer first.Process.Kill()
+			until(t, "daemon to serve", func() bool { _, err := drillDoctor(d.sock); return err == nil })
+			if _, err := os.Stat(filepath.Join(dir, "state", "pitwall", "daemon.log")); err != nil {
+				t.Fatal(err)
+			}
+			checkStateOwner(t, bin, d, first.Process.Pid)
+		}()
 	}
 }

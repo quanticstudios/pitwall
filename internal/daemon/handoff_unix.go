@@ -57,7 +57,8 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	if err != nil {
 		return err
 	}
-	if r, ok := m.(handoffRequest); !ok || r.Version != handoffVersion {
+	req, ok := m.(handoffRequest)
+	if !ok || req.Version != handoffVersion {
 		return fmt.Errorf("handoff request %#v, want version %d", m, handoffVersion)
 	}
 	if unit, user := supervised(); unit != "" {
@@ -104,7 +105,11 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 		err = fault("old:freeze")
 	}
 	if err == nil {
-		err = f.send(uc, conn, d.fleetJournal.seq, d.fleetJournal.close)
+		var lock *os.File
+		if req.StateLock {
+			lock = d.o.StateLock
+		}
+		err = f.send(uc, conn, lock, d.fleetJournal.seq, d.fleetJournal.close)
 	}
 	if err != nil {
 		d.fleetJournal.openWriter()
@@ -251,8 +256,13 @@ func (f *frozen) thaw() {
 }
 
 // send runs the handoff from the old side's send step to Started.
-func (f *frozen) send(uc *net.UnixConn, conn *proto.Conn, fleetSeq uint64, flush func()) error {
-	b := handoffBundle{Version: handoffVersion, State: f.state, Panes: len(f.out), FDs: len(f.files), FleetSeq: fleetSeq}
+func (f *frozen) send(uc *net.UnixConn, conn *proto.Conn, lock *os.File, fleetSeq uint64, flush func()) error {
+	files := f.files
+	if lock != nil {
+		// Keep our descriptor through Started, including on rollback.
+		files = append(files, lock)
+	}
+	b := handoffBundle{StateLock: lock != nil, Version: handoffVersion, State: f.state, Panes: len(f.out), FDs: len(files), FleetSeq: fleetSeq}
 	if err := conn.Send(b); err != nil {
 		return err
 	}
@@ -261,7 +271,7 @@ func (f *frozen) send(uc *net.UnixConn, conn *proto.Conn, fleetSeq uint64, flush
 			return err
 		}
 	}
-	err := sendFDs(uc, f.files)
+	err := sendFDs(uc, files)
 	for _, file := range f.files {
 		file.Close()
 	}
@@ -408,7 +418,7 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 	if err := conn.Send(proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "handoff"}); err != nil {
 		return nil, nil, err
 	}
-	if err := conn.Send(handoffRequest{Version: handoffVersion}); err != nil {
+	if err := conn.Send(handoffRequest{Version: handoffVersion, StateLock: o.OnTakeover != nil}); err != nil {
 		return nil, nil, err
 	}
 	uc.SetReadDeadline(time.Now().Add(handoffTimeout))
@@ -445,10 +455,6 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 	if err != nil {
 		return nil, nil, err
 	}
-	d := fromState(o, b.State)
-	d.loadHistory()
-	d.recheckTrust() // as NewWith does: the old daemon's Trust may be stale (B2)
-	d.openClones()
 	var ln *net.UnixListener
 	var in []arrival
 	release := func() {
@@ -469,6 +475,26 @@ func takeover(uc *net.UnixConn, conn *proto.Conn, o Options) (*Daemon, *net.Unix
 			ln.Close()
 		}
 	}
+	var lock *os.File
+	if b.StateLock {
+		if len(files) < 2 || o.OnTakeover == nil {
+			release()
+			return nil, nil, errors.New("cannot accept daemon state lock")
+		}
+		lock = files[len(files)-1]
+		files = files[:len(files)-1]
+	}
+	if o.OnTakeover != nil {
+		o, err = o.OnTakeover(lock)
+		if err != nil {
+			release()
+			return nil, nil, err
+		}
+	}
+	d := fromState(o, b.State)
+	d.loadHistory()
+	d.recheckTrust() // as NewWith does: the old daemon's Trust may be stale (B2)
+	d.openClones()
 	ln, in, err = d.prepare(b, panes, files)
 	if err == nil {
 		err = fault("new:receive")
