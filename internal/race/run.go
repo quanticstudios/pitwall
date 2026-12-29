@@ -31,7 +31,7 @@ func Run(ctx context.Context, dir, check string, limit time.Duration) (float64, 
 			score = &n
 		}
 	}}
-	err := Exec(ctx, dir, check, limit, stdout)
+	err := Exec(ctx, dir, check, nil, limit, stdout)
 	stdout.end()
 	switch {
 	case err != nil:
@@ -42,12 +42,13 @@ func Run(ctx context.Context, dir, check string, limit time.Duration) (float64, 
 	return *score, nil
 }
 
-// Exec is Run without the score: stdout gets what check prints.
-func Exec(ctx context.Context, dir, check string, limit time.Duration, stdout io.Writer) error {
+// Exec is Run without the score: stdout gets what check prints. vars are
+// NAME=value pairs that replace those of pitwall's own environment.
+func Exec(ctx context.Context, dir, check string, vars []string, limit time.Duration, stdout io.Writer) error {
 	timed, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(timed, "sh", "-c", check)
-	cmd.Dir, cmd.Env = dir, gitenv.Clean(os.Environ())
+	cmd.Dir, cmd.Env = dir, append(gitenv.Clean(os.Environ()), vars...)
 	nowindow.Set(cmd)
 	childproc.Bound(cmd)
 	var said string // the last line on stderr
@@ -57,15 +58,25 @@ func Exec(ctx context.Context, dir, check string, limit time.Duration, stdout io
 	if err != nil {
 		return err
 	}
-	err = cmd.Wait()
-	childproc.StopRest(cmd) // or it would run beside the next measurement
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	select {
+	case err = <-ended:
+	case <-timed.Done():
+		// why: once sh has exited, the context no longer stops what it left
+		// running, and Wait still reads that output.
+		childproc.StopRest(cmd)
+		err = <-ended
+	}
+	late := timed.Err() != nil // before StopRest, which takes time of its own
+	childproc.StopRest(cmd)    // or it would run beside the next measurement
 	release()
 	stderr.end()
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
-	case err != nil && timed.Err() != nil:
+	case late:
 		return fmt.Errorf("timed out after %s", limit)
 	case errors.As(err, &exit):
 		msg := fmt.Sprintf("exit %d", exit.ExitCode())

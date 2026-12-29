@@ -137,12 +137,18 @@ func (d *Daemon) automationCmd(a config.Automation, event, branch, payload, chec
 	if r.settings.GuardSecrets {
 		vars = guard.WithSecrets(vars)
 	}
-	for _, hook := range r.settings.Automations {
+	return cmd, append(vars, d.noHookSecrets()...), nil
+}
+
+// noHookSecrets blanks every webhook's secret in the environment of what an
+// automation runs.
+func (d *Daemon) noHookSecrets() (vars []string) {
+	for _, hook := range d.automations.settings.Automations {
 		if hook.SecretEnv != "" {
 			vars = append(vars, hook.SecretEnv+"=")
 		}
 	}
-	return cmd, vars, nil
+	return vars
 }
 
 // automationLimited reports whether a cools down or has all its workers.

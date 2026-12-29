@@ -470,8 +470,9 @@ worktree or a tab.
 - The daemon log notes a failed check once an hour per automation.
   `pitwall automations ls` shows when the last check ran and whether it ended
   with `output`, `no output` or `failed` and the reason.
-- The check gets the daemon's environment. On Windows it needs `sh` on the
-  daemon's PATH, which Git for Windows has.
+- The check gets the daemon's environment, with the `secret_env` variable of
+  every automation blanked. On Windows it needs `sh` on the daemon's PATH,
+  which Git for Windows has.
 
 Pitwall keeps no state between checks. A check that must remember what it saw
 can write a file of its own.

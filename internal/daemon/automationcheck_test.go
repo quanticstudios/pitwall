@@ -145,6 +145,43 @@ func TestAutomationCheckTimeout(t *testing.T) {
 	}
 }
 
+// The shell is gone at once here, but not the process that prints.
+func TestAutomationCheckTimeoutWhileOutputDrains(t *testing.T) {
+	d, _ := checkDaemon(t, "(sleep 0.4; echo late) &", "event='tab_done'\ncheck_timeout='100ms'")
+	err := d.handle(t.Context(), fireReview)
+	if err == nil || !strings.Contains(err.Error(), "timed out after 100ms") || len(d.state().Panes) != 0 {
+		t.Fatalf("got %v, %d panes", err, len(d.state().Panes))
+	}
+	if got := lastCheck(t, d); !strings.Contains(got, "timed out after 100ms") {
+		t.Fatalf("recorded %q", got)
+	}
+}
+
+// A check sees no webhook's secret, its own or another automation's, and
+// still sees the rest of the daemon's environment.
+func TestAutomationCheckHidesHookSecrets(t *testing.T) {
+	d, _ := checkDaemon(t, `echo "[$TEST_OWN_KEY$TEST_OTHER_KEY] $TEST_PLAIN" >&2; exit 3`, "webhook='build'\nsecret_env='TEST_OWN_KEY'")
+	other := d.automations.settings.Automations[0]
+	other.Name, other.Webhook, other.SecretEnv, other.Enabled = "other", "other", "TEST_OTHER_KEY", false
+	d.automations.settings.Automations = append(d.automations.settings.Automations, other)
+	t.Setenv("TEST_OWN_KEY", "own-value")
+	t.Setenv("TEST_OTHER_KEY", "other-value")
+	t.Setenv("TEST_PLAIN", "plain")
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(prev)
+	err := d.handle(t.Context(), fireReview)
+	if err == nil {
+		t.Fatal("exit 3 passed")
+	}
+	for where, got := range map[string]string{"error": err.Error(), "log": buf.String(), "record": lastCheck(t, d)} {
+		if !strings.Contains(got, "exit 3: [] plain") {
+			t.Errorf("%s: %q", where, got)
+		}
+	}
+}
+
 // A webhook sender gets its answer while the check runs, and nothing else
 // can start a second one; the daemon's lock stays free.
 func TestAutomationCheckWebhook(t *testing.T) {

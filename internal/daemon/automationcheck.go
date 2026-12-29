@@ -94,7 +94,7 @@ func (d *Daemon) runCheck(ctx context.Context, a config.Automation) (string, err
 	}()
 	at := time.Now()
 	out := &checkOutput{}
-	err := race.Exec(ctx, a.Repo, a.Check, a.CheckTimeout, out)
+	err := race.Exec(ctx, a.Repo, a.Check, d.noHookSecrets(), a.CheckTimeout, out)
 	switch {
 	case ctx.Err() != nil:
 		return "", ctx.Err() // the daemon stops: the check did not end by itself
