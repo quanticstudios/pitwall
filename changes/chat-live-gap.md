@@ -1,0 +1,2 @@
+- Fixed a chat that stopped partway through a long answer until the answer was done, as after a look at the terminal or once Codex drew a table. What scrolled by unread shows as "…" until the whole answer lands.
+- A chat opened in the middle of a long answer now shows it as it is written.
