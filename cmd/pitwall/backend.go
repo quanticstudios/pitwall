@@ -421,13 +421,12 @@ func (b *backend) fail(conn *proto.Conn, err error, unsent int) {
 		b.outMu.Unlock()
 		return
 	}
+	b.mu.Lock()
 	b.outErr = err
 	unsent += len(b.out)
 	b.out = nil
 	close(b.done)
 	b.outMu.Unlock()
-	conn.Close()
-	b.mu.Lock()
 	b.link.Since, b.pingAt = time.Now(), time.Time{}
 	// Discard unread requests, but keep the withdrawal across reconnects.
 	b.pages = []app.HostPage{{}}
@@ -436,6 +435,7 @@ func (b *backend) fail(conn *proto.Conn, err error, unsent int) {
 	}
 	b.syncWaits = nil
 	b.mu.Unlock()
+	conn.Close()
 	log.Printf("daemon connection lost: %q; %d queued messages not sent", err, unsent)
 	b.setLink(app.LinkDown, "Reconnecting…")
 	if b.redial != nil {
