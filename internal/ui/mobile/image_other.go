@@ -19,3 +19,5 @@ func openURL(string) error                   { return errNoOpener }
 func installAPK(string) error                { return errors.New("installing an APK requires Android") }
 func setInstallListener(func())              {}
 func takeInstallState() (installState, bool) { return installState{}, false }
+
+func setNetworkListener(func(bool, bool)) {}

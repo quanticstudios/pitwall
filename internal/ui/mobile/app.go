@@ -66,6 +66,7 @@ type App struct {
 	fleet        *phone.Fleet // nil while no machine is paired
 	links        map[string]*link
 	drafts       map[string]*chatDraft
+	network      networkState
 	focused      bool
 	keyboardOpen bool      // soft keyboard is up (from FrameEvent.Insets.Bottom)
 	toast        string    // a short note over every screen, such as a link copied
@@ -107,27 +108,42 @@ type App struct {
 
 // link is one paired machine's stream and how it is going.
 type link struct {
-	m        phone.Machine
-	conn     *phone.Conn
-	watching string
-	online   bool
-	offline  string    // why the stream dropped; "" while online
-	retryAt  time.Time // when the stream tries again while offline
-	synced   time.Time
-	since    time.Time // when it went offline
-	resumed  time.Time // when the app came back to the foreground and reconnected
-	hello    phone.Hello
+	m          phone.Machine
+	conn       *phone.Conn
+	history    []string
+	watching   string
+	online     bool
+	offline    string    // why the stream dropped; "" while online
+	retryAt    time.Time // when the stream tries again while offline
+	synced     time.Time
+	since      time.Time // when it went offline
+	quietUntil time.Time
+
+	hello phone.Hello
 }
 
-// resumeGrace is how long after the app comes back to the foreground a
-// reconnecting machine still looks online, so a stream that comes straight
-// back never flashes Connecting.
-const resumeGrace = 2 * time.Second
+// resumeGrace hides the banner during short interruptions.
+const resumeGrace = 5 * time.Second
 
-// resuming reports whether l reconnects quietly after a resume at now.
+func (a *App) setFocused(focused bool, now time.Time) {
+	if focused != a.focused {
+		for _, l := range a.links {
+			if focused && !l.online {
+				l.quietUntil = now.Add(resumeGrace)
+			}
+			l.conn.Foreground(focused)
+		}
+	}
+	if !focused && a.focused {
+		a.leaveChat() // the screen went off or another app came up: no longer watching
+	}
+	a.focused = focused
+}
+
+// resuming reports whether l reconnects quietly.
 // Answers still wait for the stream: only the look holds.
 func (l *link) resuming(now time.Time) bool {
-	return !l.online && l.offline == "" && now.Before(l.resumed.Add(resumeGrace))
+	return !l.online && now.Before(l.quietUntil)
 }
 
 // Run runs the app in w, with its machines kept in dir, until w closes.
@@ -146,6 +162,8 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 	a.faces.Invalidate = a.w.Invalidate
 	a.sb.Faces = &a.faces
 	a.sb.Restartable = a.restartable
+	setNetworkListener(func(connected, vpn bool) { a.post(func() { a.networkChanged(connected, vpn) }) })
+	defer setNetworkListener(nil)
 	a.pair.init()
 	if ms, err := phone.LoadMachines(dir); err != nil {
 		a.pair.note = sentence(err.Error())
@@ -172,17 +190,7 @@ func Run(w *app.Window, th *theme.Theme, dir string) error {
 				func(id int, b []byte, err error) { a.post(func() { a.insertImage(id, b, err) }) })
 			setInstallListener(a.w.Invalidate)
 		case app.ConfigEvent:
-			// why: back in the foreground, a stream from before the phone slept may be dead without an error.
-			if e.Config.Focused && !a.focused {
-				for _, l := range a.links {
-					l.online, l.resumed = false, time.Now()
-					l.conn.Retry()
-				}
-			}
-			if !e.Config.Focused && a.focused {
-				a.leaveChat() // the screen went off or another app came up: no longer watching
-			}
-			a.focused = e.Config.Focused
+			a.setFocused(e.Config.Focused, time.Now())
 		case app.FrameEvent:
 			a.drain()
 			if state, ok := takeInstallState(); ok {
@@ -243,6 +251,10 @@ func (a *App) do(machine string, call func(ctx context.Context, c *phone.Client)
 			err = errors.New(phone.Why(err))
 		}
 		a.post(func() {
+			if errors.Is(err, phone.ErrUnconfirmed) {
+				// The user may have left the tab before the reply arrived.
+				a.showToast(time.Now(), name+": "+err.Error())
+			}
 			if errors.Is(err, phone.ErrUnpaired) && a.fleet == f {
 				a.removeMachine(machine, err.Error())
 				return
@@ -305,18 +317,14 @@ func (a *App) setMachines(ms []phone.Machine) {
 					if a.fleet != f {
 						return
 					}
-					if l.online || l.since.IsZero() {
-						l.since = time.Now()
-					}
-					l.online, l.offline, l.retryAt = false, "", retry
+					l.disconnected(a.network, err, retry)
 					if errors.Is(err, phone.ErrUnpaired) {
 						a.removeMachine(m.ID, m.Name+": "+err.Error())
-					} else if err != nil {
-						l.offline = phone.Why(err)
 					}
 				})
 			}}
 		l.watching = a.watchedPane(m.ID)
+		l.conn.Foreground(a.focused)
 		l.conn.Start(l.watching)
 	}
 }
@@ -422,6 +430,18 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 	switch e.Name {
 	case "hello":
 		l.hello = e.Hello
+		if ip := f.Client(l.m.ID).LastAddress(); ip != "" && ip != l.m.LastIP {
+			for i, m := range f.Machines {
+				if m.ID == l.m.ID {
+					f.Machines[i].LastIP = ip
+				}
+			}
+			if err := phone.SaveMachines(a.dir, f.Machines); err != nil {
+				log.Printf("mobile: save address: %v", err)
+			} else {
+				l.m.LastIP = ip
+			}
+		}
 		if !e.Hello.Fleet {
 			delete(a.fleetSnaps, l.m.ID) // a daemon older than fleets: Crew only
 		}
@@ -432,6 +452,9 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 		a.fleetSnaps[l.m.ID] = e.Fleet
 	case "tabs":
 		reconnected := !l.online
+		if reconnected {
+			l.record("Connected. Received tabs")
+		}
 		l.online, l.offline, l.retryAt, l.synced = true, "", time.Time{}, time.Now()
 		f.Set(l.m.ID, e.Tabs)
 		a.pruneLater(l.m.ID)
@@ -657,7 +680,12 @@ func (a *App) chatLayout(gtx C) {
 	if l.hello.Fleet {
 		env.FleetLane = func(tab string) *graph.Lane { return findLane(a.fleetSnaps, phone.NS(l.m.ID, tab)) }
 	}
-	if l.offline != "" {
+	if l.resuming(gtx.Now) {
+		env.Quiet = true
+		gtx.Execute(op.InvalidateCmd{At: l.quietUntil})
+	} else if l.offline == tailscaleOff {
+		env.Offline = tailscaleOff
+	} else if l.offline != "" {
 		env.Offline = offlineStatus(l.offline, l.retryAt, gtx.Now)
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
 	}
@@ -679,7 +707,7 @@ func (a *App) envFor(l *link, t remote.Tab, open bool) chatEnv {
 		PickImage: func(clip bool, done func([]byte, error)) {
 			pickImage(clip, func(b []byte, err error) { a.post(func() { done(b, err) }) })
 		},
-		Retry: l.conn.Retry, OpenFile: a.fileOpener(l, t.ID), OpenLink: a.openLink, Foreground: a.focused,
+		Retry: func() { a.retry(l) }, OpenFile: a.fileOpener(l, t.ID), OpenLink: a.openLink, Foreground: a.focused,
 		OpenTab: func(tab string) bool { return a.openWorker(l.m.ID, tab) },
 		OpenDesktop: func(done func(error)) {
 			a.do(l.m.ID, func(ctx context.Context, c *phone.Client) error { return c.OpenDesktop(ctx, t.Pane) }, done)

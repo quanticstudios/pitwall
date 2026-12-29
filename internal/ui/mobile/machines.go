@@ -3,8 +3,10 @@ package mobile
 import (
 	"context"
 	"errors"
+	"gioui.org/io/clipboard"
 	"image"
 	"image/color"
+	"io"
 	"strings"
 	"time"
 
@@ -29,6 +31,7 @@ import (
 // rename in place or remove), Add machine, Updates and App version.
 type machinesView struct {
 	back, more, add    widget.Clickable
+	copyLog            widget.Clickable
 	dailyBtn           widget.Clickable
 	dailyOn, dailyOff  widget.Clickable
 	moreAdd, moreCheck widget.Clickable
@@ -276,6 +279,10 @@ func (a *App) machineRow(gtx C, id string) D {
 func (a *App) machineDetail(gtx C, id string) D {
 	v, th := &a.mach, a.th
 	l := a.links[id]
+	if v.copyLog.Clicked(gtx) {
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(strings.Join(l.history, "\n")))})
+		a.showToast(gtx.Now, "Copied the connection log.")
+	}
 	status := "Connecting…"
 	statusCol := th.Muted
 	switch {
@@ -315,6 +322,7 @@ func (a *App) machineDetail(gtx C, id string) D {
 						}),
 					)
 				}),
+				layout.Rigid(func(gtx C) D { return linkButtonWhen(gtx, th, &v.copyLog, "Copy connection log", len(l.history) > 0) }),
 			)
 		})
 	})

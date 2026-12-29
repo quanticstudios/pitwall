@@ -22,6 +22,7 @@ import (
 // Creds is what pairing leaves on the phone.
 type Creds struct {
 	Server string `json:"server"` // the page's address, ending in "/"
+	LastIP string `json:"lastIP,omitempty"`
 	Token  string `json:"token"`
 	Device string `json:"device,omitempty"` // the name pitwall gave this phone
 	// Pin is the SHA-256 of a certificate the user chose to trust, as

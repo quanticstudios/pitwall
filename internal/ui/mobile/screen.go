@@ -188,7 +188,7 @@ func (c *chatView) screenLayout(gtx C, th *theme.Theme, env chatEnv) {
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D { return s.header(gtx, th, env) }),
 		layout.Rigid(func(gtx C) D {
-			if env.Online {
+			if env.Online || env.Quiet {
 				return D{}
 			}
 			return offlineLine(gtx, th, env.Offline, &c.retry, env.Retry != nil)

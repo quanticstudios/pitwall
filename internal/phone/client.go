@@ -11,11 +11,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/fleet"
@@ -27,6 +29,9 @@ import (
 
 // ErrUnpaired is a refused device token: pitwall revoked this phone.
 var ErrUnpaired = errors.New("this phone is no longer paired; pair it again")
+
+// ErrPinChanged requires the user to verify the new certificate.
+var ErrPinChanged = errors.New("the server's certificate changed since you trusted it; pair again")
 
 // ErrNotServed is a route the machine's daemon does not know: it is older
 // than the app.
@@ -53,27 +58,80 @@ func Fingerprint(der []byte) string {
 // Client calls the phone page's API with a device token.
 type Client struct {
 	Creds
-	http    *http.Client
+	http    atomic.Pointer[http.Client]
 	machine string
+	address atomic.Value // last verified HTTPS peer, as a numeric IP
 }
 
 // NewClient is a client for c. With c.Pin set it trusts exactly the
 // certificate whose SHA-256 that is, and no other.
 func NewClient(c Creds) *Client {
+	client := &Client{Creds: c}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = client.dial
+	u, err := url.Parse(c.Server)
+	if err == nil && u.Scheme == "https" && net.ParseIP(u.Hostname()) == nil {
+		if proxy, err := http.ProxyFromEnvironment(&http.Request{URL: u}); err == nil && proxy == nil {
+			client.address.Store(c.LastIP)
+		}
+	}
 	if c.Pin != "" {
 		pin := c.Pin
 		tr.TLSClientConfig = &tls.Config{
 			InsecureSkipVerify: true, // why: VerifyConnection checks the pin in place of the chain.
 			VerifyConnection: func(cs tls.ConnectionState) error {
 				if len(cs.PeerCertificates) == 0 || !SamePin(Fingerprint(cs.PeerCertificates[0].Raw), pin) {
-					return errors.New("the server's certificate changed since you trusted it; pair again")
+					return ErrPinChanged
 				}
 				return nil
 			},
 		}
 	}
-	return &Client{Creds: c, http: &http.Client{Transport: tr, CheckRedirect: sameOrigin(c.Server)}}
+	client.http.Store(&http.Client{Transport: tr, CheckRedirect: sameOrigin(c.Server)})
+	return client
+}
+
+// An active HTTP/2 request can keep a dead connection in the pool.
+func (c *Client) resetTransport() {
+	client := *c.http.Load()
+	client.Transport = client.Transport.(*http.Transport).Clone()
+	c.http.Swap(&client).CloseIdleConnections()
+}
+
+// LastAddress returns the last HTTPS peer for this name, never a proxy.
+func (c *Client) LastAddress() string {
+	ip, _ := c.address.Load().(string)
+	return ip
+}
+
+// Only the TCP destination changes. TLS and HTTP still use the paired name.
+func (c *Client) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 8 * time.Second}
+	ip := net.ParseIP(c.LastAddress())
+	if ip == nil {
+		return d.DialContext(ctx, network, addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	lookup, cancel := context.WithTimeout(ctx, time.Second)
+	addrs, err := net.DefaultResolver.LookupIPAddr(lookup, host)
+	cancel()
+	if err != nil || len(addrs) == 0 {
+		return d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	// Share the TCP budget across the answers, as net.Dialer does for a name.
+	deadline := time.Now().Add(d.Timeout)
+	for i, a := range addrs {
+		d.Deadline = time.Now().Add(time.Until(deadline) / time.Duration(len(addrs)-i))
+		conn, dialErr := d.DialContext(ctx, network, net.JoinHostPort(a.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		err = dialErr
+	}
+	return nil, err
 }
 
 // sameOrigin refuses a redirect off server's scheme, host and port: it
@@ -121,10 +179,17 @@ func Pair(ctx context.Context, server, code, pin string) (Creds, error) {
 		}
 		return Creds{}, err
 	}
-	return Creds{Server: server, Token: out.Token, Device: out.Device, Pin: pin}, nil
+	return Creds{Server: server, LastIP: c.LastAddress(), Token: out.Token, Device: out.Device, Pin: pin}, nil
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body any) (*http.Request, error) {
+	if c.address.Load() != nil {
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			if peer, ok := info.Conn.RemoteAddr().(*net.TCPAddr); ok {
+				c.address.Store(peer.IP.String())
+			}
+		}})
+	}
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -146,24 +211,49 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 	return r, nil
 }
 
+// ErrUnconfirmed means the computer may have acted before its reply was lost.
+var ErrUnconfirmed = errors.New("delivery unknown. Check the tab before trying again")
+
 // call sends body as JSON (GET when nil) and decodes the answer into out.
 func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
 	r, err := c.request(ctx, method, path, body)
 	if err != nil {
 		return err
 	}
-	resp, err := c.http.Do(r)
+	var resp *http.Response
+	action := method == "POST" && path != "api/pair" && path != "api/view"
+	if action {
+		// A fresh transport cannot reuse a stalled stream or follow a redirect.
+		tr := c.http.Load().Transport.(*http.Transport).Clone()
+		defer tr.CloseIdleConnections()
+		r.GetBody = nil
+		var connected atomic.Bool
+		r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}))
+		resp, err = tr.RoundTrip(r)
+		if err != nil && connected.Load() {
+			return ErrUnconfirmed
+		}
+	} else {
+		resp, err = c.http.Load().Do(r)
+	}
 	if err != nil {
 		return untrusted(err)
 	}
 	defer resp.Body.Close()
+	if action && (resp.StatusCode >= 500 || resp.StatusCode/100 == 3) {
+		return ErrUnconfirmed
+	}
 	if err := status(resp); err != nil {
 		return err
 	}
 	if out == nil {
 		return nil
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out)
+	err = json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(out)
+	if action && err != nil {
+		return ErrUnconfirmed
+	}
+	return err
 }
 
 // status is resp's failure, with the server's own words.
@@ -197,7 +287,7 @@ func (c *Client) Icon(ctx context.Context, hash string) (data []byte, svg bool, 
 	if err != nil {
 		return nil, false, err
 	}
-	resp, err := c.http.Do(r)
+	resp, err := c.http.Load().Do(r)
 	if err != nil {
 		return nil, false, untrusted(err)
 	}
@@ -324,7 +414,7 @@ func (c *Client) File(ctx context.Context, tab, path string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.http.Do(r)
+	resp, err := c.http.Load().Do(r)
 	if err != nil {
 		return nil, untrusted(err)
 	}
@@ -396,16 +486,113 @@ type Event struct {
 	Fleet    []fleet.Snapshot  // fleet-plan and fleet-lanes replace this machine's fleet
 }
 
-// streamIdle drops a stream that sent nothing, not even the server's ping
-// every 20 seconds, for this long: a phone that slept can leave a dead
-// connection that never errors.
-var streamIdle = 45 * time.Second
+// ErrNoResponse means the phone page missed a health check.
+var ErrNoResponse = errors.New("pitwall on the computer is not responding")
+
+// A reset can take longer than a probe to finish a single data line.
+type streamReader struct {
+	io.Reader
+	idle     *time.Timer
+	activity chan struct{}
+}
+
+func (s streamReader) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if n > 0 {
+		s.idle.Reset(26 * time.Second) // The daemon sends a comment every 20 seconds.
+		select {
+		case s.activity <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
+}
+
+// HEAD checks the released phone page without opening another subscription.
+// HTTP/2 must answer over the stream's own socket.
+func monitor(ctx context.Context, cancel context.CancelCauseFunc, client *http.Client, resp *http.Response, peer net.Conn, k *Conn, activity <-chan struct{}) {
+	// HTTP/1 cannot multiplex HEAD on the stream. Check its TCP socket too.
+	raw := peer
+	if secure, ok := peer.(*tls.Conn); ok {
+		raw = secure.NetConn()
+	}
+	tcp, _ := raw.(*net.TCPConn)
+	keepAlive := func(on bool) {
+		if tcp != nil {
+			tcp.SetKeepAliveConfig(net.KeepAliveConfig{Enable: on && resp.ProtoMajor == 1, Idle: 5 * time.Second, Interval: 2 * time.Second, Count: 2})
+		}
+	}
+	keepAlive(k == nil || !k.background.Load())
+	var check <-chan struct{}
+	if k != nil {
+		check = k.check
+	}
+	timer := time.NewTimer(6 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-activity:
+			timer.Reset(6 * time.Second)
+			continue
+		case <-timer.C:
+		case <-check:
+			keepAlive(!k.background.Load())
+		}
+		if k != nil && k.background.Load() {
+			continue
+		}
+		// Only bytes received during the probe can override a failure.
+		select {
+		case <-activity:
+		default:
+		}
+		probe, done := context.WithTimeout(ctx, 3*time.Second)
+		if resp.ProtoMajor == 2 {
+			probe = httptrace.WithClientTrace(probe, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+				if info.Conn != peer {
+					done()
+				}
+			}})
+		}
+		req, err := http.NewRequestWithContext(probe, "HEAD", resp.Request.URL.ResolveReference(&url.URL{Path: "../"}).String(), nil)
+		if err != nil {
+			done()
+			cancel(err)
+			return
+		}
+		answer, err := client.Do(req)
+		done()
+		if err == nil {
+			answer.Body.Close()
+		}
+		if err != nil || answer.StatusCode >= 500 {
+			select {
+			case <-activity:
+			default:
+				cancel(ErrNoResponse)
+				return
+			}
+		}
+		timer.Reset(6 * time.Second)
+	}
+}
 
 // Stream reads the event stream, with pane's chat when pane is set, and
 // calls on for each event until the stream ends or ctx is done.
 func (c *Client) Stream(ctx context.Context, pane string, on func(Event)) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	return c.stream(ctx, pane, nil, on)
+}
+
+func (c *Client) stream(ctx context.Context, pane string, k *Conn, on func(Event)) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	client := *c.http.Load()
+	tr := client.Transport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 9 * time.Second
+	client.Transport = tr
+	defer tr.CloseIdleConnections()
 	q := url.Values{"fleet": {"1"}}
 	if pane != "" {
 		q.Set("pane", pane)
@@ -414,26 +601,31 @@ func (c *Client) Stream(ctx context.Context, pane string, on func(Event)) error 
 	if err != nil {
 		return err
 	}
-	idle := time.AfterFunc(streamIdle, cancel)
+	idle := time.AfterFunc(10*time.Second, func() { cancel(ErrNoResponse) })
+	var peer net.Conn
 	defer idle.Stop()
 	var conn, first time.Time
-	r = r.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		GotConn:              func(httptrace.GotConnInfo) { conn = time.Now() },
+	r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+		GotConn:              func(info httptrace.GotConnInfo) { peer = info.Conn; conn = time.Now() },
 		GotFirstResponseByte: func() { first = time.Now() },
 	}))
-	resp, err := c.http.Do(r)
+	resp, err := client.Do(r)
 	if err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		return untrusted(err)
 	}
 	defer resp.Body.Close()
 	if err := status(resp); err != nil {
 		return err
 	}
-	sc := bufio.NewScanner(resp.Body)
+	activity := make(chan struct{}, 1)
+	go monitor(ctx, cancel, &client, resp, peer, k, activity)
+	sc := bufio.NewScanner(streamReader{resp.Body, idle, activity})
 	sc.Buffer(make([]byte, 64<<10), 16<<20)
 	name, data := "", []byte(nil)
 	for sc.Scan() {
-		idle.Reset(streamIdle)
 		line := sc.Text()
 		switch {
 		case line == "":
@@ -453,6 +645,9 @@ func (c *Client) Stream(ctx context.Context, pane string, on func(Event)) error 
 		case strings.HasPrefix(line, "data: "):
 			data = append(data, line[len("data: "):]...)
 		}
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
 	}
 	if err := sc.Err(); err != nil {
 		return err
@@ -504,7 +699,9 @@ func (c *Client) Upload(ctx context.Context, pane string, data []byte) (string, 
 	r.Body = io.NopCloser(bytes.NewReader(data))
 	r.ContentLength = int64(len(data))
 	r.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.http.Do(r)
+	tr := c.http.Load().Transport.(*http.Transport).Clone()
+	defer tr.CloseIdleConnections()
+	resp, err := tr.RoundTrip(r)
 	if err != nil {
 		return "", untrusted(err)
 	}

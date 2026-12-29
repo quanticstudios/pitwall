@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,11 +40,13 @@ type Conn struct {
 	Status func(online bool, err error, retry time.Time)
 	Wait   Backoff
 
-	mu     sync.Mutex
-	pane   string
-	cancel context.CancelFunc // the open stream's
-	again  chan struct{}      // retry now
-	stop   context.CancelFunc
+	background atomic.Bool
+	check      chan struct{}
+	mu         sync.Mutex
+	pane       string
+	cancel     context.CancelFunc // the open stream's
+	again      chan struct{}      // retry now
+	stop       context.CancelFunc
 }
 
 // Start opens the stream for pane, "" for the tab list alone.
@@ -53,6 +56,7 @@ func (k *Conn) Start(pane string) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	k.pane, k.again, k.stop = pane, make(chan struct{}, 1), stop
+	k.check = make(chan struct{}, 1)
 	go k.run(ctx)
 }
 
@@ -61,17 +65,55 @@ func (k *Conn) Watch(pane string) {
 	k.mu.Lock()
 	k.pane = pane
 	k.mu.Unlock()
-	k.Retry()
+	k.restart()
 }
 
-// Retry opens the stream again now, with the waits started over: the app
-// came back to the foreground, where a stream from before may be dead.
-func (k *Conn) Retry() {
+// Foreground pauses probes and retries while the app is hidden.
+func (k *Conn) Foreground(on bool) {
+	k.background.Store(!on)
+	k.checkStream()
+}
+
+// CheckNetwork discards pooled connections and checks the open stream.
+func (k *Conn) CheckNetwork() {
+	k.Client.resetTransport()
+	k.checkStream()
+}
+
+func (k *Conn) checkStream() {
 	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.cancel == nil {
+		if k.background.Load() {
+			return
+		}
+		select {
+		case k.again <- struct{}{}:
+		default:
+		}
+	} else {
+		select {
+		case k.check <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Retry discards the old connection after a network change or manual retry.
+func (k *Conn) Retry() {
+	if k.Client == nil {
+		return
+	}
+	k.Client.resetTransport()
+	k.restart()
+}
+
+func (k *Conn) restart() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if k.cancel != nil {
 		k.cancel()
 	}
-	k.mu.Unlock()
 	select {
 	case k.again <- struct{}{}:
 	default:
@@ -88,22 +130,34 @@ func (k *Conn) Stop() {
 func (k *Conn) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		k.mu.Lock()
+		if k.background.Load() {
+			k.mu.Unlock()
+			select {
+			case <-k.again:
+				continue
+			case <-ctx.Done():
+				return
+			}
+		}
 		sctx, cancel := context.WithCancel(ctx)
 		pane := k.pane
 		k.cancel = cancel
-		k.mu.Unlock()
 		select { // a Retry before this stream began is for an older one
 		case <-k.again:
 		default:
 		}
-		err := k.Client.Stream(sctx, pane, func(e Event) {
+		k.mu.Unlock()
+		err := k.Client.stream(sctx, pane, k, func(e Event) {
 			if e.Name == "hello" {
 				k.Wait.Reset()
 				k.Status(true, nil, time.Time{})
 			}
 			k.On(e)
 		})
+		k.mu.Lock()
+		k.cancel = nil
 		retried := sctx.Err() != nil
+		k.mu.Unlock()
 		cancel()
 		switch {
 		case ctx.Err() != nil:
@@ -112,8 +166,10 @@ func (k *Conn) run(ctx context.Context) {
 			k.Status(false, err, time.Time{})
 			return
 		case retried:
+			k.Wait.Reset()
 			continue // a Watch or Retry: open the new stream at once
 		}
+		k.Client.resetTransport()
 		wait := k.Wait.Next()
 		k.Status(false, err, time.Now().Add(wait))
 		select {

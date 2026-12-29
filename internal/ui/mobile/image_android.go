@@ -68,6 +68,7 @@ var photo struct {
 	done         func([]byte, error)
 	insertStart  func(id int)
 	insert       func(id int, b []byte, err error)
+	network      func(bool, bool)
 	install      func()
 	installState *installState
 }
@@ -243,4 +244,20 @@ func photoBytes(env *C.JNIEnv, data C.jbyteArray, typ C.jstring, code C.jint) ([
 		return nil, err
 	}
 	return b, nil
+}
+
+func setNetworkListener(f func(bool, bool)) {
+	photo.Lock()
+	photo.network = f
+	photo.Unlock()
+}
+
+//export Java_com_quanticstudios_pitwall_PhotoPick_onNetwork
+func Java_com_quanticstudios_pitwall_PhotoPick_onNetwork(env *C.JNIEnv, cls C.jclass, connected, vpn C.jboolean) {
+	photo.Lock()
+	f := photo.network
+	photo.Unlock()
+	if f != nil {
+		f(connected != C.JNI_FALSE, vpn != C.JNI_FALSE)
+	}
 }
