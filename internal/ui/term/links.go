@@ -25,34 +25,32 @@ type link struct {
 // urlEnd decides where each URL stops.
 var urlStart = regexp.MustCompile(`(?i)\b(?:https?://|file://|www\.)`)
 
+const fileLocation = `(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|(?::\d+){1,2})?`
+
 // mdPath is a path to a markdown file as programs print one: relative,
 // absolute, from ~ or from a Windows drive (C:\ or C:/), with / or \
-// between folders, with a :line or :line:col after it or not.
-var mdPath = regexp.MustCompile(`(?i)(?:[a-z]:|~|\.{1,2})?[/\\]?[\w.@%+~-]+(?:[/\\][\w.@%+~-]+)*\.(?:md|markdown)(?::\d+){0,2}`)
+// between folders, with an optional line or range.
+var mdPath = regexp.MustCompile(`(?i)(?:[a-z]:|~|\.{1,2})?[/\\]?[\w.@%+~-]+(?:[/\\][\w.@%+~-]+)*\.(?:md|markdown)` + fileLocation)
 
 // filePath is a path to any other file as programs print one, with a
 // :line, a :line:col or a #L42-L60 after it or not. isFilePath says which
 // matches name a file.
-var filePath = regexp.MustCompile(`(?:[A-Za-z]:|~|\.{1,2})?[/\\]?[\w.@%+~()\[\]-]+(?:[/\\][\w.@%+~()\[\]-]+)*(?:#L\d+(?:-L?\d+)?|(?::\d+){1,2})?`)
+var filePath = regexp.MustCompile(`(?:[A-Za-z]:|~|\.{1,2})?[/\\]?[\w.@%+~()\[\]-]+(?:[/\\][\w.@%+~()\[\]-]+)*` + fileLocation)
 
 // fileExt is a name's extension as source and text files have.
 var fileExt = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]{0,9}$`)
 
-// isFilePath reports whether s, a match of filePath, reads as a file's
-// path: it is rooted or in a folder and has an extension, or it is a bare
-// name with a line or of a kind pitwall colors. So and/or, origin/main,
-// 1.2.3 and example.com stay text.
+// A folder plus a line identifies even extensionless files. Without
+// either, only accept known names and text files to exclude example.com.
 func isFilePath(s string) bool {
 	name, _, _ := strings.Cut(s, "#")
 	name = lineSuffix.ReplaceAllString(name, "")
-	known := syntax.FromPath(name) != ""
-	switch {
-	case known:
+	if syntax.FromPath(name) != "" || strings.HasSuffix(strings.ToLower(name), ".txt") {
 		return true
-	case !fileExt.MatchString(name):
-		return false
 	}
-	return name != s || strings.ContainsAny(name, `/\`)
+	folder := strings.ContainsAny(name, `/\`)
+	line := name != s
+	return folder && line || (folder || line) && fileExt.MatchString(name)
 }
 
 var lineSuffix = regexp.MustCompile(`(:\d+)+$`)
@@ -299,6 +297,8 @@ func (v *View) pathAt(g *vt.Grid, p image.Point) (link, bool) {
 	}
 	return link{}, false
 }
+
+func (l link) spansRow(y int) bool { return y >= l.at.Y && y <= l.last }
 
 // onRow is path l's part of row y, between its first cell and its last.
 func (l link) onRow(y, cols int) link {

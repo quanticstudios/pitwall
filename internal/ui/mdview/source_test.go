@@ -234,6 +234,21 @@ func TestSourceSelect(t *testing.T) {
 	}
 }
 
+func TestSourceDenseMatches(t *testing.T) {
+	rd := openSource(t, "a.txt", strings.Repeat("x", maxHits), Lines{}, 400)
+	rd.v.find.on = true
+	rd.v.find.ed.SetText("x")
+	rd.frame()
+	if got := len(rd.v.find.hits); got != maxHits {
+		t.Fatalf("got %d matches, want %d", got, maxHits)
+	}
+	rd.v.find.step(true)
+	rd.frame()
+	if rd.v.sv.x.x == 0 {
+		t.Fatal("the last match stayed off screen")
+	}
+}
+
 // TestSourceWide: a line wider than the window scrolls sideways, by key
 // and to a match, and the numbers stay.
 func TestSourceWide(t *testing.T) {
@@ -278,13 +293,13 @@ func TestSourceToggle(t *testing.T) {
 	rd.v.scroll = 100
 	rd.frame()
 	md := rd.v.Path()
-	rd.v.go2(entry{path: md, source: true})
+	rd.v.fetch(entry{path: md, source: true}, "")
 	rd.settle()
 	if rd.v.sv.src == nil || !strings.HasPrefix(rd.v.sv.src.text, "# Top\n") || rd.v.HasBack() {
 		t.Fatalf("source %v, back %v", rd.v.sv.src, rd.v.HasBack())
 	}
-	rd.v.go2(entry{path: md, scroll: 100})
-	rd.frame()
+	rd.v.fetch(entry{path: md, scroll: 100}, "")
+	rd.settle()
 	if rd.v.source || rd.v.scroll != 100 {
 		t.Errorf("back on the page: source %v scroll %d", rd.v.source, rd.v.scroll)
 	}
@@ -310,7 +325,7 @@ func TestSourceToggle(t *testing.T) {
 	rd.v.scroll = at - 60
 	rd.frame()
 	rd.v.Back()
-	rd.frame()
+	rd.settle()
 	if rd.v.Path() != md || rd.v.scroll != 100 {
 		t.Errorf("Back: %s at %d", rd.v.Path(), rd.v.scroll)
 	}
@@ -329,7 +344,7 @@ func TestSourceFetch(t *testing.T) {
 		switch p {
 		case "~/app/a.go":
 			return []byte("package a\n"), nil
-		case "~/app/a.bin":
+		case "~/app/a.bin", "~/app/a.md":
 			return []byte("\x00\x01"), nil
 		}
 		return nil, errors.New("no such file or directory")
@@ -340,7 +355,7 @@ func TestSourceFetch(t *testing.T) {
 	if rd.v.sv.src == nil || rd.v.sv.src.text != "package a\n" {
 		t.Fatalf("source %+v, failed %q", rd.v.sv.src, rd.v.failed)
 	}
-	for p, want := range map[string]string{"~/app/a.bin": textfile.ErrBinary.Error(), "~/app/gone.go": "no such file"} {
+	for p, want := range map[string]string{"~/app/a.md": textfile.ErrBinary.Error(), "~/app/a.bin": textfile.ErrBinary.Error(), "~/app/gone.go": "no such file"} {
 		rd.v.OpenAt(Place{Path: p}, false)
 		rd.settle()
 		if !strings.Contains(rd.v.failed, want) {

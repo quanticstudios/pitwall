@@ -21,11 +21,11 @@ func TestForward(t *testing.T) {
 	}
 	a := rd.v.Path()
 	rd.v.follow("b.md")
-	rd.frame()
+	rd.settle()
 	rd.v.scroll = 120
 	rd.frame()
 	rd.v.Back()
-	rd.frame()
+	rd.settle()
 	if rd.v.Path() != a || !rd.v.HasForward() {
 		t.Fatalf("Back: at %s, forward %v", rd.v.Path(), rd.v.HasForward())
 	}

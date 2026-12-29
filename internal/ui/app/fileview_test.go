@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -116,15 +115,12 @@ func TestFileOverChat(t *testing.T) {
 	for range 3 {
 		frame()
 	}
-	place := func() string { // the transcript's scroll, which it does not export
-		return fmt.Sprintf("%+v", reflect.ValueOf(tr).Elem().FieldByName("list").FieldByName("Position"))
-	}
-	end := place()
+	end := tr.Position()
 	r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: f32.Pt(500, 300), Scroll: f32.Pt(0, -250)})
 	for range 3 {
 		frame()
 	}
-	before := place()
+	before := tr.Position()
 	if end == before || !tr.FilesOpen() {
 		t.Fatalf("the chat did not scroll, or side panel %v", tr.FilesOpen())
 	}
@@ -143,8 +139,8 @@ func TestFileOverChat(t *testing.T) {
 	if u.reader.On() {
 		t.Fatal("Esc did not close the reader")
 	}
-	if after := place(); after != before {
-		t.Errorf("the chat was at %s, is at %s", before, after)
+	if after := tr.Position(); after != before {
+		t.Errorf("the chat was at %+v, is at %+v", before, after)
 	}
 	st := u.b.State()
 	if got := u.composer(&st, "c1").Text(); got != "keep this draft" || !tr.FilesOpen() {
@@ -189,7 +185,7 @@ func TestChatTargets(t *testing.T) {
 	if !u.reader.On() || u.reader.Path() != main || opened != nil {
 		t.Errorf("text: reader %v at %q, notice %q", u.reader.On(), u.reader.Path(), u.notice)
 	}
-	for _, p := range []string{bin, big, dir} {
+	for _, p := range []string{bin, write("binary.md", "\x00"), big, dir} {
 		open("p", dir, p)
 		if u.reader.On() || !slices.Equal(opened, []string{fileURL(p)}) || !strings.HasPrefix(u.notice, "Opened "+filepath.Base(p)) {
 			t.Errorf("%s: reader %v, desktop %q, notice %q", filepath.Base(p), u.reader.On(), opened, u.notice)
@@ -226,11 +222,13 @@ func TestChatTargets(t *testing.T) {
 	if got := sentOf[proto.OpenPopup](b.FakeBackend); u.reader.On() || len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Errorf("open_path: reader %v, popups %+v", u.reader.On(), got)
 	}
-	if !u.openReader(&st, "p", "cmd/x.go:4", image.Rectangle{}) {
-		t.Error("open_path: a pane's path is not a file")
-	}
-	if got := sentOf[proto.OpenPopup](b.FakeBackend); u.reader.On() || len(got) != 2 || got[1].Path != "cmd/x.go" {
-		t.Errorf("open_path from a pane: popups %+v", got)
+	for i, link := range []string{"cmd/x.go:4", "README.md", "README.md#L42"} {
+		if !u.openReader(&st, "p", link, image.Rectangle{}) {
+			t.Errorf("open_path: %q is not a file", link)
+		}
+		if got := sentOf[proto.OpenPopup](b.FakeBackend); u.fileLink != nil || len(got) != i+2 || got[i+1].Path != mustPlace(t, link).Path {
+			t.Errorf("open_path from a pane: %q, popups %+v", link, got)
+		}
 	}
 }
 

@@ -48,7 +48,7 @@ func (u *ui) openReader(st *model.State, pane, link string, r image.Rectangle) b
 	if pn := findPane(st, pane); pn != nil {
 		ws, cwd = pn.WorkspaceID, pn.Cwd
 	}
-	if mdview.IsMarkdown(p.Path) || !u.filePopup(ws, cwd, p.Path) {
+	if !u.filePopup(ws, cwd, p.Path) {
 		u.openFile(pane, cwd, p, r, false)
 	}
 	return true
@@ -63,6 +63,8 @@ func (u *ui) filePopup(ws, dir, path string) bool {
 	return u.send(proto.OpenPopup{WorkspaceID: ws, Cmd: u.cfg.OpenPath, Dir: dir, Path: path})
 }
 
+func remoteRooted(p string) bool { return path.IsAbs(p) || strings.HasPrefix(p, "~/") }
+
 // openFile opens p, read from dir on the machine that owns id, in the
 // reader. A file here is read off the window's goroutine first, as one
 // that is not text opens in the desktop's app instead; takeFile does the
@@ -74,7 +76,7 @@ func (u *ui) openFile(id, dir string, p mdview.Place, r image.Rectangle, keep bo
 	u.fileLink = l
 	rooted := filepath.IsAbs(p.Path)
 	if host != "" {
-		rooted = path.IsAbs(p.Path) || strings.HasPrefix(p.Path, "~/")
+		rooted = remoteRooted(p.Path)
 	}
 	if !rooted {
 		l.err = errors.New("the tab's folder is unknown")

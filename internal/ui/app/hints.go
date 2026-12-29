@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -273,7 +272,7 @@ func (u *ui) hintURL(st *model.State, t hintTarget) string {
 			return ""
 		}
 		if cmp.Or(u.hostOf(t.pane), Host) != "" { // the reader says when it is not there
-			if p = p.From(cwd, false); path.IsAbs(p.Path) || strings.HasPrefix(p.Path, "~/") {
+			if p = p.From(cwd, false); remoteRooted(p.Path) {
 				return p.URL()
 			}
 		} else if p.Path = localPath(t.Text, cwd); p.Path != "" {

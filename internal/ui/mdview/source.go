@@ -140,11 +140,14 @@ func cellsOf(r rune, col int) (n int, hidden bool) {
 // it.
 func (s *source) col(i, off int) int {
 	from, to := s.line(i)
-	c := 0
-	for _, r := range s.text[from:min(max(off, from), to)] {
+	return advanceColumn(s.text[from:min(max(off, from), to)], 0, maxCols)
+}
+
+func advanceColumn(text string, c, limit int) int {
+	for _, r := range text {
 		n, _ := cellsOf(r, c)
-		if c += n; c >= maxCols {
-			return maxCols
+		if c += n; c >= limit {
+			return limit
 		}
 	}
 	return c
@@ -289,18 +292,23 @@ func (v *View) srcKey(gtx gl.Context, e key.Event) bool {
 	default:
 		return false
 	}
+	sv.extend(e.Name, v.mark.From-1, v.scroll)
+	v.reveal(sv.head)
+	return true
+}
+
+func (sv *srcView) extend(name key.Name, i, scroll int) {
 	s := sv.src
 	if sv.head < 0 { // from the marked line, or the first one shown
-		i := v.mark.From - 1
 		if i < 0 || i >= len(s.lines) {
-			i = min(max(v.scroll-sv.top, 0)/max(sv.lh, 1), len(s.lines)-1)
+			i = min(max(scroll-sv.top, 0)/max(sv.lh, 1), len(s.lines)-1)
 		}
 		sv.anchor = int(s.lines[i])
 		sv.head = sv.anchor
 	}
-	i := s.lineAt(sv.head)
+	i = s.lineAt(sv.head)
 	from, to := s.line(i)
-	switch e.Name {
+	switch name {
 	case key.NameLeftArrow:
 		_, n := utf8.DecodeLastRuneInString(s.text[:sv.head])
 		sv.head -= n
@@ -324,8 +332,6 @@ func (v *View) srcKey(gtx gl.Context, e key.Event) bool {
 			sv.head = s.offset(i+1, float32(s.col(i, sv.head)))
 		}
 	}
-	v.reveal(sv.head)
-	return true
 }
 
 // reveal scrolls no further than shows offset off.
@@ -498,12 +504,19 @@ func (v *View) srcLine(gtx gl.Context, th *theme.Theme, size unit.Sp, zero gl.Di
 			paint.FillShape(gtx.Ops, c, clip.Rect{Min: image.Pt(sv.px(a), y), Max: image.Pt(sv.px(b), y+sv.lh)}.Op())
 		}
 	}
-	for k := sort.Search(len(hits), func(k int) bool { return hits[k].hi > from }); k < len(hits) && hits[k].lo < to; k++ {
+	// Matches never overlap. Count each cell once and stop at the viewport.
+	at, col := from, 0
+	limit := min(c1, maxCols)
+	for k := sort.Search(len(hits), func(k int) bool { return hits[k].hi > from }); k < len(hits) && hits[k].lo < to && col < limit; k++ {
+		lo, hi := max(from, hits[k].lo), min(to, hits[k].hi)
+		start := advanceColumn(s.text[at:lo], col, limit)
+		col = advanceColumn(s.text[lo:hi], start, limit)
+		at = hi
 		mix := float32(0.3)
 		if k == v.find.cur {
 			mix = 0.65
 		}
-		fill(s.col(i, hits[k].lo), s.col(i, hits[k].hi), theme.Mix(th.Bg, th.Yellow, mix))
+		fill(start, col, theme.Mix(th.Bg, th.Yellow, mix))
 	}
 	if a, b := sv.selection(); a < b && a <= to && b > from {
 		end := s.col(i, b)

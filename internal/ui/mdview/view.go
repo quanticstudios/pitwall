@@ -86,7 +86,6 @@ type View struct {
 	path    string
 	history []entry
 	forward []entry // the files Back left, the last one first to come back
-	prev    entry   // where go2 left
 	scroll  int     // pixels from the top
 	anchor  string  // a heading to scroll to once laid out
 	mark    Lines   // the lines a link named, marked in the source
@@ -175,11 +174,11 @@ func Load(path string, source bool) (File, error) {
 }
 
 func parseFile(path string, b []byte, source bool) (File, error) {
-	if !source {
-		return File{path: path, doc: Parse(b)}, nil
-	}
 	if textfile.Binary(b, false) {
 		return File{}, textfile.ErrBinary
+	}
+	if !source {
+		return File{path: path, doc: Parse(b)}, nil
 	}
 	return File{path: path, src: newSource(path, string(b))}, nil
 }
@@ -309,10 +308,9 @@ func (v *View) Back() {
 	if len(v.history) == 0 {
 		return
 	}
-	if v.go2(v.history[len(v.history)-1]) {
-		v.forward = append(v.forward, v.prev)
-		v.history = v.history[:len(v.history)-1]
-	}
+	v.forward = append(v.forward, v.here())
+	v.fetch(v.history[len(v.history)-1], "")
+	v.history = v.history[:len(v.history)-1]
 }
 
 // Forward shows the file the last Back left, where it was scrolled to.
@@ -320,39 +318,9 @@ func (v *View) Forward() {
 	if len(v.forward) == 0 {
 		return
 	}
-	if v.go2(v.forward[len(v.forward)-1]) {
-		v.history = append(v.history, v.prev)
-		v.forward = v.forward[:len(v.forward)-1]
-	}
-}
-
-// go2 shows h's file at its scroll, leaving the one shown before in prev;
-// false, with a note, when it cannot be read.
-func (v *View) go2(h entry) bool {
-	v.prev, v.toMark = v.here(), false
-	if v.Fetch != nil || h.source {
-		v.fetch(h, "")
-		return true
-	}
-	f, err := Load(h.path, false)
-	if err != nil {
-		v.note = "Cannot open " + filepath.Base(h.path) + ": " + plainErr(err)
-		return false
-	}
-	v.load(f)
-	v.scroll, v.mark, v.note = h.scroll, h.mark, ""
-	return true
-}
-
-// navigate opens a markdown file a link in this one points to.
-func (v *View) navigate(path, frag string) {
-	if v.goHere(Place{Path: path, Frag: frag}) {
-		return
-	}
-	if v.go2(entry{path: path}) {
-		v.history, v.forward = append(v.history, v.prev), nil
-		v.anchor = frag
-	}
+	v.history = append(v.history, v.here())
+	v.fetch(v.forward[len(v.forward)-1], "")
+	v.forward = v.forward[:len(v.forward)-1]
 }
 
 // load shows f, already read.
@@ -394,7 +362,7 @@ func (v *View) fetch(h entry, frag string) {
 	v.mu.Lock()
 	v.loading, v.loadAt = true, time.Now()
 	v.mu.Unlock()
-	v.scroll, v.anchor, v.mark, v.note = h.scroll, frag, h.mark, ""
+	v.scroll, v.anchor, v.mark, v.note, v.toMark = h.scroll, frag, h.mark, "", false
 	go func() {
 		var f File
 		var err error
@@ -777,7 +745,7 @@ func (v *View) header(gtx gl.Context, th *theme.Theme, r image.Rectangle) {
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	for v.srcBtn.Clicked(gtx) {
-		v.go2(entry{path: v.path, source: !v.source})
+		v.fetch(entry{path: v.path, source: !v.source}, "")
 		v.focus = true
 	}
 	for v.editBtn.Clicked(gtx) {
@@ -1154,7 +1122,7 @@ func (v *View) follow(link string) {
 		p = p.From(filepath.Dir(v.path), home)
 		switch {
 		case IsMarkdown(p.Path) && (v.OpenFile == nil || !p.Source()):
-			v.navigate(p.Path, p.Frag)
+			v.OpenAt(Place{Path: p.Path, Frag: p.Frag}, true)
 			return
 		case v.OpenFile != nil:
 			v.OpenFile(p)

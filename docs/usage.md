@@ -1735,10 +1735,10 @@ the side panel.
 the line and mark it. A line past the end of the file says so and shows
 the end.
 
-In a pane, a path is a link when it reads as a file's: in a folder with an
-extension, with a line after it, or of a language pitwall colors, as
-`main.go` alone. A relative path is read from the pane's folder. In
-[hints mode](#hints), opening a path shows it here too.
+In a pane, Ctrl+click a path with a folder and an extension, or a line
+number as in `/srv/README:42`. Pitwall also recognizes bare names such as
+`notes.txt` and `main.go`. It resolves relative paths from the pane's folder.
+Opening a path in [hints mode](#hints) shows it here too.
 
 Keys, find, Back and the header buttons are the
 [markdown reader](#markdown-reader)'s. Drag to select, double-click for a
@@ -1753,8 +1753,8 @@ A file of a tab on another machine is read there by its daemon, which needs
 protocol level 161. An older one gets a message to update pitwall there. A
 binary or too large file there is not opened, and the viewer says why.
 
-With `[terminal] open_path` set, a file from a chat, and any but a markdown
-file from a pane, opens in its popup instead.
+With `[terminal] open_path` set, file links from chats and panes open in the
+popup, including Markdown files.
 
 ### Grouping
 

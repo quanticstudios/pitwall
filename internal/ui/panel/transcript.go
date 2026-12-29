@@ -2034,6 +2034,9 @@ func rowGap(rows []trow, i int) unit.Dp {
 	return gapInTurn
 }
 
+// Position returns the transcript's current scroll position.
+func (t *Transcript) Position() layout.Position { return t.list.Position }
+
 // ToEnd scrolls to the newest row and follows it again, as sending does.
 func (t *Transcript) ToEnd() {
 	t.list.Position.BeforeEnd = false
