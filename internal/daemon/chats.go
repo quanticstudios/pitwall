@@ -1906,7 +1906,14 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 		}
 	}
 	if how != "" || c.snap.Busy() || c.compacting {
-		c.cfg.Queue = append(c.cfg.Queue, queued(m))
+		queue := c.cfg.Queue
+		c.cfg.Queue = append(queue, queued(m))
+		before := c.publishQueuedTexts()
+		if err := haveSecrets(c.id, m.Text); err != nil {
+			c.cfg.Queue = queue
+			c.swapQueuedTexts(before)
+			return "", "", err
+		}
 		// why: a queue held at a usage limit goes when it resets and stands in for the limit resume, which would continue twice.
 		d.mu.Lock()
 		if d.dropResume(c.id) {
