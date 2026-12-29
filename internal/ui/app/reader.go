@@ -58,6 +58,10 @@ func (u *ui) filePopup(ws, dir, path string) bool {
 	if len(u.cfg.OpenPath) == 0 || ws == "" || u.link().Level < proto.PopupPathLevel {
 		return false
 	}
+	// The popup resolves relative names against dir on the daemon.
+	if cmp.Or(u.hostOf(ws), Host) == "" && filepath.IsAbs(path) {
+		path = filepath.Clean(path)
+	}
 	return u.send(proto.OpenPopup{WorkspaceID: ws, Cmd: u.cfg.OpenPath, Dir: dir, Path: path})
 }
 
