@@ -293,6 +293,9 @@ type Options struct {
 	// which web removal goes by (web_remove.go); "" keeps none, and a web
 	// client can then remove no worktree.
 	Trees string
+	// AutomationChecks is the file of each automation's last check
+	// (automationcheck.go); "" keeps none.
+	AutomationChecks string
 	// Clones is the folder web clones stage in (web_clone.go), emptied at
 	// start; "" serves no gitClone.
 	Clones string
@@ -586,14 +589,15 @@ func Defaults() Options {
 		Worktrees: func(root string) (config.WorktreeSettings, []config.Problem) {
 			return config.LoadWorktrees(config.Path(), root)
 		},
-		Chats:        eventlog.Root(),
-		Queues:       filepath.Join(config.StateDir(), "chat-queues.json"),
-		StageReports: filepath.Join(config.StateDir(), "stage-reports"),
-		Trees:        filepath.Join(config.StateDir(), "worktree-records.json"),
-		Clones:       filepath.Join(config.StateDir(), "clones"),
-		Monitor:      sectorReader(),
-		LoadSample:   loadSample,
-		loadSampler:  ls,
+		Chats:            eventlog.Root(),
+		Queues:           filepath.Join(config.StateDir(), "chat-queues.json"),
+		StageReports:     filepath.Join(config.StateDir(), "stage-reports"),
+		Trees:            filepath.Join(config.StateDir(), "worktree-records.json"),
+		AutomationChecks: AutomationChecksPath(),
+		Clones:           filepath.Join(config.StateDir(), "clones"),
+		Monitor:          sectorReader(),
+		LoadSample:       loadSample,
+		loadSampler:      ls,
 	}
 }
 
@@ -1604,7 +1608,9 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 			log.Printf("client %s: %T took %v", cid, m, took.Round(time.Millisecond))
 		}
 		if herr != nil {
-			if ok, held := errs.Allow(fmt.Sprintf("%T", m), start); ok {
+			if errors.As(herr, new(checkError)) {
+				// runCheck logs a failed check, once an hour
+			} else if ok, held := errs.Allow(fmt.Sprintf("%T", m), start); ok {
 				log.Printf("client %s: %T: %q%s", cid, m, herr, heldNote(held))
 			}
 			c.queue(proto.Error{Message: herr.Error()})

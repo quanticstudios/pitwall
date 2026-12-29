@@ -56,6 +56,22 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// The limit holds after the shell itself has exited, while a process it
+// started still has the output open.
+func TestRunLimitHoldsWhileOutputDrains(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	dir := t.TempDir()
+	if n, err := Run(context.Background(), dir, "(sleep 0.4; echo x >late; echo 5) &", 100*time.Millisecond); err == nil || !strings.Contains(err.Error(), "timed out after 100ms") {
+		t.Errorf("got %v, %v", n, err)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if left, _ := os.ReadDir(dir); len(left) > 0 {
+		t.Errorf("ran on past the limit: %v", left)
+	}
+}
+
 // What a check leaves running is gone when Run returns, whether or not it
 // holds the output open, so it can't disturb the next run.
 func TestRunStopsLeftovers(t *testing.T) {
