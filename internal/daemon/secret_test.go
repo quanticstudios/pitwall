@@ -36,12 +36,6 @@ func holding(t *testing.T, root, value string) (out []string) {
 	return out
 }
 
-func setAge(t *testing.T, path string, by time.Duration) {
-	t.Helper()
-	at := time.Now().Add(-by)
-	must(t, os.Chtimes(path, at, at))
-}
-
 func gone(path string) bool {
 	_, err := os.Lstat(path)
 	return os.IsNotExist(err)
@@ -78,17 +72,15 @@ func TestSecretFile(t *testing.T) {
 	if second == r.Path || second == "" {
 		t.Fatalf("a second secret at %q", second)
 	}
-	setAge(t, second, 23*time.Hour+time.Minute)
-	d.sweepSecrets(time.Now())
+	d.sweepSecrets(time.Now().Add(23*time.Hour + time.Minute))
 	if gone(second) || gone(r.Path) {
 		t.Fatal("a secret went before its day was over")
 	}
 	d.mu.Lock()
 	d.mail.chat["a"] = &chatQueue{rows: []chatRow{{in: session.QueuedInput{ID: "q", Text: "use [Secret K, saved at " + r.Path + "]"}}}}
 	d.mu.Unlock()
-	setAge(t, r.Path, 25*time.Hour)
-	setAge(t, second, 25*time.Hour)
-	d.sweepSecrets(time.Now())
+	dayLater := time.Now().Add(24 * time.Hour)
+	d.sweepSecrets(dayLater)
 	if gone(r.Path) || !gone(second) {
 		t.Fatalf("a day on: the queued one gone %v, the other gone %v", gone(r.Path), gone(second))
 	}
@@ -96,7 +88,7 @@ func TestSecretFile(t *testing.T) {
 	d.mail.chat["a"].sending = d.mail.chat["a"].rows
 	d.mail.chat["a"].rows = nil
 	d.mu.Unlock()
-	d.sweepSecrets(time.Now())
+	d.sweepSecrets(dayLater)
 	if gone(r.Path) {
 		t.Fatal("active send lost its secret")
 	}
@@ -104,14 +96,14 @@ func TestSecretFile(t *testing.T) {
 	delete(d.mail.chat, "a")
 	d.mail.queue["a"] = []letter{{text: "use " + r.Path}}
 	d.mu.Unlock()
-	d.sweepSecrets(time.Now())
+	d.sweepSecrets(dayLater)
 	if gone(r.Path) {
 		t.Fatal("pending mail lost its secret")
 	}
 	d.mu.Lock()
 	delete(d.mail.queue, "a")
 	d.mu.Unlock()
-	d.sweepSecrets(time.Now())
+	d.sweepSecrets(dayLater)
 	if !gone(r.Path) {
 		t.Fatal("the sent secret stays")
 	}
@@ -190,15 +182,26 @@ func TestSecretRestart(t *testing.T) {
 	}
 	checkReference("config.json")
 
+	// Startup must also clean up files without a save time in their name.
+	legacy := filepath.Join(secretsDir(chat), "secret-1234567890")
+	must(t, os.WriteFile(legacy, []byte("unused"), 0o600))
+	old := time.Now().Add(-25 * time.Hour)
+	must(t, os.Chtimes(legacy, old, old))
+
 	other, err := writeSecret(secretsDir(chat), "unused")
 	must(t, err)
-	setAge(t, other, 25*time.Hour)
-	setAge(t, saved.Path, 25*time.Hour) // the daemon was off for a day
-	sock, stop = runWith(t, f, opts)
+	// A write 12 hours after saving must not restart the clock.
+	later := time.Now().Add(12 * time.Hour)
+	must(t, os.Chtimes(other, later, later))
+	must(t, os.Chtimes(saved.Path, later, later))
+	dayLater := time.Now().Add(24 * time.Hour)
+	d, sock, stop := runDaemon(t, f, opts)
 	gui = dialHello(t, sock, hello)
-	waitUntil(t, "the first sweep deletes the unused file", func() bool { return gone(other) })
+	waitUntil(t, "startup deletes the old file", func() bool { return gone(legacy) })
+	d.sweepSecrets(dayLater)
+	waitUntil(t, "the sweep deletes the unused file", func() bool { return gone(other) })
 	if gone(saved.Path) {
-		t.Fatal("the first sweep deleted the queued secret")
+		t.Fatal("the sweep deleted the queued secret")
 	}
 	if r := chatCall[proto.ChatResult](gui, proto.ChatQueue{Chat: chat, Action: "resume"}); r.Code != "" {
 		t.Fatalf("resume: %+v", r)
@@ -218,9 +221,10 @@ func TestSecretRestart(t *testing.T) {
 	if got := holding(t, state, value); len(got) != 1 || got[0] != saved.Path {
 		t.Fatalf("after delivery the value is in %q", got)
 	}
-	sock, stop = runWith(t, f, opts)
+	d, sock, stop = runDaemon(t, f, opts)
 	gui = dialHello(t, sock, hello)
-	waitUntil(t, "the first sweep deletes the delivered secret", func() bool { return gone(saved.Path) })
+	d.sweepSecrets(dayLater)
+	waitUntil(t, "the sweep deletes the delivered secret", func() bool { return gone(saved.Path) })
 	if r := chatCall[proto.ChatResult](gui, proto.ChatSend{Chat: chat, Text: "use " + saved.Path}); r.Code != "invalid" || !strings.Contains(r.Message, "expired") {
 		t.Fatalf("a message naming a gone secret: %+v", r)
 	}

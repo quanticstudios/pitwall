@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,7 +67,8 @@ func writeSecret(dir, value string) (string, error) {
 			return "", err
 		}
 	}
-	f, err := os.CreateTemp(dir, "secret-*") // mode 0600
+	// Keep the save time across restarts even if the agent edits the file.
+	f, err := os.CreateTemp(dir, "secret-"+strconv.FormatInt(time.Now().UnixNano(), 10)+"-*") // mode 0600
 	if err != nil {
 		return "", err
 	}
@@ -157,7 +159,18 @@ func oldSecrets(chat string, now time.Time) []string {
 	entries, _ := os.ReadDir(secretsDir(chat))
 	var out []string
 	for _, e := range entries {
-		if fi, err := e.Info(); err == nil && !now.Before(fi.ModTime().Add(secretTTL)) {
+		stamp, _, ok := strings.Cut(strings.TrimPrefix(e.Name(), "secret-"), "-")
+		ns, err := strconv.ParseInt(stamp, 10, 64)
+		saved := time.Unix(0, ns)
+		if !ok || err != nil {
+			// Files named secret-<random> have only a modification time.
+			fi, err := e.Info()
+			if err != nil {
+				continue
+			}
+			saved = fi.ModTime()
+		}
+		if !now.Before(saved.Add(secretTTL)) {
 			out = append(out, filepath.Join(secretsDir(chat), e.Name()))
 		}
 	}

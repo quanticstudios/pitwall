@@ -219,7 +219,7 @@ func TestSecretsEnv(t *testing.T) {
 // An agent may read the file a chat gave it (ENG-4245): as cat, in a
 // command substitution and as a header, under both rules.
 func TestSecretFileReadable(t *testing.T) {
-	path := "/home/user/.local/state/pitwall/secrets/8c1f3a90d2e447a1/secret-1234567890"
+	path := "/home/user/.local/state/pitwall/secrets/8c1f3a90d2e447a1/secret-1798571968000000000-1234567890"
 	for _, cmd := range []string{
 		"cat " + path,
 		`API_KEY="$(cat ` + path + `)" ./deploy.sh`,
