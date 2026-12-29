@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -320,8 +321,24 @@ func TestSecretSendNowDuringInterrupt(t *testing.T) {
 	path, err := writeSecret(secretsDir(c.id), "unused")
 	must(t, err)
 	deadline := time.Now().Add(secretTTL)
-	c.drv = refusingInterrupt{&stubDriver{steer: session.ErrUnsupported}, func() {
+	// Pause the sweep on a failed removal before it reaches the message's file.
+	first := filepath.Join(secretsDir(c.id), "secret-1-dir")
+	must(t, os.MkdirAll(filepath.Join(first, "child"), 0o700))
+	r, w := io.Pipe()
+	defer log.SetOutput(log.Writer())
+	defer r.Close()
+	log.SetOutput(w)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer w.Close()
 		d.sweepSecrets(deadline)
+	}()
+	_, err = r.Read(make([]byte, 1))
+	must(t, err)
+	c.drv = refusingInterrupt{&stubDriver{steer: session.ErrUnsupported}, func() {
+		r.Close()
+		<-done
 		if gone(path) {
 			t.Error("Send Now lost its queued secret before Interrupt returned")
 		}
@@ -334,5 +351,29 @@ func TestSecretSendNowDuringInterrupt(t *testing.T) {
 	d.sweepSecrets(deadline)
 	if !gone(path) {
 		t.Fatal("the refused message kept its expired secret")
+	}
+}
+
+type expiringSteer struct {
+	*stubDriver
+	sweep func()
+}
+
+func (d expiringSteer) Steer(context.Context, session.Message) error {
+	d.sweep()
+	return session.ErrUnsupported
+}
+
+func TestSecretExpiresDuringSteer(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	c := &chat{id: "c1", snap: session.Snapshot{SessionState: session.StateRunning}}
+	d := &Daemon{chats: map[string]*chat{c.id: c}}
+	path, err := writeSecret(secretsDir(c.id), "unused")
+	must(t, err)
+	drv := &stubDriver{emit: func(session.Event) {}}
+	c.drv = expiringSteer{drv, func() { d.sweepSecrets(time.Now().Add(secretTTL)) }}
+	_, _, err = d.chatSend(t.Context(), c, session.Message{Text: "use " + path}, "now")
+	if err == nil || !strings.Contains(err.Error(), "expired") || len(c.cfg.Queue) != 0 || len(drv.got()) != 0 {
+		t.Fatalf("send now: %v, queue %+v, driver calls %v", err, c.cfg.Queue, drv.got())
 	}
 }

@@ -141,30 +141,49 @@ func (d *Daemon) sweepSecrets(now time.Time) time.Time {
 			continue
 		}
 		if c == nil {
-			expireSecrets(paths, d.paneQueued(id))
+			queued := d.paneQueued(id)
+			for _, path := range paths {
+				if !queued(path) {
+					logExpiryError(os.Remove(path))
+				}
+			}
 		}
 		d.mu.Unlock()
-		if c != nil && len(paths) > 0 {
-			texts := c.queuedTexts.Load()
-			expireSecrets(paths, func(path string) bool {
-				return texts != nil && slices.ContainsFunc(*texts, func(text string) bool { return strings.Contains(text, path) })
-			})
+		if c != nil {
+			for _, path := range paths {
+				logExpiryError(c.expireSecret(path))
+			}
 		}
 	}
 	return next
 }
 
-// Copy only the text. The chat loop edits queue rows in place.
-func (c *chat) publishQueuedTexts() {
-	if len(c.cfg.Queue) == 0 {
-		c.queuedTexts.Store(nil)
-		return
+func (c *chat) expireSecret(path string) error {
+	c.secretMu.Lock()
+	defer c.secretMu.Unlock()
+	for _, text := range c.queuedTexts {
+		if strings.Contains(text, path) {
+			return nil
+		}
 	}
+	return os.Remove(path)
+}
+
+// Copy only the text. The chat loop edits queue rows in place.
+func (c *chat) publishQueuedTexts() []string {
 	texts := make([]string, len(c.cfg.Queue))
 	for i, q := range c.cfg.Queue {
 		texts[i] = q.Text
 	}
-	c.queuedTexts.Store(&texts)
+	return c.swapQueuedTexts(texts)
+}
+
+func (c *chat) swapQueuedTexts(texts []string) []string {
+	c.secretMu.Lock()
+	defer c.secretMu.Unlock()
+	before := c.queuedTexts
+	c.queuedTexts = texts
+	return before
 }
 
 // paneQueued reports whether a message waiting for pane id names path.
@@ -206,13 +225,8 @@ func oldSecrets(chat string, now, next time.Time) ([]string, time.Time) {
 	return out, next
 }
 
-func expireSecrets(paths []string, queued func(path string) bool) {
-	for _, path := range paths {
-		if queued(path) {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("remove an expired secret: %v", err)
-		}
+func logExpiryError(err error) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("remove an expired secret: %v", err)
 	}
 }

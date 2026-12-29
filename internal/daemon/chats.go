@@ -99,8 +99,9 @@ type chat struct {
 	// so no turn may start that its preview did not show.
 	deleting bool
 
-	queuedTexts     atomic.Pointer[[]string] // secret expiry cannot wait for the chat loop
-	usesNewProvider atomic.Bool              // mirrored from cfg for web lists
+	secretMu        sync.Mutex // guards queuedTexts through each expiry check and removal
+	queuedTexts     []string
+	usesNewProvider atomic.Bool // mirrored from cfg for web lists
 
 	warmMu sync.Mutex // serializes recap builds while a cancelled build exits
 
@@ -1886,11 +1887,15 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 			q.Alone = true
 			c.cfg.Queue = slices.Insert(c.cfg.Queue, 0, q)
 			// A joined or retried message may already own secrets in the published queue.
-			before := c.queuedTexts.Load()
-			c.publishQueuedTexts()
-			if err := c.drv.Interrupt(ctx); err != nil {
+			before := c.publishQueuedTexts()
+			// Expiry may have won while Steer was running. Recheck after publication.
+			err := haveSecrets(c.id, m.Text)
+			if err == nil {
+				err = c.drv.Interrupt(ctx)
+			}
+			if err != nil {
 				c.cfg.Queue = c.cfg.Queue[1:]
-				c.queuedTexts.Store(before)
+				c.swapQueuedTexts(before)
 				return "", "", err
 			}
 			return "", "interrupted", nil
