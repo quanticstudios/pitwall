@@ -150,6 +150,18 @@ func TestStitch(t *testing.T) {
 	c := live(false, "p1 a", "p1 b", "p2 a", "p2 b", "p2 c")
 	rows, cells, _ = stitch(c.Rows, c.Cells, live(false, "p1 b", "", "p2 a", "p2 b", "p2 c", "p2 d"))
 	check("a blank row added", rows, cells, []string{"p1 a", "p1 b", "", "p2 a", "p2 b", "p2 c", "p2 d"})
+	// The end drawn over, as a table's rows: on from the rows above it.
+	d := live(false, "the first paragraph", "", "the second paragraph", "", "A  B", "1  2")
+	rows, cells, prefix = stitch(d.Rows, d.Cells, live(false, "the first paragraph", "", "the second paragraph", "", "A    B", "1    2", "one  3"))
+	check("the end drawn over", rows, cells, []string{"the first paragraph", "", "the second paragraph", "", "A    B", "1    2", "one  3"})
+	if prefix != 0 {
+		t.Errorf("the end drawn over: kept %d rows, want 0", prefix)
+	}
+	rows, cells, _ = stitch(d.Rows, d.Cells, live(false, "the first paragraph", "", "the second paragraph"))
+	check("a screen from further up", rows, cells, d.Rows)
+	if rows, _, _ := stitch([]string{"}", ")", "x"}, make([][]vt.Cell, 3), live(false, "}", ")", "y")); rows != nil {
+		t.Errorf("an overlap too short to tell: %q", rows)
+	}
 	rows, cells, _ = stitch(b.Rows, b.Cells, live(true, "new"))
 	check("a new block", rows, cells, []string{"new"})
 }

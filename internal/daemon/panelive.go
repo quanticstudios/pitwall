@@ -43,9 +43,21 @@ const liveGrace = 3 * time.Second
 // landedReach is how many of the transcript's last items landed reads.
 const landedReach = 50
 
+// gapAfter is how long the screen has shown nothing of the reply rows read
+// before until the chat goes on from it past a gap: Codex can draw its
+// last rows over from further up for a moment.
+const gapAfter = time.Second
+
+// gapRow stands for the rows of a reply that scrolled by unread.
+const gapRow = "…"
+
 // foldMatch is how many folded characters of a screen's block and a
 // transcript item must agree for the item to be the block's.
 const foldMatch = 60
+
+// foldPart is how many folded characters tell a part of a reply from
+// others: a block's, for landedPart, or some rows', for realign.
+const foldPart = 20
 
 // liveState is what a pane chat read off its agent's screen ahead of the
 // transcript (live) and the prompt it sent that the transcript lacks.
@@ -55,6 +67,8 @@ type liveState struct {
 	rows   []string       // the reply block from its first row, as last read
 	cells  [][]vt.Cell    // rows' cells
 	owned  int            // prefix copied from earlier snapshots
+	gap    int            // where rows go on after gapRow and its blank rows, 0 with no gap
+	lost   time.Time      // since when the screen shows none of rows, zero while it does
 	items  []session.Item // the screen's part of Live, as last read
 	echo   *session.Item  // the prompt sent, until the transcript has it
 	after  string         // the transcript's last prompt when echo was sent
@@ -99,7 +113,7 @@ func (pc *paneChat) live(l paneLive, g vt.Grid) {
 	case turn != "" && pc.tr.Running():
 		run = turn
 		if turn != pc.lv.turn {
-			pc.lv.rows, pc.lv.cells = nil, nil
+			pc.lv.rows, pc.lv.cells, pc.lv.gap, pc.lv.lost = nil, nil, 0, time.Time{}
 		}
 		pc.lv.turn, pc.lv.ended = turn, time.Time{}
 	case pc.lv.turn != "" && len(pc.lv.rows) > 0:
@@ -117,7 +131,25 @@ func (pc *paneChat) live(l paneLive, g vt.Grid) {
 	}
 	if turn != "" && l.p != nil {
 		// why: Codex can draw its reply's last rows over again from further up; the rows read so far stay until the screen catches up.
-		if rows, cells, prefix := stitch(pc.lv.rows, pc.lv.cells, lv); rows != nil {
+		rows, cells, prefix := stitch(pc.lv.rows, pc.lv.cells, lv)
+		switch {
+		case rows != nil:
+			pc.lv.lost = time.Time{}
+			if prefix < pc.lv.gap {
+				pc.lv.gap = 0
+			}
+		case run == "" || len(lv.Rows) == 0 || waits(l.act.State): // no reply on screen to go on from
+			pc.lv.lost = time.Time{}
+		case pc.lv.lost.IsZero():
+			pc.lv.lost = time.Now()
+		case time.Since(pc.lv.lost) >= gapAfter:
+			// why: the chat reads the screen only while a window shows it, so a reply can move on by more than a screen between two reads.
+			if text := agent.LiveMarkdown(pc.prov, pc.lv.cells, lv.Width); pc.landed(session.KindAssistantText, text) {
+				pc.lv.rows, pc.lv.cells, pc.lv.gap = nil, nil, 0 // an earlier message, not this one's start
+			}
+			rows, cells, prefix = pc.lv.skip(lv)
+		}
+		if rows != nil {
 			// Copy newly scrolled-off rows once so each one doesn't retain a whole screen.
 			for i := pc.lv.owned; i < prefix; i++ {
 				cells[i] = slices.Clone(cells[i])
@@ -127,7 +159,7 @@ func (pc *paneChat) live(l paneLive, g vt.Grid) {
 		}
 		pc.lv.items = pc.liveItems(turn, lv)
 	} else {
-		pc.lv.rows, pc.lv.cells, pc.lv.turn = nil, nil, ""
+		pc.lv.rows, pc.lv.cells, pc.lv.turn, pc.lv.gap, pc.lv.lost = nil, nil, "", 0, time.Time{}
 	}
 	if it, ok := pc.statusItem(run, lv.Status, time.Now()); ok {
 		pc.lv.items = append(pc.lv.items, it)
@@ -172,7 +204,12 @@ func (pc *paneChat) liveItems(turn string, lv agent.Live) []session.Item {
 	}
 	// The reply's markdown, read back off the screen, draws as the
 	// transcript's will and folds as it does for landed.
-	if text := agent.LiveMarkdown(pc.prov, pc.lv.cells, lv.Width); text != "" && !pc.landed(session.KindAssistantText, text) {
+	text := agent.LiveMarkdown(pc.prov, pc.lv.cells, lv.Width)
+	landed := pc.landed
+	if pc.lv.gap == 3 { // skip had no rows before the gap: the reply's start was never read
+		landed = pc.landedPart
+	}
+	if text != "" && !landed(session.KindAssistantText, text) {
 		add(liveReply, session.KindAssistantText, text, nil)
 	}
 	if c := lv.Command; c != "" && !pc.called(turn, c) {
@@ -204,6 +241,32 @@ func (pc *paneChat) landed(kind session.ItemKind, text string) bool {
 	return false
 }
 
+// landedPart is landed for a text whose start is unknown: one of its
+// blocks, long enough to tell, is somewhere in the item. A text with no
+// such block counts as landed: nothing could drop it once it lands.
+func (pc *paneChat) landedPart(kind session.ItemKind, text string) bool {
+	var parts []string
+	for _, b := range strings.Split(text, "\n\n") {
+		if f := agent.Fold(b, foldMatch); len(f) >= foldPart {
+			parts = append(parts, f)
+		}
+	}
+	if len(parts) == 0 {
+		return true
+	}
+	c := pc.snap.Content
+	for i := len(c) - 1; i >= max(0, len(c)-landedReach); i-- {
+		if c[i].Kind != kind {
+			continue
+		}
+		whole := agent.Fold(c[i].Text, len(c[i].Text))
+		if slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(whole, p) }) {
+			return true
+		}
+	}
+	return false
+}
+
 // called reports whether the transcript's last item in turn is a call of
 // command: agy writes a call once it ends, as its screen moves on.
 func (pc *paneChat) called(turn, command string) bool {
@@ -220,7 +283,8 @@ func (pc *paneChat) called(turn, command string) bool {
 // as read before, up to where lv's rows overlap it by two text rows or
 // more, then lv's. Blank rows
 // do not count toward the overlap: Codex draws the blank row between two
-// paragraphs only once the second has rows of its own. It is nil for a
+// paragraphs only once the second has rows of its own. With no such
+// overlap it is what realign finds. It is nil for a
 // screen with no block and for one whose block starts off the screen and
 // overlaps nothing read before, which the chat cannot place.
 // The third result counts the rows retained from the previous screen.
@@ -247,7 +311,49 @@ func stitch(rows []string, cells [][]vt.Cell, lv agent.Live) ([]string, [][]vt.C
 			return append(slices.Clone(rows[:known[i]]), lv.Rows[seen[0]:]...), append(slices.Clone(cells[:known[i]]), lv.Cells[seen[0]:]...), known[i]
 		}
 	}
+	return realign(rows, cells, lv, known, seen)
+}
+
+// realign is stitch for a screen that no longer goes on from rows' end but
+// shows some rows further up: Codex draws a table over at new widths as
+// its rows come in. It goes on from the topmost rows both have, two text
+// rows or more with foldPart letters. A screen with no row but known ones
+// is one from further up, and changes nothing. known and seen are the
+// text rows of rows and lv.Rows.
+func realign(rows []string, cells [][]vt.Cell, lv agent.Live, known, seen []int) ([]string, [][]vt.Cell, int) {
+	for j := range seen {
+		at, best := 0, 1
+		for i := range known {
+			n := 0
+			for i+n < len(known) && j+n < len(seen) && rows[known[i+n]] == lv.Rows[seen[j+n]] {
+				n++
+			}
+			if n >= best && n >= 2 {
+				at, best = i, n
+			}
+		}
+		if best < 2 || len(agent.Fold(strings.Join(rows[known[at]:known[at+best-1]+1], ""), foldPart)) < foldPart {
+			continue
+		}
+		if j+best == len(seen) {
+			return rows, cells, len(rows)
+		}
+		return append(slices.Clone(rows[:known[at]]), lv.Rows[seen[j]:]...), append(slices.Clone(cells[:known[at]]), lv.Cells[seen[j]:]...), known[at]
+	}
 	return nil, nil, 0
+}
+
+// skip is the reply as read before its first gap, gapRow, then lv's rows,
+// as stitch gives them.
+func (s *liveState) skip(lv agent.Live) ([]string, [][]vt.Cell, int) {
+	head := len(s.rows)
+	if s.gap > 0 {
+		head = s.gap - 3 // gapRow and the blank row on each side
+	}
+	rows := append(slices.Clone(s.rows[:head]), "", gapRow, "")
+	cells := append(slices.Clone(s.cells[:head]), nil, []vt.Cell{{Content: gapRow, Width: 1}}, nil)
+	s.gap, s.owned, s.lost = head+3, min(s.owned, head), time.Time{}
+	return append(rows, lv.Rows...), append(cells, lv.Cells...), s.gap
 }
 
 // texts are the indexes of rows that are not blank.
