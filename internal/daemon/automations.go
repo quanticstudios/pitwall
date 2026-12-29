@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/quanticstudios/pitwall/internal/config"
 	"github.com/quanticstudios/pitwall/internal/control"
@@ -38,8 +37,13 @@ type automationRunner struct {
 	turns map[string]bool
 	// polled holds the tabs GitHub answered for since the daemon started.
 	polled map[string]bool
-	// limitLogged holds when a cron or event start last logged errLimited.
+	// limitLogged holds when a start last logged errLimited or
+	// errCheckBusy, by automation, and a failed check, by name + " check".
 	limitLogged map[string]time.Time
+	// checking holds the automations whose check runs now.
+	checking map[string]bool
+	// checksFile orders the writes of Options.AutomationChecks.
+	checksFile sync.Mutex
 }
 
 func (r *automationRunner) sawTurns(acts []model.Activity) {
@@ -63,11 +67,15 @@ func (r *automationRunner) dropTurns(active map[string]string) {
 
 var errLimited = errors.New("automation is cooling down or at its concurrency limit")
 
-var errLongArgv = errors.New("automation prompt is too long for a Windows command line")
+var errLongArgv = errors.New("automation prompt is too long for a command line")
 
 // argvLimit bounds the command line: Windows CreateProcess takes 32,767
 // UTF-16 units. Tests set it on every platform.
 var argvLimit = map[bool]int{true: 32000}[runtime.GOOS == "windows"]
+
+// argLimit bounds one argument: Linux execve takes 128 KiB with its NUL,
+// which a payload and a check's output reach together.
+var argLimit = map[bool]int{true: 128 << 10}[runtime.GOOS == "linux"]
 
 // windowsArgv is an upper bound on cmd's length as one Windows command
 // line: quotes around each argument, a backslash before each quote or backslash.
@@ -79,39 +87,52 @@ func windowsArgv(cmd []string) int {
 	return n
 }
 
+// startAutomation runs a's check, if it has one, and starts its worker.
 func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event, branch, payload, session string) error {
-	ctx, cancel := context.WithTimeout(ctx, queuedTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
+	if a.Check == "" {
+		return d.startAutomationWorker(ctx, a, event, branch, payload, "", session)
+	}
+	if err := d.claimCheck(a, event, branch, payload); err != nil {
 		return err
 	}
-	prompt := strings.NewReplacer("{{repo}}", a.Repo, "{{event}}", event, "{{branch}}", branch, "{{payload}}", payload).Replace(a.Prompt)
+	return d.startChecked(ctx, a, event, branch, payload, session)
+}
+
+// automationCmd is a's worker's command and environment. Text that replaces
+// one placeholder never expands another.
+func (d *Daemon) automationCmd(a config.Automation, event, branch, payload, check string) (cmd, vars []string, err error) {
+	swaps := []string{"{{repo}}", a.Repo, "{{event}}", event, "{{branch}}", branch, "{{payload}}", payload}
+	if a.Check != "" {
+		swaps = append(swaps, "{{check}}", check)
+	}
+	prompt := strings.NewReplacer(swaps...).Replace(a.Prompt)
 	if a.Role != "" {
 		prompt = a.Role + "\n" + prompt
 	}
 	if strings.TrimSpace(prompt) == "" || strings.HasPrefix(prompt, "-") {
-		return errors.New("automation needs a prompt that does not start with a flag")
+		return nil, nil, errors.New("automation needs a prompt that does not start with a flag")
 	}
-	// The prompt can carry a webhook body. It only ever goes in as the last
-	// argv element, which exec passes on without a shell. The program is
-	// always config's agent or the preset's agent, never the prompt.
+	// The prompt can carry a webhook body or a check's output. It only ever
+	// goes in as the last argv element, which exec passes on without a shell.
+	// The program is always config's agent or the preset's agent, never the
+	// prompt.
 	if (a.Agent == "") == (a.Preset == "") {
-		return errors.New("automation needs one agent or preset")
+		return nil, nil, errors.New("automation needs one agent or preset")
 	}
 	args := []string{prompt}
 	if a.Agent != "" {
 		args = []string{a.Agent, prompt}
 	}
 	r := &d.automations
-	cmd, vars, err := control.Launch(r.settings, a.Preset, a.Guarded, args)
+	cmd, vars, err = control.Launch(r.settings, a.Preset, a.Guarded, args)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if len(cmd) < 2 || cmd[0] == "" {
-		return errors.New("automation preset has no agent to run")
+		return nil, nil, errors.New("automation preset has no agent to run")
 	}
-	if argvLimit > 0 && windowsArgv(cmd) > argvLimit {
-		return errLongArgv
+	if argvLimit > 0 && windowsArgv(cmd) > argvLimit || argLimit > 0 && len(prompt) >= argLimit {
+		return nil, nil, errLongArgv
 	}
 	if r.settings.GuardSecrets {
 		vars = guard.WithSecrets(vars)
@@ -121,16 +142,13 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 			vars = append(vars, hook.SecretEnv+"=")
 		}
 	}
-	d.mu.Lock()
-	session, err = d.targetSession(session, "")
-	if err != nil {
-		d.mu.Unlock()
-		return err
-	}
-	if r.workers == nil {
-		r.workers = map[string]string{}
-		r.last = map[string]time.Time{}
-	}
+	return cmd, vars, nil
+}
+
+// automationLimited reports whether a cools down or has all its workers.
+// Callers hold d.mu.
+func (d *Daemon) automationLimited(a config.Automation, now time.Time) bool {
+	r := &d.automations
 	count := 0
 	for _, name := range r.workers {
 		if name == a.Name {
@@ -150,8 +168,32 @@ func (d *Daemon) startAutomation(ctx context.Context, a config.Automation, event
 			}
 		}
 	}
+	return count >= a.MaxConcurrent || now.Sub(r.last[a.Name]) < a.Cooldown
+}
+
+func (d *Daemon) startAutomationWorker(ctx context.Context, a config.Automation, event, branch, payload, check, session string) error {
+	ctx, cancel := context.WithTimeout(ctx, queuedTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cmd, vars, err := d.automationCmd(a, event, branch, payload, check)
+	if err != nil {
+		return err
+	}
+	r := &d.automations
+	d.mu.Lock()
+	session, err = d.targetSession(session, "")
+	if err != nil {
+		d.mu.Unlock()
+		return err
+	}
+	if r.workers == nil {
+		r.workers = map[string]string{}
+		r.last = map[string]time.Time{}
+	}
 	now := time.Now()
-	if count >= a.MaxConcurrent || now.Sub(r.last[a.Name]) < a.Cooldown {
+	if d.automationLimited(a, now) {
 		d.mu.Unlock()
 		return errLimited
 	}
@@ -188,20 +230,26 @@ func (d *Daemon) automationHooks(ctx context.Context) http.Handler {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, automationTextMax))
 			var size *http.MaxBytesError
 			if errors.As(err, &size) {
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
 				return
 			}
-			if err != nil || !utf8.Valid(body) || strings.IndexByte(string(body), 0) >= 0 {
+			if err != nil || !plainText(body) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			switch d.startAutomation(ctx, a, "webhook", "", string(body), "") {
+			if a.Check == "" {
+				err = d.startAutomation(ctx, a, "webhook", "", string(body), "")
+			} else if err = d.claimCheck(a, "webhook", "", string(body)); err == nil {
+				// The sender does not wait for the check.
+				d.worktreeJobs.Go(func() { d.logAutomation(a, d.startChecked(ctx, a, "webhook", "", string(body), "")) })
+			}
+			switch err {
 			case nil:
 				w.WriteHeader(http.StatusAccepted)
-			case errLimited:
+			case errLimited, errCheckBusy:
 				w.WriteHeader(http.StatusTooManyRequests)
 			case errLongArgv:
 				http.Error(w, errLongArgv.Error(), http.StatusRequestEntityTooLarge)
@@ -258,28 +306,35 @@ func (d *Daemon) automationEvent(event string, w model.Workspace) {
 }
 
 func (d *Daemon) runAutomation(ctx context.Context, a config.Automation, event, branch, session string) {
-	d.worktreeJobs.Go(func() {
-		err := d.startAutomation(ctx, a, event, branch, "", session)
-		if err == errLimited {
-			// A worker that never reports again holds its slot: say so, hourly.
-			d.mu.Lock()
-			r := &d.automations
-			quiet := time.Since(r.limitLogged[a.Name]) < time.Hour
-			if !quiet {
-				if r.limitLogged == nil {
-					r.limitLogged = map[string]time.Time{}
-				}
-				r.limitLogged[a.Name] = time.Now()
-			}
-			d.mu.Unlock()
-			if quiet {
-				return
-			}
-		}
-		if err != nil {
-			log.Printf("automation %s: %q", a.Name, logs.Redact(err.Error()))
-		}
-	})
+	d.worktreeJobs.Go(func() { d.logAutomation(a, d.startAutomation(ctx, a, event, branch, "", session)) })
+}
+
+// logAutomation logs why a start nobody waits for did not start a worker.
+func (d *Daemon) logAutomation(a config.Automation, err error) {
+	if err == nil || errors.As(err, new(checkError)) { // runCheck logs its own
+		return
+	}
+	// A worker that never reports again holds its slot: say so, hourly.
+	if (err == errLimited || err == errCheckBusy) && !d.logHourly(a.Name) {
+		return
+	}
+	log.Printf("automation %s: %q", a.Name, logs.Redact(err.Error()))
+}
+
+// logHourly reports whether key was last logged an hour ago or more, and
+// if so counts it as logged now.
+func (d *Daemon) logHourly(key string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	r := &d.automations
+	if time.Since(r.limitLogged[key]) < time.Hour {
+		return false
+	}
+	if r.limitLogged == nil {
+		r.limitLogged = map[string]time.Time{}
+	}
+	r.limitLogged[key] = time.Now()
+	return true
 }
 
 func (d *Daemon) serveAutomationHooks(ctx context.Context, ln net.Listener) func() {

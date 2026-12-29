@@ -24,7 +24,9 @@ type AutomationConfig struct {
 	Agent         string `toml:"agent" doc:"Agent command to run instead of a preset."`
 	Preset        string `toml:"preset" doc:"Agent preset to use instead of an agent command."`
 	Role          string `toml:"role" doc:"Instructions to prepend to the prompt."`
-	Prompt        string `toml:"prompt" doc:"Worker prompt with optional {{repo}}, {{event}}, {{branch}} and {{payload}} substitutions."`
+	Prompt        string `toml:"prompt" doc:"Worker prompt with optional {{repo}}, {{event}}, {{branch}} and {{payload}} substitutions, and {{check}} with check set."`
+	Check         string `toml:"check" doc:"Shell command run in repo first. The worker starts only when it exits 0 with output."`
+	CheckTimeout  string `toml:"check_timeout" doc:"Longest time check may run, up to 5m. Defaults to 30s."`
 	BranchPrefix  string `toml:"branch_prefix" doc:"Prefix for worktree branches. Defaults to the automation name."`
 	Guarded       *bool  `toml:"guarded" doc:"Require guard hooks for workers. Defaults to true."`
 	Cooldown      string `toml:"cooldown" doc:"Minimum time between starts, such as 10m."`
@@ -35,9 +37,14 @@ type Automation struct {
 	AutomationConfig
 	Enabled, Guarded bool
 	Cooldown         time.Duration
+	CheckTimeout     time.Duration // 0 without Check
 	MaxConcurrent    int
 	schedule         [5]uint64
 }
+
+// MaxCheckTimeout is the longest check_timeout: a manual trigger waits for
+// the check.
+const MaxCheckTimeout = 5 * time.Minute
 
 var automationName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 var secretName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
@@ -54,6 +61,10 @@ func resolveAutomations(rows []AutomationConfig, s Settings) ([]Automation, []is
 		var err error
 		if r.Cooldown != "" {
 			a.Cooldown, err = time.ParseDuration(r.Cooldown)
+		}
+		var checkErr error
+		if r.Check != "" {
+			a.CheckTimeout, checkErr = time.ParseDuration(cmp.Or(r.CheckTimeout, "30s"))
 		}
 		a.Repo = cmp.Or(r.Repo, r.Dir)
 		a.BranchPrefix = cmp.Or(r.BranchPrefix, r.Name)
@@ -72,6 +83,10 @@ func resolveAutomations(rows []AutomationConfig, s Settings) ([]Automation, []is
 			msg = "set one agent or known preset"
 		case err != nil || a.Cooldown < 0 || a.MaxConcurrent < 1:
 			msg = "use a nonnegative cooldown and positive max_concurrent"
+		case r.Check == "" && r.CheckTimeout != "":
+			msg = "check_timeout requires check"
+		case r.Check != "" && (strings.TrimSpace(r.Check) == "" || checkErr != nil || a.CheckTimeout <= 0 || a.CheckTimeout > MaxCheckTimeout):
+			msg = "use a check command and a check_timeout above 0s and up to 5m"
 		case r.Cron != "" && (r.Event != "" || r.Webhook != "") || r.Event != "" && r.Webhook != "":
 			msg = "set only one trigger"
 		case r.Webhook == "" && r.SecretEnv != "":

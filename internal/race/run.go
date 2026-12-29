@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -24,36 +25,48 @@ import (
 // an error that says so; once ctx ends the error is ctx's. Whatever check
 // left running is stopped before Run returns.
 func Run(ctx context.Context, dir, check string, limit time.Duration) (float64, error) {
-	timed, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	cmd := exec.CommandContext(timed, "sh", "-c", check)
-	cmd.Dir, cmd.Env = dir, gitenv.Clean(os.Environ())
-	nowindow.Set(cmd)
-	childproc.Bound(cmd)
 	var score *float64
 	stdout := &lines{each: func(s string) {
 		if n, ok := number(s); ok && len(s) < maxLine { // a cut line may go on
 			score = &n
 		}
 	}}
+	err := Exec(ctx, dir, check, limit, stdout)
+	stdout.end()
+	switch {
+	case err != nil:
+		return 0, err
+	case score == nil:
+		return 0, errors.New("no number: no line of its output is only a number")
+	}
+	return *score, nil
+}
+
+// Exec is Run without the score: stdout gets what check prints.
+func Exec(ctx context.Context, dir, check string, limit time.Duration, stdout io.Writer) error {
+	timed, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	cmd := exec.CommandContext(timed, "sh", "-c", check)
+	cmd.Dir, cmd.Env = dir, gitenv.Clean(os.Environ())
+	nowindow.Set(cmd)
+	childproc.Bound(cmd)
 	var said string // the last line on stderr
 	stderr := &lines{each: func(s string) { said = cmp.Or(strings.TrimSpace(s), said) }}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	release, err := childproc.Start(cmd)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	err = cmd.Wait()
 	childproc.StopRest(cmd) // or it would run beside the next measurement
 	release()
-	stdout.end()
 	stderr.end()
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:
-		return 0, ctx.Err()
+		return ctx.Err()
 	case err != nil && timed.Err() != nil:
-		return 0, fmt.Errorf("timed out after %s", limit)
+		return fmt.Errorf("timed out after %s", limit)
 	case errors.As(err, &exit):
 		msg := fmt.Sprintf("exit %d", exit.ExitCode())
 		if exit.ExitCode() < 0 {
@@ -62,16 +75,12 @@ func Run(ctx context.Context, dir, check string, limit time.Duration) (float64, 
 		if said != "" {
 			msg += ": " + said
 		}
-		return 0, errors.New(msg)
+		return errors.New(msg)
 	case errors.Is(err, exec.ErrWaitDelay):
 		// why: it was stopped, and might have printed the score.
-		return 0, errors.New("a process it started was still running and held its output open")
-	case err != nil:
-		return 0, err
-	case score == nil:
-		return 0, errors.New("no number: no line of its output is only a number")
+		return errors.New("a process it started was still running and held its output open")
 	}
-	return *score, nil
+	return err
 }
 
 // number is the finite decimal number s holds.
