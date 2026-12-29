@@ -226,10 +226,7 @@ func handOff(bin string) error {
 // why: bin, not os.Executable: on Windows the install renamed this process's
 // binary to pitwall.exe.old.
 func restartDaemon(path, bin string) error {
-	if err := stopIncompatibleDaemon(path); err != nil {
-		return err
-	}
-	nc, err := startDaemonOf(path, bin)
+	nc, err := replaceDaemon(path, bin)
 	if err != nil {
 		return err
 	}

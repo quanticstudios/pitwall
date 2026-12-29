@@ -74,6 +74,10 @@ instead of changing it.
   while the local review does.
 - Stdlib first. A new dependency needs a reason in the commit message.
 - One runnable test per non-trivial piece of logic. No test frameworks.
+- For an isolated daemon, point `HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME`,
+  `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR` at a private temporary
+  folder. Unset `PITWALL_SOCKET`, `PITWALL_PANE` and `PITWALL_ATTACH`.
+  Check that `pitwall/daemon.log` appears there. Stop the test daemon afterward.
 - GUI windows only through `agent-ws` (skill `agent-desktop`): never launch a
   window on the user's desktop. `agent-ws down <name>` when done.
 - Never list processes with arguments (`ps aux`, `ps -ef`, `pgrep -a`,

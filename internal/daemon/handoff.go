@@ -42,14 +42,15 @@ type (
 	handoffRequest struct{ Version int }
 	// handoffBundle is followed by Panes handoffPanes, then FDs
 	// descriptors: the listener, then each running pane's PTY master in
-	// order.
+	// order, then the optional state lock.
 	handoffBundle struct {
-		Version  int
-		State    model.State
-		Panes    int
-		FDs      int
-		Chats    []handoffChat
-		FleetSeq uint64 // highest assigned sequence, including unwritten records
+		Version   int
+		State     model.State
+		Panes     int
+		FDs       int
+		StateLock bool
+		Chats     []handoffChat
+		FleetSeq  uint64 // highest assigned sequence, including unwritten records
 	}
 	handoffPane struct {
 		ID         string

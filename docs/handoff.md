@@ -79,6 +79,7 @@ says it is ready, so exactly one daemon ever reads the PTYs.
 | Item | How |
 | --- | --- |
 | PTY master, one per running pane | fd over `SCM_RIGHTS` |
+| state folder lock | final fd over `SCM_RIGHTS` when `handoffBundle.StateLock` is set |
 | listening socket | fd over `SCM_RIGHTS` |
 | pane id, PID, size | `handoffPane` |
 | screen, scrollback, modes, parser state | `vt.Save` snapshot; kitty graphics images are not kept, so they vanish from the panes |
@@ -92,6 +93,16 @@ starts later cannot inherit another pane's master. A truncated control
 message refuses the handoff. The sender reads each fd through `SyscallConn`:
 `File.Fd` would switch the file description, shared with the old daemon's
 own copy, to blocking mode.
+
+Both daemons hold the same lock on `daemon.lock` until one exits.
+The receiver checks that the descriptor belongs to its state folder
+before opening logs or restoring panes. When the sender has no state
+lock, as in v0.6.11, the receiver takes the lock itself.
+
+For a full restart, the process that stops the daemon holds `restart.lock`
+until the replacement listens. Only its child on the same socket can
+take `daemon.lock` during that interval. The OS releases both locks when
+their owners exit. Stale files do not block startup.
 
 Freezing a pane sets its read and write deadlines in the past. The reader
 writes what it already read into the emulator and parks, so the snapshot

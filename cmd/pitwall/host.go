@@ -358,15 +358,12 @@ func runRemoteStart(args []string, out io.Writer) error {
 	nc, err := net.Dial("unix", path)
 	if err == nil && slices.Equal(args, []string{"--restart"}) && refuses(nc) {
 		nc.Close()
-		if err := stopIncompatibleDaemon(path); err != nil {
-			return err
-		}
-		err = errors.New("stopped")
+		nc, err = replaceDaemon(path, "")
+	} else if err != nil {
+		nc, err = startDaemon(path)
 	}
 	if err != nil {
-		if nc, err = startDaemon(path); err != nil {
-			return err
-		}
+		return err
 	}
 	nc.Close()
 	_, err = fmt.Fprintf(out, "%s\t%d\t%d\t%s\t%s\n", remoteMark, proto.Version, proto.Level, versionString(), path)

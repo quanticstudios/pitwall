@@ -337,17 +337,7 @@ func exit(cmd string, err error) {
 	}
 }
 
-// runDaemon holds an exclusive lock next to the socket for its lifetime, so
-// of two daemons started at once only one restores panes and binds; the
-// other exits cleanly.
 func runDaemon() (err error) {
-	// Started by a window, stderr is crash.log, which is for crash traces.
-	w, _ := logs.Start(filepath.Join(stateDir(), "daemon.log"), "daemon", versionString(), term.IsTerminal(os.Stderr.Fd()))
-	defer w.Close(time.Second)
-	log.Printf("daemon starting")
-	defer func() {
-		log.Printf("daemon stopped: %s", outcome(err))
-	}()
 	path, err := proto.SocketPath()
 	if err != nil {
 		return err
@@ -367,6 +357,18 @@ func runDaemon() (err error) {
 		c.Close()
 		return errors.New("a daemon is already running on " + path)
 	}
+	state, err := lockState(path)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	// Started by a window, stderr is crash.log, which is for crash traces.
+	w, _ := logs.Start(filepath.Join(stateDir(), "daemon.log"), "daemon", versionString(), term.IsTerminal(os.Stderr.Fd()))
+	defer w.Close(time.Second)
+	log.Printf("daemon starting")
+	defer func() {
+		log.Printf("daemon stopped: %s", outcome(err))
+	}()
 	if err := lock.Truncate(0); err != nil {
 		return err
 	}
@@ -379,7 +381,9 @@ func runDaemon() (err error) {
 		return err
 	}
 	daemonSetup(path)
-	d, err := daemon.NewWith(daemonOptions())
+	o := daemonOptions()
+	o.StateLock = state
+	d, err := daemon.NewWith(o)
 	if err != nil {
 		ln.Close()
 		return err
@@ -447,20 +451,42 @@ func daemonSetup(path string) {
 // could not to answer, which handOff passes as fd 3, and closes it before
 // any pane can start and inherit it.
 func runHandoffDaemon(answer *os.File) (err error) {
-	w, _ := logs.Start(filepath.Join(stateDir(), "daemon.log"), "daemon", versionString(), term.IsTerminal(os.Stderr.Fd()))
-	defer w.Close(time.Second)
-	log.Printf("daemon starting, taking over the running one")
-	defer func() {
-		log.Printf("daemon stopped: %s", outcome(err))
-	}()
 	path, err := proto.SocketPath()
-	if err == nil {
-		daemonSetup(path)
-	}
 	var d *daemon.Daemon
 	var ln net.Listener
+	// A restart waits for the socket lock before it starts the replacement.
+	var socketLock *os.File
+	defer func() {
+		if socketLock != nil {
+			socketLock.Close()
+		}
+	}()
+	var state *os.File
+	var w *logs.Writer
 	if err == nil {
-		d, ln, err = daemon.Takeover(path, daemonOptions())
+		d, ln, err = daemon.Takeover(path, daemon.Options{OnTakeover: func(lock *os.File) (daemon.Options, error) {
+			state, err = takeoverLock(lock, path)
+			if err != nil {
+				return daemon.Options{}, err
+			}
+			w, _ = logs.Start(filepath.Join(stateDir(), "daemon.log"), "daemon", versionString(), term.IsTerminal(os.Stderr.Fd()))
+			daemonSetup(path)
+			o := daemonOptions()
+			o.StateLock = state
+			return o, nil
+		}})
+	}
+	if state != nil {
+		defer state.Close()
+	}
+	if w != nil {
+		defer w.Close(time.Second)
+		defer func() { log.Printf("daemon stopped: %s", outcome(err)) }()
+	}
+	if err == nil {
+		if e := writeOwner(state, "daemon", path); e != nil {
+			log.Printf("daemon state lock: %q", e)
+		}
 	}
 	msg := "ok"
 	if err != nil {
@@ -477,7 +503,7 @@ func runHandoffDaemon(answer *os.File) (err error) {
 	if lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		log.Printf("daemon lock: %q", err)
 	} else {
-		defer lock.Close()
+		socketLock = lock
 		go func() {
 			err := waitLock(lock)
 			if err == nil {
