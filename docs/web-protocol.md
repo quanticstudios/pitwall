@@ -591,6 +591,9 @@ queued instead (with a `message` saying so) when the provider cannot.
 `how: "now"` steers too, and when the provider cannot steer, interrupts the
 running turn and sends the message first, alone.
 `how: "queue"` always queues. A queued send has no `turnId`.
+Pitwall answers `ok` for a queued message once it is on disk. When it cannot
+write the chat, on a full disk for example, it answers `busy` with the reason
+and queues nothing, so the client keeps the text and can send it again.
 
 ```json
 {"type": "send", "id": "7", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "text": "Stop editing the fixtures", "how": "steer"}
@@ -644,6 +647,11 @@ Attachments support up to 20 entries per message: `image` (`image/png`,
 media attachments count together toward the 25 MiB combined limit.
 Changes use `session.patch`, including an empty array when the last message
 leaves.
+A change pitwall cannot write to disk answers `busy` with the reason, and the
+queue stays as it was, in the snapshot and on disk.
+The chat gets a `system` item that says it is not saved, also when a turn
+runs while the disk is full. Pitwall tries again every 2 seconds and adds
+another `system` item once the chat is saved. Queued messages wait until then.
 The config remains the durable queue; loading an older config-only queue
 publishes it into the snapshot before a read.
 
@@ -3238,7 +3246,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | --- | --- |
 | `not-found` | no such chat, request, turn, session, tab or pane |
 | `conflict` | someone answered first, the chat is archived, the tab is pinned, a tab has that name; a control command the daemon refused, with its words |
-| `busy` | the chat cannot take this now, for example `rewind` while a turn runs; 64 `waitPane` already pending; two `gitClone` already running |
+| `busy` | the chat cannot take this now, for example `rewind` while a turn runs, or a queue change while the disk is full; 64 `waitPane` already pending; two `gitClone` already running |
 | `unsupported` | this provider cannot, or this server does not know the command |
 | `provider` | the provider refused; `message` has its words |
 | `invalid` | the command is malformed: a missing field, a bad value, too many attachments |
