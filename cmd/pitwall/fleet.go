@@ -377,6 +377,8 @@ func printFleet(out io.Writer, data map[string]any) error {
 			tab := "queued"
 			if t.Workspace != "" {
 				tab = "@" + t.Workspace
+			} else if !t.Queued() {
+				tab = "landed"
 			}
 			local := ""
 			if t.Local {

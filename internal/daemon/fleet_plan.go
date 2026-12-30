@@ -88,7 +88,7 @@ func (d *Daemon) takeFleetPlan(old, id string) {
 		if mine := p.Task(t.ID); mine == nil {
 			p.Tasks = append(p.Tasks, t)
 		} else if mine.Queued() {
-			mine.Workspace, mine.QueuedAt = t.Workspace, t.QueuedAt
+			mine.Workspace, mine.QueuedAt, mine.Landed = t.Workspace, t.QueuedAt, t.Landed
 		}
 	}
 	if p.Cast == nil {
@@ -234,9 +234,21 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 		return err
 	}
 	now := time.Now()
+	old := d.st.Fleet[owner]
 	for i := range p.Tasks {
-		if p.Tasks[i].Queued() && p.Tasks[i].QueuedAt.IsZero() {
-			p.Tasks[i].QueuedAt = now
+		t := &p.Tasks[i]
+		if previous := old.Task(t.ID); previous != nil {
+			if previous.Ticket != t.Ticket { // other work: what landed before it was planned is not it
+				t.QueuedAt, t.Landed = time.Time{}, time.Time{}
+			} else if t.Landed.IsZero() {
+				t.Landed = previous.Landed
+			}
+		}
+		if t.Workspace != "" {
+			t.Landed = time.Time{} // a tab does it again, and says itself how far it is
+		}
+		if t.Queued() && t.QueuedAt.IsZero() {
+			t.QueuedAt = now
 		}
 	}
 	bound := map[string]string{}
@@ -256,7 +268,6 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 			}
 		}
 	}
-	old := d.st.Fleet[owner]
 	for _, t := range old.Tasks {
 		if bound[t.Workspace] == "" {
 			if l := d.taskLane(t.Workspace); l != nil && t.Outcome != nil {
@@ -266,12 +277,9 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 	}
 	for i := range p.Tasks {
 		t := &p.Tasks[i]
-		t.Outcome, t.Landed = nil, time.Time{}
+		t.Outcome = nil
 		if previous := old.Task(t.ID); previous != nil {
 			t.Outcome = previous.Outcome
-			if previous.Ticket == t.Ticket {
-				t.Landed = previous.Landed
-			}
 		}
 		if l := d.taskLane(t.Workspace); l != nil && t.Outcome == nil {
 			t.Outcome, l.Outcome = l.Outcome, nil

@@ -645,9 +645,51 @@ func TestLandFleetTasks(t *testing.T) {
 	if !slices.Equal(queued, []string{"t2", "t3", "t4"}) || !p.Task("t0").Landed.IsZero() {
 		t.Fatalf("queued %v, tasks %+v", queued, p.Tasks)
 	}
+
+	// Another ticket under the same id is new work, planned now.
+	other := p.Clone()
+	other.Task("t1").Ticket = "ENG-9"
+	must(t, d.setFleetPlan(orch, other))
+	if o, _ := plan(d, orch); !o.Task("t1").Queued() || !o.Task("t1").QueuedAt.After(p.Task("t1").QueuedAt) {
+		t.Errorf("a new ticket kept what the old one had: %+v", o.Task("t1"))
+	}
+	must(t, d.setFleetPlan(orch, p))
+	d.landFleetTasks(t.Context())
+
+	// A worker that leaves the plan while git runs takes its repo along.
+	d.o.LandedTickets = func(_ context.Context, repo string, _ time.Time) (map[string]time.Time, error) {
+		must(t, d.patchFleetPlan(orch, model.FleetPatch{RemoveTasks: []string{"t0"}}))
+		if repo == "/work" {
+			return map[string]time.Time{"ENG-2": now.Add(time.Hour)}, nil
+		}
+		return nil, nil
+	}
+	d.landFleetTasks(t.Context())
+	if o, _ := plan(d, orch); !o.Task("t2").Queued() {
+		t.Error("a repo that left the plan landed a task")
+	}
+
+	// A closed orchestrator's landed task stays landed in the tab that takes
+	// its plan, queued there or not; a tab that runs it again counts instead.
+	d.mu.Lock()
+	next := model.Workspace{ID: "next", SessionID: d.workspace(orch).SessionID}
+	d.st.Workspaces = append(d.st.Workspaces, next)
+	d.mu.Unlock()
+	must(t, d.setFleetPlan("next", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1"}}}))
+	d.mu.Lock()
+	d.takeFleetPlan(orch, "next")
+	d.mu.Unlock()
+	p, _ = plan(d, "next")
+	if len(p.Tasks) != 4 || p.Task("t1").Landed.IsZero() {
+		t.Errorf("the plan's new tab has %+v", p.Tasks)
+	}
 	for _, l := range fleet.Build(fleet.Input{State: snapshot(d), Now: now}).Lanes() {
 		if l.Task == "t1" || l.Task == "t3" && len(l.WaitsFor) > 0 {
 			t.Errorf("lane %s still waits: %+v", l.Task, l.WaitsFor)
 		}
+	}
+	must(t, d.attachFleetTask("next", "t1", orch))
+	if p, _ = plan(d, "next"); !p.Task("t1").Landed.IsZero() {
+		t.Error("a task a tab runs again still counts as landed")
 	}
 }

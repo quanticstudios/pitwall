@@ -43,6 +43,7 @@ func retroState(start time.Time) model.State {
 		Fleet: map[string]model.FleetPlan{"w0": {
 			Stacks: []model.FleetStack{{Name: "st", Branch: "st", PR: 9, Pull: &model.PR{Number: 9, State: model.PRMerged}}},
 			Tasks: []model.FleetTask{
+				{ID: "landed", Ticket: "DEMO-99", Landed: start}, // no worker and nothing left to do: not in a retro
 				{ID: "DEMO-1", Ticket: "DEMO-1", Title: "First", Workspace: "w1", Outcome: &model.FleetOutcome{
 					Started: start, FirstPR: start.Add(23 * time.Minute), FailingHeads: []string{"a", "b"}, Drivers: []string{"Sol", "Sol"},
 					Agent: "engineer", Respawns: 1, Fixes: 2, Result: model.PRMerged}},

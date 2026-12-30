@@ -427,7 +427,11 @@ const Version = 18
 // Level 162 added PageWindow, OpenPage and PageOpened (OpenPageLevel).
 //
 // Level 163 added SecretSave and SecretSaved (SecretLevel, ENG-4245).
-const Level = 163
+//
+// Level 164 added model.FleetTask.Landed: a planned task's work reached the
+// default branch without a tab. An older peer drops it and shows the task as
+// queued.
+const Level = 164
 
 // SecretLevel added SecretSave and SecretSaved. A client never sends a
 // value to an older daemon.

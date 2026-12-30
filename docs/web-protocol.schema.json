@@ -6555,6 +6555,9 @@
         },
         "Outcome": {
           "$ref": "#/$defs/fleetOutcome"
+        },
+        "Landed": {
+          "type": "string"
         }
       },
       "additionalProperties": false
