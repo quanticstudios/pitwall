@@ -80,13 +80,15 @@ func (c *chatView) terminalQuestion(gtx C, th *theme.Theme, env chatEnv, done fu
 			return layout.Inset{Left: 6, Right: 6, Top: 8}.Layout(gtx, inner)
 		}
 	}
-	if q.Other && len(q.Options) == 0 {
-		w = append(w, btnWrap(func(gtx C) D { return cardField(gtx, th, &k.other, &k.otherBox, "Other") }))
+	if q.Other {
+		w = append(w, btnWrap(func(gtx C) D { return cardField(gtx, th, &k.other, &k.otherBox, typeHint(len(q.Options))) }))
 		canSendOther := live && strings.TrimSpace(k.other.Text()) != ""
 		if k.otherSend.Clicked(gtx) && canSendOther {
 			answer(-2, k.other.Text())
 		}
-		w = append(w, btnWrap(func(gtx C) D { return cardButton(gtx, th, &k.otherSend, false, canSendOther, "Send Other") }))
+		if len(q.Options) == 0 || strings.TrimSpace(k.other.Text()) != "" {
+			w = append(w, btnWrap(func(gtx C) D { return cardButton(gtx, th, &k.otherSend, true, canSendOther, "Send") }))
+		}
 	}
 	if q.Submit {
 		if k.submit.Clicked(gtx) {

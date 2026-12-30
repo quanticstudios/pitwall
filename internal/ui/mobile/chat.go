@@ -123,6 +123,7 @@ func (e *chatEnv) now() time.Time {
 
 // chatView is an open tab's chat.
 type chatView struct {
+	swap  dockSwap
 	dockH int // the pixels the composer, or the approval in its place, covers at the bottom
 	*chatDraft
 	pane       string
@@ -348,14 +349,14 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 						)
 					}),
 					layout.Rigid(func(gtx C) D {
-						if !env.Open || !asks(t) {
+						if !env.Open || !asks(t) || docks(env) {
 							return D{}
 						}
 						return c.askCard(gtx, th, env)
 					}),
 					layout.Rigid(func(gtx C) D { return c.awayCard(gtx, th, env) }),
 					layout.Rigid(func(gtx C) D {
-						d := c.composer(gtx, th, env)
+						d := c.dock(gtx, th, env)
 						top = total - d.Size.Y
 						return d
 					}),
@@ -365,7 +366,9 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 	)
 	c.awayTrack(env)
 	c.menus(gtx, th, env, top)
-	c.slash(gtx, th, env, top)
+	if !docks(env) {
+		c.slash(gtx, th, env, top)
+	}
 	c.tabMenuLayout(gtx, th, env)
 	c.crewSheetLayout(gtx, th, env)
 	if l := c.tapped; l != "" {
