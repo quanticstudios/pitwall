@@ -92,7 +92,7 @@ func (p Place) From(dir string, here bool) Place {
 
 // URL is p as a file URL, which FileLink reads back.
 func (p Place) URL() string {
-	u := FileURL(p.Path)
+	u := escapeLine(FileURL(p.Path))
 	switch l := p.Lines; {
 	case l.From == 0 && p.Frag != "":
 		return u + "#" + (&url.URL{Fragment: p.Frag}).EscapedFragment()
@@ -121,22 +121,25 @@ func FileLink(link string) (p Place, ok bool) {
 		if !strings.EqualFold(u.Scheme, "file") {
 			return Place{}, false
 		}
-		path, frag = u.Path, u.Fragment
-		path = fileURLPath(path)
+		path, frag = u.EscapedPath(), u.Fragment
 	} else {
 		// why: a folder may have a # in its name, a fragment has no slash.
 		if i := strings.LastIndexByte(path, '#'); i >= 0 && !strings.Contains(path[i:], "/") {
 			path, frag = path[:i], path[i+1:]
 		}
 		path, _, _ = strings.Cut(path, "?")
-		if un, err := url.PathUnescape(path); err == nil {
-			path = un
-		}
 	}
+	// why: before decoding, so report%3A10 stays a file's name.
 	if m := lineSuffix.FindString(path); m != "" {
 		path = strings.TrimSuffix(path, m)
 		first, _, _ := strings.Cut(m[1:], ":")
 		p.Lines.From = lineNo(first)
+	}
+	if un, err := url.PathUnescape(path); err == nil {
+		path = un
+	}
+	if isURL {
+		path = fileURLPath(path)
 	}
 	if m := lineAnchor.FindStringSubmatch(frag); m != nil {
 		p.Lines, frag = Lines{lineNo(m[1]), lineNo(m[2])}, ""

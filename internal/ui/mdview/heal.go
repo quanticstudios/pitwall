@@ -37,7 +37,6 @@ func Heal(src string) string {
 	if fence != "" {
 		return src
 	}
-	src = citeOpen.ReplaceAllString(src, "")
 	body := strings.TrimRight(src, " \t")
 	tail := body[min(start, len(body)):]
 	scan := func(s string) []string {
@@ -98,6 +97,10 @@ func Heal(src string) string {
 			lineStart = c == '\n' || lineStart && c == ' '
 		}
 		return open
+	}
+	if cut := healCitation(tail, scan); cut != tail {
+		body = strings.TrimRight(body[:len(body)-(len(tail)-len(cut))], " \t")
+		tail = body[min(start, len(body)):]
 	}
 	open := scan(tail)
 	if len(open) == 0 && strings.HasSuffix(tail, "`") {
