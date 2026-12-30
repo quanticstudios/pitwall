@@ -20,14 +20,15 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// tabMenu is the title pill's menu: Crew when the tab has lanes, Screen for a
+// tabMenu is the header's menu: Latest message while scrolled up, Crew when
+// the tab has lanes, Screen for a
 // terminal tab, Merge when green for one with a pull request, Clear merge
 // alert after pitwall turned that off, Restart for a tab whose command
 // exited, and Close tab, which asks for a second tap.
 type tabMenu struct {
-	more, scrim, crew, screen, green, clear, restart, close widget.Clickable
-	open, armed                                             bool
-	gone                                                    bool // the tab closed from here: the chat leaves
+	more, scrim, latest, crew, screen, green, clear, restart, close widget.Clickable
+	open, armed                                                     bool
+	gone                                                            bool // the tab closed from here: the chat leaves
 }
 
 // tabActions reports which of the menu's actions env's tab takes.
@@ -51,7 +52,7 @@ func mergeGreen(env chatEnv) *remote.AutoMerge {
 // hasMenu reports whether the menu has anything for env's tab.
 func (c *chatView) hasMenu(env chatEnv) bool {
 	restart, closes := tabActions(env)
-	return restart || closes || screenAction(env) || c.hasCrew(env) || mergeGreen(env) != nil
+	return restart || closes || c.list.Position.BeforeEnd || screenAction(env) || c.hasCrew(env) || mergeGreen(env) != nil
 }
 
 // setMergeGreen turns the open tab's Merge when green on or off; off also
@@ -102,6 +103,12 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 	}
 	if !c.hasMenu(env) || m.scrim.Clicked(gtx) {
 		m.open, m.armed = false, false
+		return
+	}
+	latest := c.list.Position.BeforeEnd
+	if latest && m.latest.Clicked(gtx) {
+		m.open, m.armed = false, false
+		c.toEnd()
 		return
 	}
 	if hasCrew && m.crew.Clicked(gtx) {
@@ -161,7 +168,7 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 		rows = append(rows, layout.Rigid(func(gtx C) D {
 			return crewMenuItem(gtx, th, &m.crew, count, needs)
 		}))
-		if screen || green != nil || restart || closes {
+		if latest || screen || green != nil || restart || closes {
 			rows = append(rows, layout.Rigid(func(gtx C) D {
 				return layout.Inset{Left: 10, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
 					sz := image.Pt(gtx.Constraints.Max.X, 1)
@@ -170,6 +177,11 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 				})
 			}))
 		}
+	}
+	if latest {
+		rows = append(rows, layout.Rigid(func(gtx C) D {
+			return menuItem(gtx, th, &m.latest, 0, "latest", "Latest message", "Scroll to the end of the chat", false)
+		}))
 	}
 	if screen {
 		rows = append(rows, layout.Rigid(func(gtx C) D {

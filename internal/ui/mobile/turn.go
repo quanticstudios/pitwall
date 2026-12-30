@@ -2,7 +2,6 @@ package mobile
 
 import (
 	"image"
-	"image/color"
 	"strconv"
 	"time"
 
@@ -51,9 +50,9 @@ func (c *chatView) logRow(gtx C, th *theme.Theme, row logRow, cont, live bool) D
 func (c *chatView) workLine(gtx C, th *theme.Theme, t turnWork) D {
 	w := c.work(t.key)
 	if w.click.Clicked(gtx) {
-		w.open = !w.open
-		c.gen++
+		c.toggleWork(w)
 	}
+	x := c.foldAt(gtx, &w.fold, w.open)
 	now := gtx.Now
 	if now.IsZero() {
 		now = time.Now()
@@ -65,7 +64,6 @@ func (c *chatView) workLine(gtx C, th *theme.Theme, t turnWork) D {
 		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(48))
 		m := op.Record(gtx.Ops)
 		d := midFlex(gtx,
-			layout.Rigid(layout.Spacer{Width: 12}.Layout),
 			layout.Rigid(func(gtx C) D {
 				if !t.running {
 					return D{}
@@ -73,66 +71,41 @@ func (c *chatView) workLine(gtx C, th *theme.Theme, t turnWork) D {
 				return layout.Inset{Right: 8}.Layout(gtx, func(gtx C) D { return circle(gtx, th.Blue, 7) })
 			}),
 			layout.Rigid(func(gtx C) D {
-				return label(gtx, th, weight(th.UIFont, font.Medium), workSize, th.Muted, 1, t.title(now))
+				return label(gtx, th, weight(th.UIFont, font.Medium), workSize, th.Fg, 1, t.title(now))
 			}),
 			layout.Rigid(func(gtx C) D {
 				if t.tools == 0 {
 					return D{}
 				}
-				return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return chip(gtx, th, plural(t.tools, "tool"), th.Muted, th.Border) })
+				return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, workSize, th.Muted, 1, plural(t.tools, "tool")) })
 			}),
 			layout.Rigid(func(gtx C) D {
 				if t.failed == 0 {
 					return D{}
 				}
 				red := th.Readable(th.Red, th.Surface)
-				return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
-					return chip(gtx, th, strconv.Itoa(t.failed)+" failed", red, theme.Mix(th.Border, th.Red, 0.45))
+				return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
+					return label(gtx, th, th.UIFont, workSize, red, 1, strconv.Itoa(t.failed)+" failed")
 				})
 			}),
 			layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
-			layout.Rigid(func(gtx C) D {
-				chev := icRight
-				if w.open {
-					chev = icDown
-				}
-				return glyph(gtx, chev, 16, th.Muted)
-			}),
-			layout.Rigid(layout.Spacer{Width: 12}.Layout),
+			layout.Rigid(func(gtx C) D { return chevron(gtx, x, th.Muted) }),
 		)
 		call := m.Stop()
-		// The bar is 38dp of the 48dp tap row, as the mock's pill.
-		inset := (d.Size.Y - gtx.Dp(38)) / 2
-		fill := th.Surface
 		if w.click.Pressed() {
-			fill = theme.Mix(fill, th.Fg, 0.08)
+			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(8)).Op(gtx.Ops))
 		}
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rect(0, inset, d.Size.X, d.Size.Y-inset), gtx.Dp(theme.RadiusPopover)).Op(gtx.Ops))
 		call.Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		return d
 	})
 }
 
-// chip is a small outlined count on the Worked line.
-func chip(gtx C, th *theme.Theme, s string, fg, ring color.NRGBA) D {
-	m := op.Record(gtx.Ops)
-	d := layout.Inset{Left: 8, Right: 8, Top: 2, Bottom: 2}.Layout(gtx, func(gtx C) D {
-		return label(gtx, th, th.UIFont, 13, fg, 1, s)
-	})
-	call := m.Stop()
-	r := image.Rectangle{Max: d.Size}
-	rr := d.Size.Y / 2
-	paint.FillShape(gtx.Ops, ring, clip.Stroke{Path: clip.UniformRRect(r, rr).Path(gtx.Ops), Width: float32(max(1, gtx.Dp(1)))}.Op())
-	call.Add(gtx.Ops)
-	return d
-}
-
 // folded is an entry of an open Worked line: a call on a line of its
 // own, or a reply between calls, quieter than the turn's last.
 func (c *chatView) folded(gtx C, th *theme.Theme, e flow.Entry, cont bool) D {
-	return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
-		d := layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
+	return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
+		d := layout.Inset{Left: 14}.Layout(gtx, func(gtx C) D {
 			if e.Kind == flow.EntryTool {
 				return c.tool(gtx, th, c.row(e.Seq), e)
 			}

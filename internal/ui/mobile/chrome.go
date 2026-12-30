@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
@@ -27,56 +29,8 @@ import (
 )
 
 // pillClear is the room the chat header takes at the top of the screen:
-// 44dp round buttons plus top and bottom padding.
+// 44dp round buttons with room above and below.
 const pillClear unit.Dp = 64
-
-// headerStateKind classifies what the chat header's round state button draws.
-type headerStateKind uint8
-
-const (
-	headerStateIdle headerStateKind = iota
-	headerStateWorking
-	headerStateNeedsYou
-	headerStateDone
-	headerStateError
-	headerStateOffline
-)
-
-// headerState maps a tab's live status to the header's state indicator.
-func headerState(t remote.Tab, open, online bool) headerStateKind {
-	switch {
-	case !open:
-		return headerStateIdle
-	case !online:
-		return headerStateOffline
-	case t.Exited || t.State == "error":
-		return headerStateError
-	case groupOf(t) == needsYou || asks(t):
-		return headerStateNeedsYou
-	case t.State == "working" || phone.Busy(t):
-		return headerStateWorking
-	case (t.State == "completed" || t.State == "done") && !t.Seen:
-		return headerStateDone
-	}
-	return headerStateIdle
-}
-
-// chatSubtitle returns the "<machine> · <agent>" line under the chat title.
-func chatSubtitle(env chatEnv) string {
-	if !env.Open {
-		return "Closed"
-	}
-	parts := make([]string, 0, 2)
-	if h := strings.TrimSpace(env.Host); h != "" {
-		parts = append(parts, h)
-	}
-	if env.Tab.Exited && env.Tab.Label != "" {
-		parts = append(parts, env.Tab.Label)
-	} else if a := agentName(env.Tab.Agent); a != "" {
-		parts = append(parts, a)
-	}
-	return strings.Join(parts, " · ")
-}
 
 // pillState is the tab's state word and its color: Needs you in amber
 // while the tab waits on the user, else the sidebar's label.
@@ -102,43 +56,165 @@ func pillState(th *theme.Theme, t remote.Tab, open bool) (string, color.NRGBA) {
 // icArrowLeft is Lucide's arrow-left path for the round back button.
 const icArrowLeft = "M19 12H5M11 6l-6 6 6 6"
 
-// titleBar is the chat's top bar on the page background: a round back
-// button, the title over "<machine> · <agent>", a round state button, and
-// a round more button that opens the tab's menu.
-func (c *chatView) titleBar(gtx C, th *theme.Theme, env chatEnv) D {
+// doneFor is how long the header says Done after a turn ends here, before
+// it says what the tab list does.
+const doneFor = 1500 * time.Millisecond
+
+// statusMark is what the header's status line draws before its words.
+type statusMark uint8
+
+const (
+	markNone statusMark = iota
+	markWorking
+	markDone
+)
+
+// chatStatus is the header's status line: the tab's state in its color, or
+// its agent's name when it has none to say, then its machine.
+func chatStatus(th *theme.Theme, env chatEnv) (word string, col color.NRGBA, host string, mark statusMark) {
 	t := env.Tab
-	name := t.Tab
+	word, col = pillState(th, t, env.Open)
+	if !env.Open {
+		return word, col, "", markNone
+	}
+	host = strings.TrimSpace(env.Host)
+	switch {
+	case !env.Online:
+		word, col = "Offline", th.Muted
+	case t.Exited:
+	case groupOf(t) == needsYou || asks(t):
+		word, col = "Needs you", th.Yellow
+	case t.State == "error":
+		col = th.Readable(th.Red, th.Bg)
+	case t.State == "working" || phone.Busy(t):
+		word, col, mark = "Working", th.Muted, markWorking
+	case finished(t) && !t.Seen:
+		word, col, mark = "Done", th.Muted, markDone
+	}
+	if word == "" {
+		word, col = agentName(t.Agent), th.Muted
+	}
+	return word, col, host, mark
+}
+
+// finished reports whether t's last turn ended well.
+func finished(t remote.Tab) bool {
+	return !t.Exited && (t.State == "completed" || t.State == "done") && !asks(t)
+}
+
+// turnAge is how long the running turn takes, as "3m", from its prompt; ""
+// in its first minute and while its prompt is not in the transcript.
+func (c *chatView) turnAge(now time.Time) string {
+	if slices.ContainsFunc(c.data.Pending, onItsWay) {
+		return ""
+	}
+	for _, e := range slices.Backward(c.data.Entries) {
+		if e.Kind == flow.EntryUser {
+			if s := age(e.At*int64(time.Millisecond), now); s != "now" {
+				return s
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// headState is the header's status line across frames.
+type headState struct {
+	mark   statusMark
+	fin    anim.Spring // the ring, 0, closing into the check, 1
+	doneAt time.Time   // a turn ended while its chat was open
+	word   string      // what the line says, and since when
+	at     time.Time
+}
+
+// headStatus is the line under the title. A turn that ends closes its
+// ring into a check, says Done for doneFor, then what the tab list says.
+func (c *chatView) headStatus(gtx C, th *theme.Theme, env chatEnv) D {
+	h := &c.head
+	word, col, host, mark := chatStatus(th, env)
+	if h.mark == markWorking && mark != markWorking && env.Open && env.Online && finished(env.Tab) {
+		h.doneAt = gtx.Now
+		h.fin.Rest(0)
+		h.fin.Go(gtx.Now, 1, anim.Move)
+	}
+	switch end := h.doneAt.Add(doneFor); {
+	case mark == markWorking:
+		h.fin.Rest(0)
+	case !h.doneAt.IsZero() && env.Open && env.Online && finished(env.Tab) && gtx.Now.Before(end):
+		word, col, mark = "Done", th.Muted, markDone
+		gtx.Execute(op.InvalidateCmd{At: end})
+	case h.fin.To() != 1:
+		h.fin.Rest(1)
+	}
+	h.mark = mark
+	if h.word != word {
+		if h.word != "" {
+			h.at = gtx.Now
+		}
+		h.word = word
+	}
+	if mark == markWorking {
+		if s := c.turnAge(env.now()); s != "" {
+			word += " " + s
+		}
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Minute)}) // why: the ring asks for no frames under reduced motion
+	}
+	if host != "" && word != "" {
+		host = " · " + host
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx C) D {
+			if mark == markNone {
+				return D{}
+			}
+			return layout.Inset{Right: 6}.Layout(gtx, func(gtx C) D { return ringCheck(gtx, th, h.fin.Get(gtx)) })
+		}),
+		layout.Flexed(1, func(gtx C) D {
+			gtx.Constraints.Min.X = 0
+			if o := anim.At(gtx, h.at, fadeFor); o < 1 {
+				defer paint.PushOpacity(gtx.Ops, o).Pop()
+			}
+			return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 13, col, 1, word) }),
+				layout.Rigid(func(gtx C) D {
+					if host == "" {
+						return D{}
+					}
+					return label(gtx, th, th.UIFont, 13, th.Muted, 1, host)
+				}),
+			)
+		}),
+	)
+}
+
+// titleBar is the chat's top bar on the page background: a back button, the
+// title over its status line, and a more button that opens the tab's menu.
+func (c *chatView) titleBar(gtx C, th *theme.Theme, env chatEnv) D {
+	name := env.Tab.Tab
 	if !env.Open {
 		name = "Tab"
 	}
-	sub := chatSubtitle(env)
 	menu := c.hasMenu(env)
-	return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 10}.Layout(gtx, func(gtx C) D {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+	return layout.Inset{Left: 10, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min.Y = gtx.Dp(pillClear - 8)
+		return midFlex(gtx,
 			layout.Rigid(func(gtx C) D {
 				return chatRoundButton(gtx, th, &c.backBtn, true, "Back", func(gtx C) D {
-					return sidebar.IconPath(gtx, icArrowLeft, gtx.Dp(20), th.Fg)
+					return sidebar.IconPath(gtx, icArrowLeft, gtx.Dp(21), th.Fg)
 				})
 			}),
-			layout.Rigid(layout.Spacer{Width: 8}.Layout),
+			layout.Rigid(layout.Spacer{Width: 10}.Layout),
 			layout.Flexed(1, func(gtx C) D {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx C) D {
 						return label(gtx, th, weight(th.UIFont, font.SemiBold), 17, th.Fg, 1, name)
 					}),
-					layout.Rigid(func(gtx C) D {
-						if sub == "" {
-							return D{}
-						}
-						return layout.Inset{Top: 2}.Layout(gtx, func(gtx C) D {
-							return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, sub)
-						})
-					}),
+					layout.Rigid(layout.Spacer{Height: 2}.Layout),
+					layout.Rigid(func(gtx C) D { return c.headStatus(gtx, th, env) }),
 				)
 			}),
-			layout.Rigid(layout.Spacer{Width: 8}.Layout),
-			layout.Rigid(func(gtx C) D { return c.stateButton(gtx, th, env) }),
-			layout.Rigid(layout.Spacer{Width: 8}.Layout),
+			layout.Rigid(layout.Spacer{Width: 6}.Layout),
 			layout.Rigid(func(gtx C) D {
 				return chatRoundButton(gtx, th, &c.menu.more, menu, "More options", func(gtx C) D {
 					return moreDots(gtx, th.Fg)
@@ -148,89 +224,64 @@ func (c *chatView) titleBar(gtx C, th *theme.Theme, env chatEnv) D {
 	})
 }
 
-// chatRoundButton is a 44dp round SurfaceSecondary button centered around w.
+// chatRoundButton is a 44dp round button around w, filled while pressed.
 func chatRoundButton(gtx C, th *theme.Theme, b *widget.Clickable, live bool, a11y string, w layout.Widget) D {
 	draw := func(gtx C) D {
-		if a11y != "" {
-			semantic.LabelOp(a11y).Add(gtx.Ops)
-		}
 		s := gtx.Dp(44)
-		fill := th.SurfaceSecondary
 		if live && b.Pressed() {
-			fill = theme.Mix(fill, th.Fg, 0.1)
+			paint.FillShape(gtx.Ops, th.Pressed, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
 		}
-		paint.FillShape(gtx.Ops, fill, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
-		m := op.Record(gtx.Ops)
-		g := gtx
-		g.Constraints = layout.Constraints{Max: image.Pt(s, s)}
-		d := w(g)
-		call := m.Stop()
-		o := op.Offset(image.Pt((s-d.Size.X)/2, (s-d.Size.Y)/2)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
-		o.Pop()
-		return D{Size: image.Pt(s, s)}
+		gtx.Constraints = layout.Exact(image.Pt(s, s))
+		return layout.Center.Layout(gtx, func(gtx C) D { return w(gtx) })
 	}
 	if !live {
 		defer paint.PushOpacity(gtx.Ops, 0.4).Pop()
+		semantic.LabelOp(a11y).Add(gtx.Ops)
 		return draw(gtx)
 	}
-	return b.Layout(gtx, draw)
-}
-
-// stateButton draws the 44dp round state indicator in the chat header:
-// a blue ring while working, a yellow dot when the agent needs you, and
-// a green check when done.
-func (c *chatView) stateButton(gtx C, th *theme.Theme, env chatEnv) D {
-	word, _ := pillState(th, env.Tab, env.Open)
-	if env.Open && !env.Online {
-		word = "Offline"
-	}
-	if word == "" {
-		word = "Status"
-	}
-	st := headerState(env.Tab, env.Open, env.Online)
-	return chatRoundButton(gtx, th, &c.stateBtn, true, word, func(gtx C) D {
-		switch st {
-		case headerStateWorking:
-			return workingRing(gtx, th, env.Online)
-		case headerStateNeedsYou:
-			return circle(gtx, th.Yellow, 12)
-		case headerStateDone:
-			return glyph(gtx, icCheck, 20, th.Green)
-		case headerStateError:
-			return circle(gtx, th.Red, 12)
-		case headerStateOffline:
-			return glyph(gtx, icWifiOff, 18, th.Muted)
-		default:
-			return circle(gtx, th.Muted, 10)
-		}
+	return b.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(a11y).Add(gtx.Ops)
+		return press(gtx, b, draw)
 	})
 }
 
-// workingRing draws the 22dp blue progress ring: a low-alpha full track
-// with a bright blue top arc that rotates while online.
-func workingRing(gtx C, th *theme.Theme, online bool) D {
-	s := gtx.Dp(22)
-	sw := max(float32(1.5), float32(gtx.Dp(2.5)))
-	c := float32(s) / 2
-	r := c - sw/2
-	if online && !anim.Reduced() {
-		a := float32(gtx.Now.UnixMilli()%1000) / 1000 * 2 * math.Pi
-		defer op.Affine(f32.AffineId().Rotate(f32.Pt(c, c), a)).Push(gtx.Ops).Pop()
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+// ringCheck is the 14dp mark of a turn: at 0 the turning blue ring of one
+// that runs, at 1 the green check of one that ended. Between them the ring
+// closes as it fades and the check draws itself.
+func ringCheck(gtx C, th *theme.Theme, x float32) D {
+	s := gtx.Dp(14)
+	k := float32(s) / 14
+	mid := f32.Pt(7*k, 7*k)
+	if ring := 1 - min(max(2*x, 0), 1); ring > 0 {
+		a := float32(0)
+		if !anim.Reduced() {
+			a = float32(gtx.Now.UnixMilli()%1000) / 1000 * 2 * math.Pi
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+		}
+		o := paint.PushOpacity(gtx.Ops, ring)
+		t := op.Affine(f32.AffineId().Rotate(mid, a)).Push(gtx.Ops)
+		var arc clip.Path
+		arc.Begin(gtx.Ops)
+		arc.MoveTo(mid.Sub(f32.Pt(0, 5.6*k)))
+		arc.Arc(f32.Pt(0, 5.6*k), f32.Pt(0, 5.6*k), (1-0.4*ring)*2*math.Pi)
+		paint.FillShape(gtx.Ops, th.Blue, clip.Stroke{Path: arc.End(), Width: 2 * k}.Op())
+		t.Pop()
+		o.Pop()
 	}
-	var track clip.Path
-	track.Begin(gtx.Ops)
-	track.MoveTo(f32.Pt(c, c-r))
-	track.Arc(f32.Pt(0, r), f32.Pt(0, r), 2*math.Pi)
-	paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceSecondary, th.Blue, 0.25), clip.Stroke{Path: track.End(), Width: sw}.Op())
-
-	d := r * float32(math.Sqrt2/2)
-	var arc clip.Path
-	arc.Begin(gtx.Ops)
-	arc.MoveTo(f32.Pt(c-d, c-d))
-	arc.Arc(f32.Pt(d, d), f32.Pt(d, d), math.Pi/2)
-	paint.FillShape(gtx.Ops, th.Blue, clip.Stroke{Path: arc.End(), Width: sw}.Op())
+	if drawn := min(1.4*x-0.4, 1); drawn > 0 {
+		from, knee, end := f32.Pt(2.3*k, 7.3*k), f32.Pt(5.5*k, 10.5*k), f32.Pt(11.7*k, 4.1*k)
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(from)
+		const short = 1.0 / 3 // the first stroke's share of the length
+		if drawn < short {
+			p.LineTo(from.Add(knee.Sub(from).Mul(drawn / short)))
+		} else {
+			p.LineTo(knee)
+			p.LineTo(knee.Add(end.Sub(knee).Mul((drawn - short) / (1 - short))))
+		}
+		paint.FillShape(gtx.Ops, th.Green, clip.Stroke{Path: p.End(), Width: 2.1 * k}.Op())
+	}
 	return D{Size: image.Pt(s, s)}
 }
 

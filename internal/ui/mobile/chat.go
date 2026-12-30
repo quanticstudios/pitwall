@@ -136,21 +136,21 @@ type chatView struct {
 	files      bool   // replies link markdown paths: OpenFile is set
 	tapped     string // a link tapped in a reply this frame
 
-	backBtn, stateBtn, newBtn, retry widget.Clickable
-	restartBtn                       widget.Clickable
-	restarting                       bool   // a Restart went; the band says so until the tab runs
-	lost                             string // the Screen view's tab went: the sidebar's note
-	scr                              screenView
-	card                             cardState
-	menu                             tabMenu
-	away                             awayState
-	reps                             reportState
-	sheet                            crewSheet
-	feed                             *flow.Feed
-	crewWorkers                      []crew.Worker
-	crewItems                        []crew.Item
-	crewRaw                          map[string]*remote.Worker
-	beatAt                           time.Time // the last View beat sent for this chat
+	backBtn, newBtn, retry widget.Clickable
+	restartBtn             widget.Clickable
+	restarting             bool   // a Restart went; the band says so until the tab runs
+	lost                   string // the Screen view's tab went: the sidebar's note
+	scr                    screenView
+	card                   cardState
+	menu                   tabMenu
+	away                   awayState
+	reps                   reportState
+	sheet                  crewSheet
+	feed                   *flow.Feed
+	crewWorkers            []crew.Worker
+	crewItems              []crew.Item
+	crewRaw                map[string]*remote.Worker
+	beatAt                 time.Time // the last View beat sent for this chat
 
 	// rows are the list's rows, entries with each turn's work folded,
 	// and turns that work; built again when gen, the entries' count or
@@ -161,18 +161,16 @@ type chatView struct {
 	rowsSig   [3]uint64
 	streamSeq int64              // seq of an assistant entry actively arriving, for Heal
 	works     map[int64]*workRow // a turn's Worked line, by its key
-}
 
-// workRow is a turn's Worked line's click and whether it is open.
-type workRow struct {
-	click widget.Clickable
-	open  bool
+	head headState
+	logMoves
 }
 
 // entryRow is an entry's widgets, kept across frames by seq.
 type entryRow struct {
 	click       widget.Clickable
-	open        bool             // a tool call shows its output
+	open        bool // a tool call shows its output
+	fold        fold
 	file        widget.Clickable // a file tool's Open
 	copyBtn     widget.Clickable
 	quoteBtn    widget.Clickable
@@ -216,8 +214,13 @@ func (c *chatView) reset(e phone.Entries) {
 	c.rows = c.rows[:0]
 	c.entryRows = nil
 	c.streamSeq = 0
-	c.fresh = false
+	c.toEnd()
+}
+
+// toEnd scrolls the chat to its newest entry, where it stays.
+func (c *chatView) toEnd() {
 	c.list.Position = layout.Position{BeforeEnd: false}
+	c.fresh = false
 }
 
 // add puts in an "entries" event. New entries that come while the reader
@@ -227,7 +230,10 @@ func (c *chatView) add(e phone.Entries) {
 		c.data.Model = e.Model
 	}
 	c.gen++
-	if c.data.Add(e.Entries) && c.list.Position.BeforeEnd {
+	sent := slices.Clone(c.data.Pending)
+	fresh := c.data.Add(e.Entries)
+	c.riseSettled(sent)
+	if fresh && c.list.Position.BeforeEnd {
 		c.fresh = true
 	}
 	c.streamSeq = 0
@@ -298,9 +304,8 @@ func (c *chatView) layout(gtx C, th *theme.Theme, env chatEnv) (closed bool) {
 	if c.retry.Clicked(gtx) && env.Retry != nil {
 		env.Retry()
 	}
-	if c.newBtn.Clicked(gtx) || (c.stateBtn.Clicked(gtx) && c.list.Position.BeforeEnd) {
-		c.list.Position = layout.Position{BeforeEnd: false}
-		c.fresh = false
+	if c.newBtn.Clicked(gtx) {
+		c.toEnd()
 	}
 	if !c.list.Position.BeforeEnd {
 		c.fresh = false
@@ -544,7 +549,7 @@ func (c *chatView) buildRows(busy bool) {
 	c.rowsSig = sig
 	c.rows, c.turns = buildRows(c.rows, c.turns, c.data.Entries, func(k int64) bool {
 		w := c.works[k]
-		return w != nil && w.open
+		return w != nil && (w.open || w.shutting)
 	}, busy)
 }
 
@@ -564,6 +569,7 @@ func (c *chatView) work(k int64) *workRow {
 // log is the scrolling chat: the loading line, the entries, the messages
 // on their way and the Working line.
 func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
+	c.startMoves(gtx)
 	c.buildRows(c.rowsSig[2] == 1)
 	n := 1 + len(c.rows)
 	if c.data.None {
@@ -573,7 +579,7 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 		n++
 	}
 	for _, p := range c.data.Pending {
-		if p.Sent && !p.Queued && p.Err == "" {
+		if onItsWay(p) {
 			n++
 		}
 	}
@@ -590,19 +596,33 @@ func (c *chatView) log(gtx C, th *theme.Theme, env chatEnv) D {
 			})
 		})
 	}
-	return c.list.Layout(gtx, n, func(gtx C, i int) D {
+	c.holdRows()
+	lo, hi := c.unfoldRows()
+	up := c.riseAt(gtx.Now)
+	d := c.list.Layout(gtx, n, func(gtx C, i int) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		in := layout.Inset{Left: 20, Right: 20, Bottom: 10}
 		if i == 0 {
 			in.Top = 4
 		}
-		if r := i - 1; i == 0 || !c.data.None && !c.data.Gone && r < len(c.rows) && c.rows[r].kind == rowFolded && c.data.Entries[c.rows[r].i].Kind == flow.EntryTool {
+		if r := i - 1; i == 0 || !c.data.None && !c.data.Gone && r < len(c.rows) && c.rows[r].kind == rowFolded && c.data.Entries[c.rows[r].i].Kind == flow.EntryTool && (r+1 == len(c.rows) || c.rows[r+1].kind == rowFolded) {
 			in.Bottom = 0 // why: a call's line is 44dp tall already
 		}
-		return in.Layout(gtx, func(gtx C) D {
-			return c.withReports(gtx, th, env, i, func(gtx C) D { return c.logItem(gtx, th, env, i, working) })
-		})
+		row := func(gtx C) D {
+			return in.Layout(gtx, func(gtx C) D {
+				return c.withReports(gtx, th, env, i, func(gtx C) D { return c.logItem(gtx, th, env, i, working) })
+			})
+		}
+		switch {
+		case i > lo && i <= hi && c.rows[i-1].kind == rowFolded:
+			return c.unfold.reveal(gtx, row)
+		case i > 0 && i == up:
+			return c.riseRow(gtx, row)
+		}
+		return row(gtx)
 	})
+	c.foldEnd()
+	return d
 }
 
 func emptyTranscriptText(hasScreen bool) string {
@@ -612,12 +632,16 @@ func emptyTranscriptText(hasScreen bool) string {
 	return "No transcript for this tab."
 }
 
+// onItsWay reports whether the log shows p, a message the agent has that
+// its transcript does not show yet.
+func onItsWay(p *phone.Pending) bool { return p.Sent && !p.Queued && p.Err == "" }
+
 func (c *chatView) logItem(gtx C, th *theme.Theme, env chatEnv, i int, working string) D {
 	if i == 0 {
 		if c.loading {
 			return loadingLine(gtx, th)
 		}
-		return D{Size: image.Pt(0, gtx.Dp(10))}
+		return D{Size: image.Pt(0, gtx.Dp(10)+c.lead)}
 	}
 	i--
 	if c.data.None {
@@ -649,7 +673,7 @@ func (c *chatView) logItem(gtx C, th *theme.Theme, env chatEnv, i int, working s
 	}
 	i -= len(c.rows)
 	for _, p := range c.data.Pending {
-		if !p.Sent || p.Queued || p.Err != "" {
+		if !onItsWay(p) {
 			continue
 		}
 		if i == 0 {
@@ -684,25 +708,27 @@ func workingLine(gtx C, th *theme.Theme, w string) D {
 func (c *chatView) newPill(gtx C, th *theme.Theme) D {
 	return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx C) D {
 		return c.newBtn.Layout(gtx, func(gtx C) D {
-			m := op.Record(gtx.Ops)
-			d := layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
-				gtx.Constraints.Min.Y = gtx.Dp(44)
-				return midFlex(gtx,
-					layout.Rigid(func(gtx C) D { return glyph(gtx, icDown, 16, th.Fg) }),
-					layout.Rigid(layout.Spacer{Width: 6}.Layout),
-					layout.Rigid(func(gtx C) D {
-						return label(gtx, th, weight(th.UIFont, font.SemiBold), 14.5, th.Fg, 1, "New messages")
-					}),
-				)
+			return press(gtx, &c.newBtn, func(gtx C) D {
+				m := op.Record(gtx.Ops)
+				d := layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx C) D {
+					gtx.Constraints.Min.Y = gtx.Dp(44)
+					return midFlex(gtx,
+						layout.Rigid(func(gtx C) D { return glyph(gtx, icDown, 16, th.Fg) }),
+						layout.Rigid(layout.Spacer{Width: 6}.Layout),
+						layout.Rigid(func(gtx C) D {
+							return label(gtx, th, weight(th.UIFont, font.SemiBold), 14.5, th.Fg, 1, "New messages")
+						}),
+					)
+				})
+				call := m.Stop()
+				fill := th.SurfaceElevated
+				if c.newBtn.Pressed() {
+					fill = theme.Mix(fill, th.Fg, 0.08)
+				}
+				kit.Surface(gtx, image.Rectangle{Max: d.Size}, d.Size.Y/2, kit.Floating, th.BorderStrong, fill)
+				call.Add(gtx.Ops)
+				return d
 			})
-			call := m.Stop()
-			fill := th.SurfaceElevated
-			if c.newBtn.Pressed() {
-				fill = theme.Mix(fill, th.Fg, 0.08)
-			}
-			kit.Surface(gtx, image.Rectangle{Max: d.Size}, d.Size.Y/2, kit.Floating, th.BorderStrong, fill)
-			call.Add(gtx.Ops)
-			return d
 		})
 	})
 }
@@ -773,7 +799,7 @@ func prompt(gtx C, th *theme.Theme, s string, opacity float32) D {
 
 // bubble is a message of the user's drawn by w, on the right.
 func bubble(gtx C, th *theme.Theme, opacity float32, w layout.Widget) D {
-	maxW := gtx.Constraints.Max.X * 80 / 100
+	maxW := gtx.Constraints.Max.X * 84 / 100
 	return layout.E.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Max.X = maxW
 		gtx.Constraints.Min.X = 0
@@ -781,10 +807,10 @@ func bubble(gtx C, th *theme.Theme, opacity float32, w layout.Widget) D {
 			defer paint.PushOpacity(gtx.Ops, opacity).Pop()
 		}
 		m := op.Record(gtx.Ops)
-		d := layout.Inset{Left: 16, Right: 16, Top: 10, Bottom: 10}.Layout(gtx, w)
+		d := layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}.Layout(gtx, w)
 		call := m.Stop()
-		r := gtx.Dp(22)
-		paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Primary, 0.16), clip.UniformRRect(image.Rectangle{Max: d.Size}, r).Op(gtx.Ops))
+		r := min(gtx.Dp(20), d.Size.Y/2)
+		paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Primary, 0.16), clip.RRect{Rect: image.Rectangle{Max: d.Size}, NW: r, NE: r, SW: r, SE: gtx.Dp(6)}.Op(gtx.Ops))
 		call.Add(gtx.Ops)
 		return d
 	})
@@ -821,11 +847,11 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 const replySize unit.Sp = 15.5
 
 // chatSheet draws the rounded Surface sheet under the chat header, with
-// 30dp top corners and a 1px SurfaceElevated top border, clipped so the
+// 26dp top corners and a 1px SurfaceElevated top border, clipped so the
 // scrolling log respects the curves.
 func chatSheet(gtx C, th *theme.Theme, w layout.Widget) D {
 	sz := gtx.Constraints.Max
-	r := gtx.Dp(30)
+	r := gtx.Dp(26)
 	outer := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: r, NE: r}
 	paint.FillShape(gtx.Ops, th.SurfaceElevated, outer.Op(gtx.Ops))
 	innerRect := image.Rect(0, 1, sz.X, sz.Y)
@@ -858,19 +884,21 @@ func (c *chatView) replyActions(gtx C, th *theme.Theme, r *entryRow, seq int64, 
 		return b.Layout(gtx, func(gtx C) D {
 			semantic.LabelOp(a11y).Add(gtx.Ops)
 			pointer.CursorPointer.Add(gtx.Ops)
-			w, h := gtx.Dp(minTap), gtx.Dp(minTap)
-			if b.Pressed() {
-				paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(8)).Op(gtx.Ops))
-			}
-			m := op.Record(gtx.Ops)
-			g := gtx
-			g.Constraints = layout.Constraints{Max: image.Pt(w, h)}
-			d := drawIcon(g)
-			call := m.Stop()
-			o := op.Offset(image.Pt((w-d.Size.X)/2, (h-d.Size.Y)/2)).Push(gtx.Ops)
-			call.Add(gtx.Ops)
-			o.Pop()
-			return D{Size: image.Pt(w, h)}
+			return press(gtx, b, func(gtx C) D {
+				w, h := gtx.Dp(minTap), gtx.Dp(minTap)
+				if b.Pressed() {
+					paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rect(0, 0, w, h), gtx.Dp(8)).Op(gtx.Ops))
+				}
+				m := op.Record(gtx.Ops)
+				g := gtx
+				g.Constraints = layout.Constraints{Max: image.Pt(w, h)}
+				d := drawIcon(g)
+				call := m.Stop()
+				o := op.Offset(image.Pt((w-d.Size.X)/2, (h-d.Size.Y)/2)).Push(gtx.Ops)
+				call.Add(gtx.Ops)
+				o.Pop()
+				return D{Size: image.Pt(w, h)}
+			})
 		})
 	}
 	return layout.Inset{Top: 2}.Layout(gtx, func(gtx C) D {
@@ -924,6 +952,7 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 		c.tap(e.Path)
 	}
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	x := c.foldAt(gtx, &r.fold, r.open)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx C) D {
 			return r.click.Layout(gtx, func(gtx C) D {
@@ -932,10 +961,6 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 					paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(8)).Op(gtx.Ops))
 				}
 				pointer.CursorPointer.Add(gtx.Ops)
-				chev := icRight
-				if r.open {
-					chev = icDown
-				}
 				return midFlex(gtx,
 					layout.Rigid(func(gtx C) D { return glyph(gtx, toolIconName(e.Tool), 16, th.Muted) }),
 					layout.Rigid(layout.Spacer{Width: 10}.Layout),
@@ -978,13 +1003,13 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 						if !e.Done {
 							return D{}
 						}
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return glyph(gtx, chev, 16, th.Muted) })
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return chevron(gtx, x, th.Muted) })
 					}),
 				)
 			})
 		}),
 		layout.Rigid(func(gtx C) D {
-			if !r.open {
+			if !r.open && x == 0 {
 				return D{}
 			}
 			f := th.MonoFont
@@ -1006,6 +1031,7 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 			}
 			if r.moreOut.Clicked(gtx) {
 				r.allOut = true
+				x = c.foldMore(gtx, &r.fold)
 			}
 			if r.copyBtn.Clicked(gtx) {
 				gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(e.Out))})
@@ -1020,46 +1046,48 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 			if r.allOut {
 				maxLines = 0
 			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx C) D {
-					return box(gtx, th.SurfaceSecondary, th.BorderSubtle, 14, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						lbl := widget.Label{MaxLines: maxLines, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}
-						d := lbl.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg))
-						if !r.allOut && r.toolW != gtx.Constraints.Max.X {
-							// Wrapped rows count toward MaxLines too: one row more is taller only when the text was cut.
-							rec := op.Record(gtx.Ops)
-							lbl.MaxLines = shown + 1
-							r.toolMore = lbl.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg)).Size.Y > d.Size.Y
-							rec.Stop()
-							r.toolW = gtx.Constraints.Max.X
+			return r.fold.part(gtx, x, func(gtx C) D {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx C) D {
+						return box(gtx, th.SurfaceSecondary, th.BorderSubtle, 14, layout.Inset{Left: 14, Right: 14, Top: 12, Bottom: 12}, func(gtx C) D {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							lbl := widget.Label{MaxLines: maxLines, Truncator: "…", LineHeight: monoSize, LineHeightScale: 1.4}
+							d := lbl.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg))
+							if !r.allOut && r.toolW != gtx.Constraints.Max.X {
+								// Wrapped rows count toward MaxLines too: one row more is taller only when the text was cut.
+								rec := op.Record(gtx.Ops)
+								lbl.MaxLines = shown + 1
+								r.toolMore = lbl.Layout(gtx, th.Shaper, f, monoSize, r.toolDetab, colorOp(gtx, th.Fg)).Size.Y > d.Size.Y
+								rec.Stop()
+								r.toolW = gtx.Constraints.Max.X
+							}
+							return d
+						})
+					}),
+					layout.Rigid(func(gtx C) D {
+						if e.Out == "" {
+							return layout.Spacer{Height: 8}.Layout(gtx)
 						}
-						return d
-					})
-				}),
-				layout.Rigid(func(gtx C) D {
-					if e.Out == "" {
-						return layout.Spacer{Height: 8}.Layout(gtx)
-					}
-					return layout.Flex{}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							if r.allOut || !r.toolMore {
-								return D{}
-							}
-							if r.toolLines <= shown {
-								return linkButton(gtx, th, &r.moreOut, "Show all")
-							}
-							return linkButton(gtx, th, &r.moreOut, fmt.Sprintf("Show all %d lines", r.toolLines))
-						}),
-						layout.Rigid(func(gtx C) D {
-							if copied {
-								return linkButton(gtx, th, &r.copyBtn, "Copied")
-							}
-							return linkButton(gtx, th, &r.copyBtn, "Copy output")
-						}),
-					)
-				}),
-			)
+						return layout.Flex{}.Layout(gtx,
+							layout.Rigid(func(gtx C) D {
+								if r.allOut || !r.toolMore {
+									return D{}
+								}
+								if r.toolLines <= shown {
+									return linkButton(gtx, th, &r.moreOut, "Show all")
+								}
+								return linkButton(gtx, th, &r.moreOut, fmt.Sprintf("Show all %d lines", r.toolLines))
+							}),
+							layout.Rigid(func(gtx C) D {
+								if copied {
+									return linkButton(gtx, th, &r.copyBtn, "Copied")
+								}
+								return linkButton(gtx, th, &r.copyBtn, "Copy output")
+							}),
+						)
+					}),
+				)
+			})
 		}),
 	)
 }
@@ -1130,7 +1158,7 @@ func roundButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, d string, size
 		defer paint.PushOpacity(gtx.Ops, 0.4).Pop()
 		return draw(gtx)
 	}
-	return c.Layout(gtx, draw)
+	return c.Layout(gtx, func(gtx C) D { return press(gtx, c, draw) })
 }
 
 // midFlex is a row of children centred on its height, at least gtx's

@@ -132,7 +132,7 @@ func TestChatShots(t *testing.T) {
 	c, env := chatShotBase()
 	renderChatShot(t, th, c, env, filepath.Join(dir, "chat-working.png"))
 
-	// 2. Chat done (green check state button, idle composer).
+	// 2. Chat done (green check in the header, idle composer).
 	c, env = chatShotBase()
 	env.Tab.State, env.Tab.Label, env.Tab.Spinner = "completed", "Done", ""
 	c.data.Entries[4].Done = true

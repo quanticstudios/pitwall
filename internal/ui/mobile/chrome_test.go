@@ -102,37 +102,28 @@ func TestAfterLine(t *testing.T) {
 	}
 }
 
-func TestHeaderStateAndSubtitle(t *testing.T) {
+func TestChatStatus(t *testing.T) {
+	th := Theme()
 	for _, tc := range []struct {
 		name         string
 		tab          remote.Tab
 		open, online bool
-		want         headerStateKind
+		want         string
+		mark         statusMark
 	}{
-		{"working", remote.Tab{Item: remote.Item{State: "working"}}, true, true, headerStateWorking},
-		{"needs-you input", remote.Tab{Item: remote.Item{State: "awaiting-input"}}, true, true, headerStateNeedsYou},
-		{"needs-you approval", remote.Tab{Item: remote.Item{State: "pending-approval"}}, true, true, headerStateNeedsYou},
-		{"done", remote.Tab{Item: remote.Item{State: "completed"}}, true, true, headerStateDone},
-		{"error", remote.Tab{Item: remote.Item{State: "error"}}, true, true, headerStateError},
-		{"exited", remote.Tab{Item: remote.Item{State: "completed", Label: "Exited 1"}, Exited: true}, true, true, headerStateError},
-		{"offline", remote.Tab{Item: remote.Item{State: "working"}}, true, false, headerStateOffline},
-		{"closed", remote.Tab{Item: remote.Item{State: "working"}}, false, true, headerStateIdle},
+		{"working", remote.Tab{Item: remote.Item{State: "working", Label: "Working"}}, true, true, "Working", markWorking},
+		{"input", remote.Tab{Item: remote.Item{State: "awaiting-input"}}, true, true, "Needs you", markNone},
+		{"approval", remote.Tab{Item: remote.Item{State: "pending-approval"}}, true, true, "Needs you", markNone},
+		{"done", remote.Tab{Item: remote.Item{State: "completed"}}, true, true, "Done", markDone},
+		{"seen", remote.Tab{Item: remote.Item{State: "completed", Agent: "claude"}, Seen: true}, true, true, "Claude Code", markNone},
+		{"error", remote.Tab{Item: remote.Item{State: "error", Label: "Error"}}, true, true, "Error", markNone},
+		{"exited", remote.Tab{Item: remote.Item{State: "completed", Label: "Exited 1"}, Exited: true}, true, true, "Exited 1", markNone},
+		{"offline", remote.Tab{Item: remote.Item{State: "working"}}, true, false, "Offline", markNone},
+		{"closed", remote.Tab{Item: remote.Item{State: "working"}}, false, true, "Closed", markNone},
 	} {
-		if got := headerState(tc.tab, tc.open, tc.online); got != tc.want {
-			t.Errorf("%s: headerState = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-	for _, tc := range []struct {
-		env  chatEnv
-		want string
-	}{
-		{chatEnv{Open: true, Host: "box", Tab: remote.Tab{Item: remote.Item{Agent: "claude"}}}, "box · Claude Code"},
-		{chatEnv{Open: true, Tab: remote.Tab{Item: remote.Item{Agent: "codex"}}}, "Codex"},
-		{chatEnv{Open: true, Host: "box", Tab: remote.Tab{Item: remote.Item{Label: "Exited 1"}, Exited: true}}, "box · Exited 1"},
-		{chatEnv{Open: false, Host: "box"}, "Closed"},
-	} {
-		if got := chatSubtitle(tc.env); got != tc.want {
-			t.Errorf("chatSubtitle(%+v) = %q, want %q", tc.env, got, tc.want)
+		word, _, host, mark := chatStatus(th, chatEnv{Tab: tc.tab, Open: tc.open, Online: tc.online, Host: "box"})
+		if word != tc.want || mark != tc.mark || (host == "box") != tc.open {
+			t.Errorf("%s: chatStatus = %q %q %v, want %q %v", tc.name, word, host, mark, tc.want, tc.mark)
 		}
 	}
 }
