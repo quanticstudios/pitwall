@@ -24,6 +24,19 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.12
+
+- `/secret` in the chat composer gives Claude Code, Codex or Antigravity a password, key or token as a private file. The message carries its name and path, never the value, and the file goes when the tab closes or after 24 hours.
+- Pasting a known kind of key into a chat, such as a GitHub token, keeps it out of the draft and offers **Save as secret** or **Paste as text**.
+- A file link in a chat, or a Ctrl+click on a path in a pane, opens any text file over the chat at the linked line, with line numbers and syntax colors. Escape returns to the chat as it was.
+- Files of a tab on another machine open too, read by the daemon there. Update pitwall on that machine first.
+- The markdown reader can show a file's source, and a link with a line number opens it there.
+- A page a command opens in a pane on another machine, as `gh auth login --web` or a dev server's `--open` do, opens in the browser here. The first page from a host asks, with the full URL, Allow, Deny and Remember; `[host_pages]` in config.toml and Settings, Terminal, Machines keep the answer.
+- Panes on Linux and macOS get a `BROWSER` that runs `pitwall open-page`, unless you or a preset set one. On this machine, `pitwall open-page` uses the system opener.
+- An automation can run a shell command first with `check = "<command>"` and start its agent only when the command exits 0 with output. `{{check}}` in the prompt holds that output, and `check_timeout` (30s by default, up to 5m) ends a slow check. `pitwall automations ls` shows when each check last ran and how it ended.
+- The Android app checks connections on wake, reconnects after network changes and uses the last verified IP when DNS stalls. Machines now offers a connection log.
+- Pitwall refuses to start a second daemon on the same state folder, even with a different socket. The message names the folder, process ID and socket.
+
 ## v0.6.11
 
 - Fixed a chat that stopped partway through a long answer until the answer was done, as after a look at the terminal or once Codex drew a table. What scrolled by unread shows as "…" until the whole answer lands.
