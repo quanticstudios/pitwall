@@ -1,0 +1,1 @@
+- Settings, Appearance, Sidebar has a Ports switch. Turn it off to hide dev server ports, such as `:3010`, on the tab rows.

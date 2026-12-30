@@ -151,6 +151,8 @@ type Sidebar struct {
 	HideSessions bool
 	// SessionPreview opens a session's tab list when its host row is hovered.
 	SessionPreview bool
+	// HidePorts keeps dev server ports off the rows, [sidebar] ports = false.
+	HidePorts bool
 	// MachineLoad controls the footer's machine load strip and warning cards:
 	// "" or "always" always shows them, "warn" shows them only while a machine
 	// is overloaded, and "off" hides all load UI.

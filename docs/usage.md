@@ -2537,7 +2537,9 @@ Every 3 seconds the daemon checks which ports of each block accept a
 connection on localhost. When one does, the tab's row shows a chip with the
 first such port, `:3010`, before the PR chip. Click it to open the tab's
 named URL, such as `http://fix-login.web-app.localhost:7778`. The hover card
-lists every open port and has a link to the named URL.
+lists every open port and has a link to the named URL. To hide the chip on
+every row, turn off Ports in Settings, Appearance, Sidebar, or set
+`[sidebar] ports = false`.
 
 <img src="media/dev-server-names.png" alt="The worktree tab's :3010 chip and hover card show its open port and named dev server URL" width="1000">
 

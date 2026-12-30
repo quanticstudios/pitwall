@@ -343,6 +343,7 @@ func TestSidebarSessionSettings(t *testing.T) {
 		value      func(config.SidebarSettings) bool
 	}{
 		{"Sessions", "sessions", func(s config.SidebarSettings) bool { return s.Sessions }},
+		{"Ports", "ports", func(s config.SidebarSettings) bool { return s.Ports }},
 		{"Session preview", "session_preview", func(s config.SidebarSettings) bool { return s.SessionPreview }},
 	} {
 		t.Run(tc.key, func(t *testing.T) {

@@ -841,6 +841,7 @@ func (u *ui) layout(gtx gl.Context) {
 	u.sidebar.HostSections = u.cfg.HostSections
 	u.sidebar.HideSessions = !u.cfg.Sidebar.Sessions
 	u.sidebar.SessionPreview = u.cfg.Sidebar.SessionPreview
+	u.sidebar.HidePorts = !u.cfg.Sidebar.Ports
 	u.sidebar.MachineLoad = u.cfg.Sidebar.MachineLoad
 	u.sidebar.TabSidebar = u.nav.sidebarTabs
 	u.sidebar.GroupSidebar = u.nav.sidebarFolders

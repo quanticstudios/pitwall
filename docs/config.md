@@ -69,6 +69,7 @@ workers = "folded"                      # or "separate": a row per worker, see u
 working_shelf = true                    # working tabs get their own inbox section
 sessions = true                         # host headings and sessions; off keeps waiting agents
 session_preview = true                  # hover a host-list session to see its tabs
+ports = true                            # a tab's dev server port on its row, such as :3010
 settle_after_days = 3                   # settle a tab this many days idle; 0 never
 settle_on_merge = true                  # settle a tab once its pull request merges
 machine_load = "always"                 # or "warn" (only when overloaded), "off": sidebar footer load strip and card
