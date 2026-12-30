@@ -198,7 +198,7 @@ func TestCouncilConveneCtrlEnterInWindow(t *testing.T) {
 		b:     fb,
 		th:    theme.Dark(),
 		panes: map[string]*paneUI{},
-		nav:   nav{keys: aide, panelOpen: true},
+		nav:   nav{keys: aide, panelTabs: allPanels(fb)},
 		cfg: config.Settings{
 			Presets: []config.AgentPreset{
 				{Name: "Fable", Agent: "claude"},
@@ -280,17 +280,18 @@ func TestCouncilLineDismiss(t *testing.T) {
 	// Clicking the main bar opens the Council tab.
 	u.panel.councilLine.Click()
 	_ = draw(&ws)
-	if !u.nav.panelOpen || u.panel.ask == nil {
+	if !u.nav.panelOpen() || u.panel.ask == nil {
 		t.Fatal("clicking the council bar did not open the Council tab")
 	}
-	u.nav.panelOpen, u.panel.ask = false, nil
+	u.nav.setPanel(false)
+	u.panel.ask = nil
 
 	// Clicking × dismisses the bar for this council without opening the Council tab.
 	u.panel.councilDismiss.Click()
 	if dm := draw(&ws); dm.Size != (image.Point{}) {
 		t.Fatalf("bar still drew %v on dismiss click", dm.Size)
 	}
-	if u.nav.panelOpen || u.panel.ask != nil {
+	if u.nav.panelOpen() || u.panel.ask != nil {
 		t.Fatal("clicking × opened the Council tab")
 	}
 	// Stays hidden on subsequent frames for the same council.
@@ -350,7 +351,7 @@ func TestCouncilSwitchTabsKeepsView(t *testing.T) {
 		b:     fb,
 		th:    theme.Dark(),
 		panes: map[string]*paneUI{},
-		nav:   nav{keys: aide, workspace: "w1", panelOpen: true},
+		nav:   nav{keys: aide, workspace: "w1", panelTabs: map[string]string{"w1": "open"}},
 	}
 	var r input.Router
 	var ops op.Ops
@@ -640,7 +641,7 @@ func TestCouncilSittingDocShot(t *testing.T) {
 	}
 
 	b := councilSittingBackend{FakeBackend: fb, snap: snap}
-	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelOpen: true}}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelTabs: allPanels(b)}}
 	u.cfg.Font.UISize, u.cfg.Font.ChatSize = 13, 13
 	u.cfg.Sidebar.MachineLoad = config.MachineLoadOff
 	st := b.State()

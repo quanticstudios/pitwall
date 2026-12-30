@@ -660,14 +660,16 @@ gaps between panes to resize them.
 Ctrl+Shift+B (Ctrl+B in the aide preset) hides the sidebar; pitwall
 remembers that across restarts.
 
-Ctrl+Shift+L opens the agent panel on the right. It follows the focused pane and
+Ctrl+Shift+L opens the agent panel on the right, for the current tab alone.
+Each tab keeps its own panel open or closed, across restarts too, and starts
+with it closed; a tab that starts workers or subagents opens its own on Crew.
+It follows the focused pane and
 reads the agent's own session file: Crew shows the tab's child workers and
 subagents as lanes; Timeline lists prompts, tool calls and subagents with their
 times (in the header's "…" menu when Crew is shown, or directly when there is no
 crew); the header shows token usage and the agent's todo plan progress. The
 panel is 432dp wide (scaled with the display), narrows to 320dp in a small
-window, then hides. Each window keeps its own open state until it closes. Ctrl+L
-still reaches the shell, to clear the screen.
+window, then hides. Ctrl+L still reaches the shell, to clear the screen.
 
 <img src="media/review.webp" alt="The review view: Branch, This turn and Staging scopes, three changed files on the left, the diff of rateLimit.ts on the right with two pending comments, and Second opinion and Send 2 comments to claude buttons" width="800">
 

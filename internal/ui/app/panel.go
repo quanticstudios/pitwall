@@ -234,7 +234,7 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 		}
 		if stillHasCrew {
 			p.autoOpened[ws] = true
-			u.nav.panelOpen = true
+			u.nav.setPanel(true)
 			if p.tabView == nil {
 				p.tabView = map[string]panel.View{}
 			}

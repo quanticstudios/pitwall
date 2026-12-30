@@ -1,0 +1,1 @@
+- The agent panel on the right opens and closes for each tab on its own, and every tab keeps its choice across restarts. Ctrl+Shift+L, the panel button and Crew opening by itself change only the tab you are in.
