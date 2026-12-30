@@ -36,12 +36,12 @@ func renderChatShot(t *testing.T, th *theme.Theme, c *chatView, env chatEnv, pat
 	defer win.Release()
 	var r input.Router
 	var ops op.Ops
-	for range 3 {
+	for i := range 3 {
 		ops.Reset()
 		gtx := layout.Context{
 			Ops:         &ops,
 			Source:      r.Source(),
-			Now:         env.Now,
+			Now:         env.Now.Add(time.Duration(i) * time.Second), // an open sheet has arrived
 			Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
 			Constraints: layout.Exact(size),
 		}

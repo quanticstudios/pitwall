@@ -41,6 +41,8 @@ type listView struct {
 	// menu is the open menu: "sessions", "more", or "" for none.
 	menu            string
 	scrim           widget.Clickable
+	sheet           sheet // the sessions
+	sheetList       layout.List
 	rows            map[string]*widget.Clickable // session menu, group headers, machine headers
 	tabBtns         map[string]*tabRowButtons    // per workspace id
 	folded          map[string]bool              // collapsed groups, by project id
@@ -164,7 +166,7 @@ func (a *App) listLayout(gtx C) {
 		a.retry(shown)
 	}
 	searchOn := l.feed && a.triage.searching || !l.feed && !l.usage && l.searching
-	if l.menu != "" || searchOn {
+	if !a.form.on && (l.menu != "" || searchOn) { // the New tab sheet takes Back first
 		// Back, or Esc on a desktop, closes the menu, then the search. With
 		// neither open it goes unread, so Android leaves the app.
 		for {
@@ -221,10 +223,8 @@ func (a *App) listLayout(gtx C) {
 		},
 		bottom: a.bottomNav,
 	})
-	switch l.menu {
-	case "sessions":
-		a.sessionMenu(gtx)
-	case "more":
+	a.sessionMenu(gtx)
+	if l.menu == "more" {
 		a.moreMenu(gtx)
 	}
 }
@@ -1469,52 +1469,54 @@ func (a *App) moreMenu(gtx C) {
 	a.menuPanel(gtx, false, rows)
 }
 
-// sessionMenu lists each machine's sessions under its name, each with
-// its tabs and what waits there, and Add machine; a pick shows it.
+// sessionMenu is the sheet that lists each machine's sessions under its
+// name, each with its tabs and what waits there, and Add machine; a pick
+// shows it.
 func (a *App) sessionMenu(gtx C) {
 	th, l := a.th, &a.list
-	if l.add.Clicked(gtx) {
-		a.adding, l.menu = true, ""
+	on := l.menu == "sessions"
+	if !l.sheet.up(on) {
 		return
+	}
+	if l.add.Clicked(gtx) && on {
+		a.adding, l.menu, on = true, "", false
 	}
 	var rows []layout.Widget
 	if a.fleet != nil {
-		for _, m := range a.fleet.Machines {
+		for i, m := range a.fleet.Machines {
 			ln := a.links[m.ID]
-			head := "Sessions on " + m.Name
+			head := m.Name
 			if ln != nil && !ln.online && ln.offline != "" {
 				head += ", offline"
 			}
-			rows = append(rows, shellMenuHeading(th, head))
+			rows = append(rows, func(gtx C) D {
+				return layout.Inset{Left: 22, Right: 22, Top: map[bool]unit.Dp{false: 14}[i == 0], Bottom: 4}.Layout(gtx, func(gtx C) D {
+					return label(gtx, th, weight(th.UIFont, font.Medium), 13, th.Muted, 1, head)
+				})
+			})
 			for _, s := range a.st.Sessions {
 				if !a.on(s.ID, m.ID) {
 					continue
 				}
 				c := l.btn("s:" + m.ID + "/" + s.ID)
-				if c.Clicked(gtx) {
-					a.session, a.picked, l.menu = s.ID, true, ""
-					return
+				if c.Clicked(gtx) && on {
+					a.session, a.picked, l.menu, on = s.ID, true, "", false
 				}
 				rows = append(rows, a.sessionRow(c, s, m.ID))
 			}
 		}
 	}
 	rows = append(rows, func(gtx C) D {
-		return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D { return divider(gtx, th.Border) })
+		return layout.Inset{Left: 22, Right: 22, Top: 8, Bottom: 8}.Layout(gtx, func(gtx C) D { return divider(gtx, th.Border) })
 	}, func(gtx C) D {
-		return shellMenuRow(gtx, th, &l.add, false, func(gtx C) D {
-			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "plus", gtx.Dp(16), th.Primary) })
-				}),
-				layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Primary, 1, "Add machine") }),
-			)
-		})
+		return sheetRow(gtx, th, &l.add, false, "Add machine", "", func(gtx C) D { return glyph(gtx, "plus", 20, th.Primary) })
 	})
-	a.menuPanel(gtx, true, rows)
+	if open := l.sheet.layout(gtx, th, on, &l.sheetList, sheetTitle(th, "Sessions", ""), rows); open != on {
+		l.menu = map[bool]string{true: "sessions"}[open]
+	}
 }
 
-// sessionRow is a session in the menu under machine: its name over its
+// sessionRow is a session in the sheet under machine: its name over its
 // tabs there and what waits there, with a check on the one shown and a
 // count on the others. A session on several machines is under each.
 func (a *App) sessionRow(c *widget.Clickable, s model.Session, machine string) layout.Widget {
@@ -1527,31 +1529,12 @@ func (a *App) sessionRow(c *widget.Clickable, s model.Session, machine string) l
 	}
 	waits := a.requestCount(s.ID, machine)
 	sub := strconv.Itoa(tabs) + map[bool]string{true: " tab", false: " tabs"}[tabs == 1]
+	var trail layout.Widget
 	if waits > 0 {
 		sub += " · " + strconv.Itoa(waits) + " waiting"
+		trail = func(gtx C) D { return shellBadge(gtx, th, waits, true) }
 	}
-	cur, name := s.ID == a.session, s.Name
-	return func(gtx C) D {
-		return shellMenuRow(gtx, th, c, cur, func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 1, name) }),
-						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, sub) }),
-					)
-				}),
-				layout.Rigid(func(gtx C) D {
-					switch {
-					case cur:
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "check", gtx.Dp(16), th.Primary) })
-					case waits > 0:
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return shellBadge(gtx, th, waits, true) })
-					}
-					return D{}
-				}),
-			)
-		})
-	}
+	return func(gtx C) D { return sheetRow(gtx, th, c, s.ID == a.session, s.Name, sub, trail) }
 }
 
 // menuRow is a zoomed menu's touch-tall row (used by newtab.go).

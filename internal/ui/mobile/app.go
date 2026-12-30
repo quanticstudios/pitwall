@@ -91,7 +91,7 @@ type App struct {
 	list  listView
 	dock  phoneDock // the list's Needs you section
 	mach  machinesView
-	form  newForm // the New tab screen, while form.on
+	form  newForm // the New tab sheet over the list, while form.on
 	chat  *chatView
 	chatM string // the machine the open chat's tab is on
 	// inserts keeps the composer that requested each keyboard picture.
@@ -606,7 +606,7 @@ func (a *App) keepDraft() {
 	if k.ed.Len() == 0 && k.attachment == nil && !k.loadingImage && k.inserts == 0 && !k.sending {
 		return
 	}
-	k.menu = ""
+	k.menu, k.sheet = "", sheet{}
 	if a.drafts == nil {
 		a.drafts = make(map[string]*chatDraft)
 	}
@@ -773,9 +773,6 @@ func (a *App) layout(gtx C) {
 	case a.machines:
 		a.machinesLayout(gtx)
 		return
-	case a.form.on:
-		a.newLayout(gtx)
-		return
 	case a.reader.v != nil:
 		a.readerLayout(gtx)
 		// Back, or Esc on a desktop, goes back a file, then to the chat.
@@ -792,6 +789,7 @@ func (a *App) layout(gtx C) {
 		return
 	case a.chat == nil || a.links[a.chatM] == nil:
 		a.listLayout(gtx)
+		a.newLayout(gtx)
 		return
 	}
 	a.chatLayout(gtx)

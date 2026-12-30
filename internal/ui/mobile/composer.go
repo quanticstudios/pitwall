@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
@@ -52,6 +53,8 @@ type composer struct {
 	modelChip, effChip, modeChip    widget.Clickable
 	scrim                           widget.Clickable
 	menuList                        layout.List
+	sheet                           sheet       // the model and effort picker
+	effortPill                      anim.Spring // where the effort bar's pill is, in efforts
 	items                           map[string]*widget.Clickable
 	sending                         bool // a send is on its way
 	stopping                        bool // a Stop is on its way
@@ -1357,22 +1360,20 @@ func (c *chatView) firePick(env chatEnv) {
 	})
 }
 
-// menus draws the open picker sheet (combined Model & Effort, Mode,
-// Attach, or Paste) over a scrim, anchored above the composer at top.
+// menus draws the Model & Effort sheet, or the open menu (Mode, Attach or
+// Paste) over a scrim, anchored above the composer at top.
 func (c *chatView) menus(gtx C, th *theme.Theme, env chatEnv, top int) {
 	k := &c.cmp
-	if k.menu == "" {
+	lists := chipLists(env.Tab, env.Models, env.Efforts)
+	c.modelEffortSheet(gtx, th, env, lists[0], lists[1])
+	if k.menu == "" || k.menu == "model" || k.menu == "effort" {
 		return
 	}
 	if k.scrim.Clicked(gtx) {
 		k.menu = ""
 		return
 	}
-	lists := chipLists(env.Tab, env.Models, env.Efforts)
 	switch k.menu {
-	case "model", "effort":
-		c.modelEffortSheet(gtx, th, env, top, lists[0], lists[1])
-		return
 	case "attach":
 		c.attachMenu(gtx, th, env, top)
 		return
@@ -1515,11 +1516,16 @@ func attachMenuItem(gtx C, th *theme.Theme, b *widget.Clickable, icon, name stri
 	})
 }
 
-// modelEffortSheet draws the single combined sheet holding both the Model
-// picker and the Effort picker above the floating composer box.
-func (c *chatView) modelEffortSheet(gtx C, th *theme.Theme, env chatEnv, top int, models, efforts []string) {
+// modelEffortSheet draws the one sheet that picks the model and the effort.
+func (c *chatView) modelEffortSheet(gtx C, th *theme.Theme, env chatEnv, models, efforts []string) {
 	k := &c.cmp
-	curModel := k.modelShown(c.currentModel(env.Tab))
+	on := k.menu == "model" || k.menu == "effort"
+	if !k.sheet.up(on) {
+		return
+	}
+	turn := c.currentModel(env.Tab)
+	inUse, listed := k.modelShown(turn), false
+	curModel := inUse
 	if p := k.pending("model"); p != nil {
 		curModel = modelName(p.value)
 	}
@@ -1527,146 +1533,135 @@ func (c *chatView) modelEffortSheet(gtx C, th *theme.Theme, env chatEnv, top int
 	if p := k.pending("effort"); p != nil {
 		curEffort = p.value
 	}
-	for _, v := range models {
-		if k.item("model:" + v).Clicked(gtx) {
-			if modelName(v) != curModel || v == "default" {
-				k.choose(&pick{what: "model", value: v})
-				k.note = ""
-			}
-			k.menu = ""
-			gtx.Execute(op.InvalidateCmd{})
-			return
-		}
+	if !k.sheet.shown {
+		k.effortPill.Rest(float32(slices.Index(efforts, curEffort)))
 	}
-	for _, v := range efforts {
-		if k.item("effort:" + v).Clicked(gtx) {
-			if v != curEffort {
-				k.choose(&pick{what: "effort", value: v})
-				k.note = ""
-			}
-			k.menu = ""
-			gtx.Execute(op.InvalidateCmd{})
-			return
+	choose := func(what, v string, change bool) {
+		if change {
+			k.choose(&pick{what: what, value: v})
+			k.note = ""
 		}
+		k.menu, on = "", false
 	}
-	k.scrim.Layout(gtx, func(gtx C) D {
-		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: gtx.Constraints.Max}.Op())
-		return D{Size: gtx.Constraints.Max}
-	})
 	var rows []layout.Widget
-	if len(models) > 0 {
-		rows = append(rows, func(gtx C) D {
-			return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 4}.Layout(gtx, func(gtx C) D {
-				return label(gtx, th, weight(th.UIFont, font.SemiBold), 13, th.Muted, 1, "Model")
-			})
-		})
-		for _, v := range models {
-			v := v
-			name, note := modelName(v), modelNote(v, c.currentModel(env.Tab))
-			on := v != "default" && name == curModel
-			rows = append(rows, func(gtx C) D {
-				return menuItem(gtx, th, k.item("model:"+v), 0, v, name, note, on)
-			})
+	for _, v := range models {
+		name := modelName(v)
+		listed = listed || name == inUse
+		if k.item("model:"+v).Clicked(gtx) && on {
+			choose("model", v, name != curModel || v == "default")
+			curModel = name
 		}
 	}
-	if len(models) > 0 && len(efforts) > 0 {
+	if len(models) > 0 && inUse != "" && !listed {
+		b := k.item("model in use")
+		if b.Clicked(gtx) && on {
+			// Its id is not on offer, so staying on it is all a tap can do.
+			if !k.picking {
+				k.picks = slices.DeleteFunc(k.picks, func(p *pick) bool { return p.what == "model" })
+				curModel = inUse
+			}
+			k.menu, on = "", false
+		}
 		rows = append(rows, func(gtx C) D {
-			return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, func(gtx C) D {
-				return divider(gtx, th.BorderSubtle)
-			})
+			return sheetRow(gtx, th, b, curModel == inUse, inUse, "In use, no longer listed for new chats", nil)
 		})
+	}
+	for _, v := range models {
+		name, note := modelName(v), sentence(modelNote(v, turn))
+		rows = append(rows, func(gtx C) D {
+			return sheetRow(gtx, th, k.item("model:"+v), v != "default" && name == curModel, name, note, nil)
+		})
+	}
+	for i, v := range efforts {
+		if k.item("effort:"+v).Clicked(gtx) && on {
+			if !slices.Contains(efforts, curEffort) {
+				k.effortPill.Rest(float32(i)) // no pill to slide from
+			}
+			choose("effort", v, v != curEffort)
+			curEffort = v
+		}
+	}
+	title := "Model"
+	if len(models) == 0 {
+		title = "Effort"
 	}
 	if len(efforts) > 0 {
 		rows = append(rows, func(gtx C) D {
-			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 8}.Layout(gtx, func(gtx C) D {
-				return label(gtx, th, weight(th.UIFont, font.SemiBold), 13, th.Muted, 1, "Effort")
+			return layout.Inset{Left: 18, Right: 18, Top: 14, Bottom: 8}.Layout(gtx, func(gtx C) D {
+				return midFlex(gtx,
+					layout.Flexed(1, func(gtx C) D {
+						if len(models) == 0 {
+							return D{}
+						}
+						return label(gtx, th, weight(th.UIFont, font.Medium), 13, th.Muted, 1, "Effort")
+					}),
+					layout.Rigid(func(gtx C) D {
+						return label(gtx, th, weight(th.UIFont, font.Medium), 13, th.Muted, 1, "Higher thinks longer")
+					}),
+				)
 			})
-		})
-		var pills []layout.Widget
-		for _, v := range efforts {
-			v := v
-			on := v == curEffort
-			pills = append(pills, func(gtx C) D {
-				return effortPill(gtx, th, k.item("effort:"+v), v, on)
-			})
-		}
-		rows = append(rows, func(gtx C) D {
-			return layout.Inset{Left: 10, Right: 10, Bottom: 6}.Layout(gtx, func(gtx C) D {
-				return wrap(gtx, 8, pills)
+		}, func(gtx C) D {
+			return layout.Inset{Left: sheetPad, Right: sheetPad}.Layout(gtx, func(gtx C) D {
+				return k.effortBar(gtx, th, efforts, slices.Index(efforts, curEffort))
 			})
 		})
 	}
-	margin := gtx.Dp(12)
-	w := max(gtx.Dp(240), gtx.Constraints.Max.X-2*margin)
-	avail := max(gtx.Dp(120), top-gtx.Dp(pillClear)-gtx.Dp(12))
-	k.menuList.Axis = layout.Vertical
-	m := op.Record(gtx.Ops)
-	g := gtx
-	g.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, avail)}
-	d := layout.UniformInset(8).Layout(g, func(gtx C) D {
-		gtx.Constraints.Min.Y = 0
-		return k.menuList.Layout(gtx, len(rows), func(gtx C, i int) D {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return rows[i](gtx)
-		})
-	})
-	call := m.Stop()
-	y := max(gtx.Dp(pillClear), top-d.Size.Y-gtx.Dp(8))
-	defer op.Offset(image.Pt(margin, y)).Push(gtx.Ops).Pop()
-	kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(24), kit.Floating, th.BorderStrong, th.SurfaceElevated)
-	defer clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(24)).Push(gtx.Ops).Pop()
-	// why: a tap on the sheet padding must not reach the scrim under it.
-	(&widget.Clickable{}).Layout(gtx, func(gtx C) D { return D{Size: d.Size} })
-	call.Add(gtx.Ops)
+	if open := k.sheet.layout(gtx, th, on, &k.menuList, sheetTitle(th, title, ""), rows); open != on {
+		k.menu = map[bool]string{true: "model"}[open]
+	}
 }
 
-// effortPill is a 44dp-hit selectable pill for an effort level in the
-// combined Model & Effort sheet.
-func effortPill(gtx C, th *theme.Theme, b *widget.Clickable, value string, on bool) D {
-	return b.Layout(gtx, func(gtx C) D {
-		hit, pillH := gtx.Dp(44), gtx.Dp(36)
-		m := op.Record(gtx.Ops)
-		cd := layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx C) D {
-			gtx.Constraints.Min.Y = pillH
-			fg := th.Fg
-			barCol := th.Muted
-			if on {
-				fg = th.Readable(th.Primary, th.SurfaceElevated)
-				barCol = fg
-			}
-			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D {
-					return effortGlyph(gtx, th, effortLevel(value), barCol)
-				}),
-				layout.Rigid(layout.Spacer{Width: 7}.Layout),
-				layout.Rigid(func(gtx C) D {
-					f := th.UIFont
-					if on {
-						f = weight(f, font.SemiBold)
-					}
-					return label(gtx, th, f, 14, fg, 1, chatin.EffortName(value))
-				}),
-			)
-		})
-		call := m.Stop()
-		y := (hit - cd.Size.Y) / 2
-		rect := image.Rectangle{Min: image.Pt(0, y), Max: image.Pt(cd.Size.X, y+cd.Size.Y)}
-		fill, ring := th.SurfaceSecondary, th.BorderSubtle
-		switch {
-		case b.Pressed():
-			fill = theme.Mix(th.SurfaceElevated, th.Fg, 0.1)
-		case on:
-			fill = theme.Mix(th.SurfaceElevated, th.Primary, 0.18)
-			ring = theme.Mix(th.SurfaceElevated, th.Primary, 0.65)
-		}
-		rr := rect.Dy() / 2
-		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(rect, rr).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect.Inset(1), max(0, rr-1)).Op(gtx.Ops))
-		o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-		call.Add(gtx.Ops)
+// effortBar is the efforts side by side, with a pill that slides to the
+// one at cur, -1 for none.
+func (k *composer) effortBar(gtx C, th *theme.Theme, efforts []string, cur int) D {
+	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(52))
+	in := gtx.Dp(4)
+	cell := float32(size.X-2*in) / float32(len(efforts))
+	paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rectangle{Max: size}, size.Y/2).Op(gtx.Ops))
+	if cur >= 0 {
+		k.effortPill.Go(gtx.Now, float32(cur), anim.Quick)
+		x := float32(in) + cell*k.effortPill.Get(gtx)
+		o := op.Affine(f32.AffineId().Offset(f32.Pt(x, float32(in)))).Push(gtx.Ops)
+		pill := image.Rect(0, 0, int(cell), size.Y-2*in)
+		paint.FillShape(gtx.Ops, th.Primary, clip.UniformRRect(pill, min(gtx.Dp(20), pill.Dx()/2)).Op(gtx.Ops))
 		o.Pop()
-		return D{Size: image.Pt(cd.Size.X, hit)}
-	})
+	}
+	text := func(v string) string {
+		if v == "xhigh" {
+			return "Extra"
+		}
+		return chatin.EffortName(v)
+	}
+	// why: large system text would cut the words, so they all shrink to fit.
+	sp, widest := unit.Sp(13.5), 0
+	for _, v := range efforts {
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, size.Y)}
+		widest = max(widest, label(g, th, weight(th.UIFont, font.SemiBold), sp, th.Fg, 1, text(v)).Size.X)
+		m.Stop()
+	}
+	if room := cell - float32(gtx.Dp(6)); float32(widest) > room {
+		sp *= unit.Sp(room / float32(widest))
+	}
+	for i, v := range efforts {
+		x0, x1 := in+int(cell*float32(i)), in+int(cell*float32(i+1))
+		o := op.Offset(image.Pt(x0, 0)).Push(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Exact(image.Pt(x1-x0, size.Y))
+		k.item("effort:"+v).Layout(g, func(gtx C) D {
+			semantic.LabelOp(chatin.EffortName(v)).Add(gtx.Ops)
+			semantic.SelectedOp(i == cur).Add(gtx.Ops)
+			return layout.Center.Layout(gtx, func(gtx C) D {
+				if i == cur {
+					return label(gtx, th, weight(th.UIFont, font.SemiBold), sp, th.OnPrimary, 1, text(v))
+				}
+				return label(gtx, th, weight(th.UIFont, font.Medium), sp, th.Muted, 1, text(v))
+			})
+		})
+		o.Pop()
+	}
+	return D{Size: size}
 }
 
 // menuItem is a 52dp row of a menu: the effort glyph or nothing, the name
