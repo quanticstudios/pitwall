@@ -162,6 +162,14 @@ func shellCollapsible(gtx C, th *theme.Theme, s collapsibleShell) {
 		off.Pop()
 	}
 
+	// The dock goes on top but lays out first: the body reads its height.
+	var dock D
+	m := op.Record(gtx.Ops)
+	if s.bottom != nil {
+		dock = s.bottom(hg)
+	}
+	call := m.Stop()
+
 	if y < full.Y {
 		r := gtx.Dp(sheetRadius)
 		sheet := image.Rect(0, y, full.X, full.Y)
@@ -177,17 +185,11 @@ func shellCollapsible(gtx C, th *theme.Theme, s collapsibleShell) {
 		cl.Pop()
 	}
 
-	if s.bottom == nil {
-		return
-	}
-	m := op.Record(gtx.Ops)
-	d := s.bottom(hg)
-	call := m.Stop()
-	if d.Size.Y == 0 {
+	if dock.Size.Y == 0 {
 		return
 	}
 	bottomFade(hg, th, 120)
-	defer op.Offset(image.Pt(0, full.Y-d.Size.Y)).Push(gtx.Ops).Pop()
+	defer op.Offset(image.Pt(0, full.Y-dock.Size.Y)).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
 }
 
