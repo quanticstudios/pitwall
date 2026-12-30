@@ -1,0 +1,2 @@
+- Crew no longer keeps finished work as queued. When a commit whose subject starts with a planned task's ticket reaches the default branch, the task leaves the queue, also when no worker tab ran it.
+- A long queue in Crew shows its first five tasks, with **Show N more** for the rest.

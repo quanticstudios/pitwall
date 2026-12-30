@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -600,5 +601,53 @@ func TestMendFleetPlans(t *testing.T) {
 	got, _ := plan(d, next)
 	if len(got.Tasks) != 3 || got.Task("t1").Workspace != "w1" || got.Task("t2").Workspace != "w2" || !got.Task("t3").Queued() {
 		t.Fatalf("mended plan %+v", got.Tasks)
+	}
+}
+
+// TestLandFleetTasks: a queued task whose ticket landed after it was queued
+// leaves the queue and holds nothing back, in the repo of the plan's tab or
+// of a closed worker, and setting the plan again does not requeue it.
+func TestLandFleetTasks(t *testing.T) {
+	d, _, orch := closedDaemon(t, t.TempDir())
+	must(t, d.setFleetPlan(orch, model.FleetPlan{Tasks: []model.FleetTask{
+		{ID: "t0", Ticket: "ENG-0", Workspace: "w0"},
+		{ID: "t1", Ticket: "ENG-1"},
+		{ID: "t2", Ticket: "ENG-2"},
+		{ID: "t3", Ticket: "ENG-3", WaitsFor: []model.FleetWait{{Task: "t1"}}},
+		{ID: "t4"},
+	}}))
+	now := time.Now()
+	d.mu.Lock()
+	d.workspace(orch).RepoRoot = "/lead"
+	d.st.Closed = append(d.st.Closed, model.ClosedTab{ID: "c0", ClosedAt: now, Tab: model.Workspace{ID: "w0", RepoRoot: "/work"}})
+	d.mu.Unlock()
+	d.o.LandedTickets = func(_ context.Context, repo string, _ time.Time) (map[string]time.Time, error) {
+		if repo == "/lead" {
+			return map[string]time.Time{"ENG-2": now.Add(-time.Hour), "": now.Add(time.Hour)}, nil
+		}
+		return map[string]time.Time{"ENG-0": now.Add(time.Hour), "ENG-1": now.Add(time.Hour)}, nil
+	}
+	d.landFleetTasks(t.Context())
+	again, _ := plan(d, orch)
+	again = again.Clone()
+	for i := range again.Tasks {
+		again.Tasks[i].Landed = time.Time{}
+	}
+	must(t, d.setFleetPlan(orch, again))
+
+	p, _ := plan(d, orch)
+	var queued []string
+	for _, task := range p.Tasks {
+		if task.Queued() {
+			queued = append(queued, task.ID)
+		}
+	}
+	if !slices.Equal(queued, []string{"t2", "t3", "t4"}) || !p.Task("t0").Landed.IsZero() {
+		t.Fatalf("queued %v, tasks %+v", queued, p.Tasks)
+	}
+	for _, l := range fleet.Build(fleet.Input{State: snapshot(d), Now: now}).Lanes() {
+		if l.Task == "t1" || l.Task == "t3" && len(l.WaitsFor) > 0 {
+			t.Errorf("lane %s still waits: %+v", l.Task, l.WaitsFor)
+		}
 	}
 }

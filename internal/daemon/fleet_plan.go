@@ -266,9 +266,12 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 	}
 	for i := range p.Tasks {
 		t := &p.Tasks[i]
-		t.Outcome = nil
+		t.Outcome, t.Landed = nil, time.Time{}
 		if previous := old.Task(t.ID); previous != nil {
 			t.Outcome = previous.Outcome
+			if previous.Ticket == t.Ticket {
+				t.Landed = previous.Landed
+			}
 		}
 		if l := d.taskLane(t.Workspace); l != nil && t.Outcome == nil {
 			t.Outcome, l.Outcome = l.Outcome, nil

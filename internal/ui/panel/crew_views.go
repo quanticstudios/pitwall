@@ -71,8 +71,15 @@ func (d *drawer) crewTriage() []layout.Widget {
 				out = append(out, d.triageFlightItem(it, listIdx, now))
 			}
 		case crew.BucketQueued:
-			for _, it := range gr.Items {
+			show, more := gr.Items, len(gr.Items)-crewQueuedMax
+			if more > 1 && !d.p.crewQueuedOpen {
+				show = show[:crewQueuedMax]
+			}
+			for _, it := range show {
 				out = append(out, d.triageQueuedRow(it))
+			}
+			if more > 1 {
+				out = append(out, d.triageQueuedFold(more))
 			}
 		case crew.BucketLanded:
 			out = append(out, d.triageLandedFold(gr.Items))
@@ -337,6 +344,35 @@ func (d *drawer) triageQueuedRow(it crewItem) layout.Widget {
 			})),
 		)
 	})
+}
+
+// crewQueuedMax is how many queued tasks Triage shows before it folds the rest.
+const crewQueuedMax = 5
+
+// triageQueuedFold is the row under a long queue that shows its other more
+// tasks, or folds them again.
+func (d *drawer) triageQueuedFold(more int) layout.Widget {
+	txt, chev := fmt.Sprintf("Show %d more", more), "chevron-down"
+	if d.p.crewQueuedOpen {
+		txt, chev = "Show fewer", "chevron-up"
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return clickable(gtx, &d.p.crewQueuedBtn, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return boxed(gtx, layout.Inset{Top: 6, Bottom: 6, Left: 26, Right: 4}, func(gtx layout.Context) layout.Dimensions {
+				return rowMid(gtx,
+					part{flex: true, w: d.text(d.th.UIFont, unit.Sp(12), d.c.muted, txt, 1)},
+					part{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
+						return sidebar.Icon(gtx, chev, gtx.Dp(14), d.c.muted)
+					}},
+				)
+			}, func(sz image.Point) {
+				if d.p.crewQueuedBtn.Hovered() {
+					rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.Hover, theme.Transparent)
+				}
+			})
+		})
+	}
 }
 
 func (d *drawer) triageLandedFold(items []crewItem) layout.Widget {

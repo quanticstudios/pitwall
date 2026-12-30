@@ -156,6 +156,9 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 	p.editing = false
 	p.openPanes = p.openPanes[:0]
 	p.openWorkers = p.openWorkers[:0]
+	for p.crewQueuedBtn.Clicked(gtx) {
+		p.crewQueuedOpen = !p.crewQueuedOpen
+	}
 	for p.crewLandedBtn.Clicked(gtx) {
 		p.crewLandedOpen = !p.crewLandedOpen
 	}

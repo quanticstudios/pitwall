@@ -569,6 +569,9 @@ func queued(in Input, plan model.FleetPlan, owner string, t model.FleetTask) *La
 	for _, w := range t.WaitsFor {
 		dep := Wait{Task: w.Task, Until: w.Until}
 		if d := plan.Task(w.Task); d != nil {
+			if !d.Landed.IsZero() {
+				continue
+			}
 			dep.Ticket = d.Ticket
 			if w := st.Workspace(d.Workspace); w != nil && d.Ticket == "" {
 				dep.Ticket = st.Ticket(*w)

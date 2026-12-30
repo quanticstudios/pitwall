@@ -70,6 +70,8 @@ type Panel struct {
 	crewWasCrew    bool                // previous frame showed ViewCrew
 	crewSeg        [2]widget.Clickable // Triage | List segmented switch
 	crewLandedBtn  widget.Clickable    // Landed today fold toggle in Triage
+	crewQueuedBtn  widget.Clickable    // the rest of a long queue in Triage
+	crewQueuedOpen bool                // whether a long queue shows whole
 	crewLandedOpen bool                // whether Landed today is unfolded
 	crew           map[string]*laneUI
 	actions        []CrewAction

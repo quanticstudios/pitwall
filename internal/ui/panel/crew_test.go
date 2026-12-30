@@ -1,6 +1,7 @@
 package panel
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"slices"
@@ -1710,5 +1711,37 @@ func TestStageSegmentBoundsMatchHitDetection(t *testing.T) {
 	}
 	if got := hitStageSegment(200, 3, 200); got != -1 {
 		t.Errorf("hitStageSegment(200) = %d, want -1", got)
+	}
+}
+
+// TestCrewQueueFolds: Triage shows five queued tasks and the rest on a click.
+func TestCrewQueueFolds(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	in := Input{WorkspaceID: "tab-queue", Now: now}
+	for i := range 9 {
+		in.Workers = append(in.Workers, Worker{Worker: model.Worker{ID: fmt.Sprint("q", i), Name: fmt.Sprint("Task ", i)}, QueuedTask: true, StateSince: now})
+	}
+	var p Panel
+	var r input.Router
+	var ops op.Ops
+	render := func() string {
+		ops.Reset()
+		p.Layout(layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(432, 900)), Now: now}, theme.Dark(), in)
+		r.Frame(&ops)
+		return strings.Join(collectPanelSemantics(&r), " | ")
+	}
+	p.SetCrewMode(CrewTriage)
+	if s := render(); !strings.Contains(s, "Task 4") || strings.Contains(s, "Task 5") || !strings.Contains(s, "Show 4 more") {
+		t.Fatalf("folded queue: %s", s)
+	}
+	p.crewQueuedBtn.Click()
+	render()
+	if s := render(); !strings.Contains(s, "Task 8") || !strings.Contains(s, "Show fewer") {
+		t.Fatalf("open queue: %s", s)
+	}
+	in.Workers = in.Workers[:6]
+	if s := render(); !strings.Contains(s, "Task 5") || strings.Contains(s, "Show") {
+		t.Fatalf("a queue one over the limit folds: %s", s)
 	}
 }
