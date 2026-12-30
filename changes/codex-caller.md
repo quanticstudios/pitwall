@@ -1,0 +1,1 @@
+- With several Codex tabs open, workers, councils and messages a Codex starts attach to its own tab, not to the Codex tab opened first. The note a Codex session gets about where it runs names its own tab too.
