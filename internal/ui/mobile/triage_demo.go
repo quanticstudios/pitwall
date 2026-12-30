@@ -86,7 +86,8 @@ func ListShot(th *theme.Theme, state, path string, scale float32) error {
 		if i == 2 && state == "agents-swipe" {
 			// why: set after the first frames, whose new handlers take a Cancel.
 			c := a.triage.card(phone.NS("b", "p-arke"))
-			c.drag = swipe{down: true, took: true, dx: 0.36 * float32(size.X-int(24*scale))}
+			c.drag = swipe{down: true, took: true}
+			c.drag.x.Rest(0.36 * float32(size.X-int(24*scale)))
 		}
 		ops.Reset()
 		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: now,

@@ -26,6 +26,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -42,14 +43,46 @@ type triageView struct {
 	onlyWaiting                                  bool
 }
 
-// triageCard is one card's widgets and drag.
+// triageCard is one card's widgets, its drag and how it leaves the feed.
 type triageCard struct {
-	open, openBtn, later, deny, allow, undo, why, refresh widget.Clickable
-	options                                               [maxDockOptions]widget.Clickable // a seat's answers
-	explained                                             bool
-	request                                               string
-	drag                                                  swipe
-	sent                                                  bool
+	open, openBtn, later, deny, allow, undo widget.Clickable
+	options                                 [maxDockOptions]widget.Clickable // a seat's answers
+	request                                 string
+	drag                                    swipe
+	sent                                    bool
+
+	// An answered or deferred card folds away. It keeps drawing item, what it
+	// showed, though the machine may move the tab to another group meanwhile.
+	item      triageItem
+	leaving   bool
+	answered  bool        // it leaves for an answer, so a failure brings it back
+	calling   bool        // the answer's call runs
+	failed    bool        // back after a failure, with the reason
+	foldAt    time.Time   // when the fold starts
+	waitUntil time.Time   // after the call, how long the agent may take to move on
+	okay      anim.Spring // Allow's green, 0 to 1
+	gone      anim.Spring // how much of the card has folded away, 0 to 1
+}
+
+const (
+	allowedFor = 130 * time.Millisecond // Allow's green arrives, at anim.Quick, before the fold
+	flyFor     = 60 * time.Millisecond  // a thrown card clears its place before the fold
+	settleFor  = 5 * time.Second        // an answered request still shown after this comes back
+)
+
+// leave takes the card out of the feed, starting its fold after wait.
+func (c *triageCard) leave(gtx C, it triageItem, answered bool, wait time.Duration) {
+	c.item, c.leaving, c.answered, c.failed = it, true, answered, false
+	c.foldAt, c.waitUntil = gtx.Now.Add(wait), time.Time{}
+	gtx.Execute(op.InvalidateCmd{})
+}
+
+// comeBack puts a card whose answer failed back in its place.
+func (c *triageCard) comeBack(now time.Time) {
+	c.leaving, c.answered, c.sent, c.failed = false, false, false, true
+	c.gone.Go(now, 0, anim.Move)
+	c.okay.Go(now, 0, anim.Quick)
+	c.drag.x.Go(now, 0, anim.Move)
 }
 
 func (v *triageView) card(key string) *triageCard {
@@ -162,7 +195,12 @@ func (a *App) triageItems() []triageItem {
 			out = append(out, triageItem{Machine: m, Tab: t, Group: a.group(m.ID, t)})
 		}
 	}
-	slices.SortStableFunc(out, func(a, b triageItem) int {
+	sortTriage(out)
+	return out
+}
+
+func sortTriage(items []triageItem) {
+	slices.SortStableFunc(items, func(a, b triageItem) int {
 		if a.Group != b.Group {
 			return a.Group - b.Group
 		}
@@ -171,7 +209,72 @@ func (a *App) triageItems() []triageItem {
 		}
 		return compare(phone.TabItems(a.Tab)[0].At, phone.TabItems(b.Tab)[0].At)
 	})
-	return out
+}
+
+// feedItems is triageItems as the feed draws them: a card on its way out
+// keeps its place until it has folded, and hidden counts the answered ones
+// whose agent has not moved on yet.
+func (a *App) feedItems(gtx C) (out []triageItem, hidden int) {
+	v, now := &a.triage, gtx.Now
+	for _, it := range a.triageItems() {
+		key := it.key()
+		c := v.cards[key]
+		if c == nil {
+			out = append(out, it)
+			continue
+		}
+		if c.leaving && c.answered && !c.sent {
+			c.comeBack(now)
+		}
+		if c.leaving {
+			if c.gone.To() == 0 && !now.Before(c.foldAt) {
+				c.gone.Go(now, 1, anim.Move)
+			} else if c.gone.To() == 0 {
+				gtx.Execute(op.InvalidateCmd{At: c.foldAt})
+			}
+			_, moving := c.gone.Eval(now)
+			switch {
+			case c.gone.To() == 0 || moving:
+				it = c.item
+			case !c.answered || it.Group != needsYou || requestKey(it.Tab) != c.request:
+				delete(v.cards, key) // why: the tab's row must not inherit the card's fold
+			case c.calling || a.dock.busy[requestRow(it).key()]:
+				hidden++
+				continue
+			default:
+				if c.waitUntil.IsZero() {
+					c.waitUntil = now.Add(settleFor)
+				}
+				if now.Before(c.waitUntil) {
+					gtx.Execute(op.InvalidateCmd{At: c.waitUntil})
+					hidden++
+					continue
+				}
+				c.comeBack(now)
+				a.list.note = "Still waiting for an answer. Try again."
+				a.list.notePane, a.list.noteAt, a.list.noteUntil = key, it.Tab.At, now.Add(6*time.Second)
+			}
+		}
+		if c.failed {
+			// A failure drops the connection. The card stays a card while it says why.
+			c.failed = a.list.note != "" && a.list.notePane == key && requestKey(it.Tab) == c.request
+			if c.failed && it.Group == cached {
+				it.Group = needsYou
+			}
+		}
+		out = append(out, it)
+	}
+	sortTriage(out)
+	return out, hidden
+}
+
+// requestRow is the request a card or a row of the feed stands for.
+func requestRow(it triageItem) dockRow {
+	r := dockRow{m: it.Machine, t: it.Tab}
+	if items := phone.TabItems(it.Tab); len(items) > 0 {
+		r.it = items[0]
+	}
+	return r
 }
 
 func compare(a, b int64) int {
@@ -305,21 +408,32 @@ func age(at int64, now time.Time) string {
 	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 }
 
-// swipe follows one finger across a card: it takes the pointer once the
-// finger moves sideways past the slop, and leaves a vertical move to the
-// list's scroll.
+// swipe slides a card or a row under one finger: it takes the pointer once
+// the finger moves sideways past the slop, and leaves a vertical move to the
+// list's scroll. Let go, x springs home at the finger's speed, or the caller
+// sends it off with fly. A finger can catch it again on the way.
 type swipe struct {
+	x                anim.Spring // how far the card is from its place, in pixels
 	id               pointer.ID
 	start            f32.Point
-	dx               float32
+	base             float32 // x as the finger landed
+	v                float32 // the finger's speed as it let go, in pixels a second
+	trail            []swipePoint
 	down, took, vert bool
+	ticked           bool
+}
+
+type swipePoint struct {
+	at time.Duration
+	x  float32
 }
 
 // slop is how far a finger moves before the drag is a swipe or a scroll.
 const slop unit.Dp = 10
 
-// update reads the pointer on tag, a card width px wide, and returns
-// +1 for a swipe right that crossed the threshold, -1 for left, else 0.
+// update reads the pointer on tag, a card width px wide, and returns +1 for
+// a swipe right let go past the commit point or thrown there, -1 for left,
+// else 0.
 func (s *swipe) update(gtx C, tag event.Tag, width int) int {
 	verdict := 0
 	for {
@@ -334,36 +448,84 @@ func (s *swipe) update(gtx C, tag event.Tag, width int) int {
 		switch e.Kind {
 		case pointer.Press:
 			if !s.down {
-				*s = swipe{id: e.PointerID, start: e.Position, down: true}
+				x, _ := s.x.Eval(gtx.Now)
+				*s = swipe{id: e.PointerID, start: e.Position, down: true, base: x, trail: s.trail[:0]}
+				s.x.Rest(x)
 			}
 		case pointer.Drag:
 			if !s.down || e.PointerID != s.id || s.vert {
 				continue
 			}
 			d := e.Position.Sub(s.start)
+			sl := float32(gtx.Dp(slop))
 			if !s.took {
-				sl := float32(gtx.Dp(slop))
 				switch {
 				case abs(d.Y) > sl && abs(d.Y) >= abs(d.X):
 					s.vert = true
+					s.home(gtx.Now, 0)
 					continue
 				case abs(d.X) > sl:
 					s.took = true
+					if d.X < 0 {
+						sl = -sl
+					}
+					s.base -= sl // why: the card starts from where it is, not a slop away
 					gtx.Execute(pointer.GrabCmd{Tag: tag, ID: e.PointerID})
 				default:
 					continue
 				}
 			}
-			s.dx = d.X
-		case pointer.Release:
-			if e.PointerID == s.id && s.took {
-				verdict = swipeVerdict(s.dx, width)
+			x := s.base + d.X
+			s.x.Rest(x)
+			for len(s.trail) > 0 && e.Time-s.trail[0].at > 80*time.Millisecond {
+				s.trail = s.trail[1:]
 			}
-			*s = swipe{}
+			s.trail = append(s.trail, swipePoint{e.Time, d.X})
+			if !s.ticked && swipeVerdict(x, width) != 0 {
+				s.ticked = true
+				tick()
+			}
+		case pointer.Release:
+			if !s.down || e.PointerID != s.id {
+				continue
+			}
+			if s.took {
+				s.v = s.speed(e.Time)
+				x := s.x.To()
+				if end := swipeVerdict(x+anim.Project(s.v), width); float32(end)*x > 0 {
+					verdict = end
+				}
+			}
+			s.home(gtx.Now, s.v)
 		case pointer.Cancel:
-			*s = swipe{}
+			s.home(gtx.Now, 0)
 		}
 	}
+}
+
+// speed is the finger's over its last 80ms, 0 if it stopped before it lifted.
+func (s *swipe) speed(at time.Duration) float32 {
+	if len(s.trail) < 2 {
+		return 0
+	}
+	first, last := s.trail[0], s.trail[len(s.trail)-1]
+	if last.at <= first.at || at-last.at > 60*time.Millisecond {
+		return 0
+	}
+	return (last.x - first.x) / float32((last.at - first.at).Seconds())
+}
+
+// home lets go of the card, which springs back to its place from v.
+func (s *swipe) home(now time.Time, v float32) {
+	s.down, s.took = false, false
+	if x, _ := s.x.Eval(now); x != 0 || v != 0 {
+		s.x.Throw(now, 0, v, anim.Move, anim.Thrown)
+	}
+}
+
+// fly sends the card off the screen to dir's side at the finger's speed.
+func (s *swipe) fly(now time.Time, dir, width int) {
+	s.x.Throw(now, 1.2*float32(dir*width), s.v, anim.Move, anim.Thrown)
 }
 
 // swipeVerdict is what a swipe dx px long does on a card width px wide:
@@ -451,7 +613,7 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		v.search.SetText("")
 		v.list.Position = layout.Position{}
 	}
-	items := a.triageItems()
+	items, hidden := a.feedItems(gtx)
 	items = slices.DeleteFunc(items, func(it triageItem) bool { return !v.matches(it) })
 
 	var rows []layout.Widget
@@ -473,7 +635,9 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 			})
 		})
 	}
-	if a.list.note != "" {
+	// A card that came back says why itself.
+	onCard := slices.ContainsFunc(items, func(it triageItem) bool { return it.Group == needsYou && it.key() == a.list.notePane })
+	if a.list.note != "" && !onCard {
 		note := a.list.note
 		rows = append(rows, func(gtx C) D {
 			return layout.Inset{Left: 20, Right: 20, Top: 12, Bottom: 4}.Layout(gtx, func(gtx C) D {
@@ -482,7 +646,7 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		})
 	}
 
-	if len(items) == 0 {
+	if len(items) == 0 && hidden == 0 {
 		v.list.Position = layout.Position{}
 		if headPad > 0 {
 			defer op.Offset(image.Pt(0, headPad)).Push(gtx.Ops).Pop()
@@ -524,49 +688,57 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	groupOrder := []struct {
 		id    int
 		title string
-		dot   color.NRGBA
+		col   color.NRGBA
 		count bool
 	}{
 		{needsYou, "Needs you", th.Yellow, true},
-		{blocked, "Blocked", th.Red, false},
+		{blocked, "Stopped", th.Red, false},
 		{deferred, "Later", th.Muted, false},
 		{cached, "Offline", th.Muted, false},
 		{working, "Working", th.Blue, false},
 		{done, "Done", th.Green, false},
 	}
-	firstSec := true
 	for _, g := range groupOrder {
 		var groupItems []triageItem
+		waiting, shown := 0, float32(0)
 		for _, it := range items {
 			if it.Group == g.id {
 				groupItems = append(groupItems, it)
+				k := float32(1)
+				if c := v.cards[it.key()]; c != nil {
+					k -= c.gone.Get(gtx)
+					if c.leaving {
+						waiting--
+					}
+				}
+				waiting++
+				shown = max(shown, k)
 			}
 		}
 		if len(groupItems) == 0 {
 			continue
 		}
-		secDot, secTitle, first := g.dot, g.title, firstSec
-		secRight := ""
+		right := ""
 		if g.count {
-			secRight = strconv.Itoa(len(groupItems))
+			right = strconv.Itoa(waiting)
 		}
-		firstSec = false
+		// The last card out takes the section's title with it.
 		rows = append(rows, func(gtx C) D {
-			return shellSection(gtx, th, secDot, secTitle, secRight, th.Muted, first)
+			return foldRow(gtx, shown, func(gtx C) D { return feedSection(gtx, th, g.title, right, g.col) })
 		})
-		for _, it := range groupItems {
-			item := it
-			if item.Group == needsYou {
-				rows = append(rows, func(gtx C) D {
-					return layout.Inset{Left: 14, Right: 14, Top: 4, Bottom: 6}.Layout(gtx, func(gtx C) D {
+		for _, item := range groupItems {
+			if item.Group != needsYou {
+				rows = append(rows, func(gtx C) D { return a.triageRow(gtx, item) })
+				continue
+			}
+			c := v.card(item.key())
+			rows = append(rows, func(gtx C) D {
+				return foldRow(gtx, 1-c.gone.Get(gtx), func(gtx C) D {
+					return layout.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, func(gtx C) D {
 						return a.triageCard(gtx, item)
 					})
 				})
-			} else {
-				rows = append(rows, func(gtx C) D {
-					return a.triageRow(gtx, item)
-				})
-			}
+			})
 		}
 	}
 	if showPrompt {
@@ -580,10 +752,168 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	})
 }
 
-// triageCard draws one Needs you agent card: a SurfaceSecondary 22dp card with
-// no tinted border, a state dot, tab name, machine and age, body line, and
-// pill action buttons (Later / Why? / Open or Deny / Allow). Swipe right
-// allows an approval or opens a question; swipe left defers it as Later.
+// feedSection is a group's title in the group's color, with its count.
+func feedSection(gtx C, th *theme.Theme, title, right string, col color.NRGBA) D {
+	return layout.Inset{Top: 14, Bottom: 8, Left: 20, Right: 20}.Layout(gtx, func(gtx C) D {
+		return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+			layout.Flexed(1, func(gtx C) D {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return label(gtx, th, weight(th.UIFont, font.Medium), 13, th.Readable(col, th.Surface), 1, title)
+			}),
+			layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 1, right) }),
+		)
+	})
+}
+
+// foldRow draws k of w's height, so the rows below close the gap.
+func foldRow(gtx C, k float32, w layout.Widget) D {
+	if k >= 1 {
+		return w(gtx)
+	}
+	m := op.Record(gtx.Ops)
+	d := w(gtx)
+	call := m.Stop()
+	d.Size.Y, d.Baseline = int(float32(d.Size.Y)*max(k, 0)), 0
+	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
+	defer paint.PushOpacity(gtx.Ops, min(max(1.4*k-0.4, 0), 1)).Pop()
+	call.Add(gtx.Ops)
+	return d
+}
+
+// feedBig reports whether the text is so large that a line's parts stack.
+func feedBig(gtx C) bool { return gtx.Metric.PxPerSp >= 1.5*gtx.Metric.PxPerDp }
+
+// cardAsk is what a Needs you card says: the kind of request, and either the
+// text of it or, with mono, the command to allow.
+func cardAsk(r dockRow) (state, text string, mono bool) {
+	line := cardLine(r.t)
+	switch r.it.Kind {
+	case model.InboxApproval:
+		tool, cmd := "", r.t.Detail
+		if r.it.PaneID != "" && r.it.PaneID != r.t.Pane {
+			cmd = r.it.Text
+		} else if q := approval(r.t); q != nil {
+			tool, cmd = q.Tool, q.Command
+		}
+		if cmd = strings.TrimSpace(cmd); cmd == "" && tool == "" {
+			return "Wants your approval", "", false
+		}
+		if tool != "" && tool != "Bash" {
+			return "Wants to use " + tool, cmd, true
+		}
+		return "Wants to run", cmd, true
+	case model.InboxPlan:
+		return "Plan ready", strings.TrimPrefix(strings.TrimPrefix(line, "Plan ready"), ": "), false
+	case model.InboxForm:
+		return "Form waiting", strings.TrimPrefix(line, "Form waiting"), false
+	}
+	return "Asks", strings.TrimPrefix(line, "Asks you something"), false
+}
+
+// agentIcon is the repo's icon in the agent's state ring, with the agent's
+// mark on a disc of base, the color behind it. No repo leaves the mark alone.
+func (a *App) agentIcon(gtx C, it triageItem, base color.NRGBA) D {
+	th, prov := a.th, model.Provider(it.Tab.Agent)
+	l := a.links[it.Machine.ID]
+	mark := func(gtx C, x, y, size, disc int, fill color.NRGBA) {
+		paint.FillShape(gtx.Ops, fill, clip.Ellipse(image.Rect(x, y, x+disc, y+disc)).Op(gtx.Ops))
+		defer op.Offset(image.Pt(x+(disc-size)/2, y+(disc-size)/2)).Push(gtx.Ops).Pop()
+		sidebar.AgentMark(gtx, prov, size, th.Fg)
+	}
+	return stateRing(gtx, th, it.Tab, l != nil && l.online, func(gtx C) D {
+		s := gtx.Dp(28)
+		if d := a.drawAgentRepoIcon(gtx, it.Machine.ID, it.Tab, s); d.Size.X == 0 {
+			mark(gtx, 0, 0, gtx.Dp(16), s, th.SurfaceElevated)
+		} else if model.IsAgent(prov) && prov != model.ProviderTerminal {
+			mark(gtx, gtx.Dp(19), gtx.Dp(19), gtx.Dp(11), gtx.Dp(17), base)
+		}
+		return D{Size: image.Pt(s, s)}
+	})
+}
+
+// feedHead is a card's or a row's top: the icon in its ring, the name over
+// lines, and right at the end.
+func (a *App) feedHead(gtx C, it triageItem, base color.NRGBA, right layout.Widget, lines ...layout.Widget) D {
+	th, align, n := a.th, layout.Middle, 1
+	if feedBig(gtx) {
+		align, n = layout.Start, 3
+	}
+	text := []layout.Widget{func(gtx C) D {
+		return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, n, triageItemName(it.Tab))
+	}, layout.Spacer{Height: 2}.Layout}
+	return layout.Flex{Alignment: align}.Layout(gtx,
+		layout.Rigid(func(gtx C) D { return a.agentIcon(gtx, it, base) }),
+		layout.Rigid(layout.Spacer{Width: 12}.Layout),
+		layout.Flexed(1, func(gtx C) D {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rigids(append(text, lines...))...)
+		}),
+		layout.Rigid(func(gtx C) D {
+			gtx.Constraints.Min.Y = 0
+			return layout.Inset{Left: 8}.Layout(gtx, right)
+		}),
+	)
+}
+
+// atTop draws w at the top of a row h dp high, whose other parts are centered.
+func atTop(gtx C, h unit.Dp, w layout.Widget) D {
+	d := w(gtx)
+	return D{Size: image.Pt(d.Size.X, max(d.Size.Y, gtx.Dp(h)))}
+}
+
+// requestButton is a card's button. done, from 0 to 1, turns it into a green
+// Allowed with a check.
+func requestButton(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA, text string, live bool, done float32) D {
+	face := func(gtx C, bg, fg color.NRGBA, text string, check bool) D {
+		m := op.Record(gtx.Ops)
+		d := layout.Inset{Left: 16, Right: 16, Top: 8, Bottom: 8}.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Point{}
+			var kids []layout.FlexChild
+			if check {
+				kids = append(kids, layout.Rigid(func(gtx C) D { return glyph(gtx, icCheck, 18, fg) }), layout.Rigid(layout.Spacer{Width: 6}.Layout))
+			}
+			return midFlex(gtx, append(kids, layout.Rigid(func(gtx C) D {
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, fg, 2, text)
+			}))...)
+		})
+		call := m.Stop()
+		size := image.Pt(min(max(d.Size.X, gtx.Constraints.Min.X), gtx.Constraints.Max.X), max(d.Size.Y, gtx.Dp(48)))
+		paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: size}, min(size.Y/2, gtx.Dp(24))).Op(gtx.Ops))
+		defer op.Offset(size.Sub(d.Size).Div(2)).Push(gtx.Ops).Pop()
+		call.Add(gtx.Ops)
+		return D{Size: size}
+	}
+	draw := func(gtx C) D {
+		fill := bg
+		if live && c.Pressed() {
+			fill = theme.Mix(fill, th.Fg, 0.1)
+		}
+		under := fg
+		under.A = uint8(float32(fg.A) * (1 - min(max(done, 0), 1)))
+		d := face(gtx, fill, under, text, false)
+		if done > 0 {
+			gtx.Constraints = layout.Exact(d.Size)
+			defer paint.PushOpacity(gtx.Ops, min(done, 1)).Pop()
+			face(gtx, th.Green, th.OnPrimary, "Allowed", true)
+		}
+		return d
+	}
+	if !live {
+		if done == 0 {
+			defer paint.PushOpacity(gtx.Ops, 0.45).Pop()
+		}
+		return draw(gtx)
+	}
+	return c.Layout(gtx, func(gtx C) D {
+		semantic.LabelOp(text).Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		return press(gtx, c, draw)
+	})
+}
+
+// triageCard draws one Needs you card: who asks and on which machine, the
+// question or the command, and its answers. Swipe right allows an approval
+// or opens a question; swipe left defers it as Later.
 func (a *App) triageCard(gtx C, it triageItem) D {
 	th, v, t := a.th, &a.triage, it.Tab
 	c := v.card(it.key())
@@ -593,28 +923,41 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 		v.cards[it.key()] = c
 	}
 	c.request = key
-	request := dockRow{m: it.Machine, t: t}
-	if items := phone.TabItems(t); len(items) > 0 {
-		request.it = items[0]
-	}
-	act := func(allow bool) {
-		if seatApproval(request) {
-			a.dockAnswer(request, map[bool]int{true: -1, false: -2}[allow])
-			return
-		}
-		c.sent = true
-		if r := approval(t); r != nil {
+	request := requestRow(it)
+	width := gtx.Constraints.Max.X
+	act := func(allow bool, wait time.Duration) {
+		c.sent, c.failed, a.list.note = true, false, ""
+		if r := approval(t); r != nil && !seatApproval(request) {
 			id, decision := r.ID, map[bool]string{true: "allow", false: "deny"}[allow]
+			c.calling = true
 			a.do(it.Machine.ID, func(ctx context.Context, cl *phone.Client) error {
 				return cl.Approve(ctx, t.Pane, id, decision, "")
 			}, func(err error) {
+				c.calling = false
 				if err != nil {
 					a.requestFailed(it.Machine.ID, t, err)
 				}
 			})
+		} else {
+			if seatApproval(request) {
+				a.dockAnswer(request, map[bool]int{true: -1, false: -2}[allow])
+			} else {
+				a.answerRow(sidebar.Answer{PaneID: phone.NS(it.Machine.ID, t.Pane), At: t.At, Allow: allow})
+			}
+			c.sent = a.dock.busy[request.key()] // why: a request that changed since is not sent
+		}
+		if !c.sent {
 			return
 		}
-		a.answerRow(sidebar.Answer{PaneID: phone.NS(it.Machine.ID, t.Pane), At: t.At, Allow: allow})
+		if allow {
+			c.okay.Go(gtx.Now, 1, anim.Quick)
+			tick()
+		}
+		c.leave(gtx, it, true, wait)
+	}
+	later := func(wait time.Duration) {
+		a.setLater(it, true)
+		c.leave(gtx, it, false, wait)
 	}
 	open := func() { a.openRequest(request) }
 	answerable := it.Group == needsYou && (allowable(t) || seatApproval(request))
@@ -622,7 +965,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	if it.Group == needsYou && request.seat() {
 		seatOpts = dockOptions(request)
 	}
-	live := !c.sent && !a.dock.busy[request.key()]
+	live := !c.sent && !c.leaving && !a.dock.busy[request.key()]
 	if lk := a.links[it.Machine.ID]; lk == nil || !lk.online {
 		live = false
 	}
@@ -637,298 +980,219 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 			}
 		}
 	}
-	laterTap, openBtnTap := c.later.Clicked(gtx), c.openBtn.Clicked(gtx)
-	undo, why, refresh := c.undo.Clicked(gtx), c.why.Clicked(gtx), c.refresh.Clicked(gtx)
-	if why {
-		c.explained = !c.explained
-	}
-	if refresh {
-		if l := a.links[it.Machine.ID]; l != nil && l.conn != nil {
-			l.online = false
-			l.conn.Retry()
-			live = false
+	laterTap, openBtnTap, cardTap := c.later.Clicked(gtx), c.openBtn.Clicked(gtx), c.open.Clicked(gtx)
+	tapped := denied || allowed || picked || laterTap || openBtnTap
+	if !c.leaving {
+		switch {
+		case laterTap && it.Group == needsYou:
+			later(0)
+		case openBtnTap, cardTap && !tapped:
+			defer open()
+		case live && answerable && denied != allowed:
+			act(allowed, map[bool]time.Duration{true: allowedFor}[allowed])
 		}
 	}
-	if laterTap && it.Group == needsYou {
-		a.setLater(it, true)
-	}
-	if openBtnTap {
-		defer open()
-	}
-	if c.open.Clicked(gtx) && !denied && !allowed && !picked && !laterTap && !openBtnTap && !undo && !why && !refresh {
-		defer open()
-	}
-	if undo && it.Group == deferred {
-		a.setLater(it, false)
-	}
-	if live && answerable && denied != allowed {
-		act(allowed)
-		live = false
-	}
-	swipes := it.Group == needsYou
 	canAllow := answerable && live
-	if swipes && !denied && !allowed && !picked && !laterTap && !openBtnTap && !why && !refresh {
-		switch c.drag.update(gtx, c, gtx.Constraints.Max.X) {
-		case 1:
-			if canAllow {
-				act(true)
-			} else {
-				defer open()
+	if it.Group == needsYou && !c.leaving && !tapped {
+		switch dir := c.drag.update(gtx, c, width); {
+		case dir > 0 && canAllow:
+			if act(true, flyFor); c.leaving {
+				c.drag.fly(gtx.Now, dir, width)
 			}
-		case -1:
-			a.setLater(it, true)
+		case dir > 0:
+			defer open()
+		case dir < 0:
+			later(flyFor)
+			c.drag.fly(gtx.Now, dir, width)
 		}
 	}
 
-	col := th.Yellow
-	meta := it.Machine.Name + prefixed(" · ", age(request.it.At, gtx.Now))
-	name := triageItemName(t)
-	line := cardLine(t)
+	state, text, mono := cardAsk(request)
+	where := it.Machine.Name
 	if request.desktop() {
-		line = "On desktop · " + line
+		where += " · on desktop"
 	}
+	big := feedBig(gtx)
+	okay := c.okay.Get(gtx)
+	fresh := live || c.leaving // a card on its way out does not dim
+	yellow := th.Readable(th.Yellow, th.SurfaceSecondary)
+	stateLine := []layout.Widget{func(gtx C) D {
+		if big {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, yellow, 2, state) }),
+				layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 2, where) }),
+			)
+		}
+		return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
+			layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, yellow, 1, state) }),
+			layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 1, " · "+where) }),
+		)
+	}}
 
 	// The card, recorded to learn its size before the swipe reveal under it.
 	m := op.Record(gtx.Ops)
 	d := c.open.Layout(gtx, func(gtx C) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		fill := th.SurfaceSecondary
-		if c.open.Pressed() && !c.drag.took && !c.deny.Pressed() && !c.allow.Pressed() && !c.later.Pressed() && !c.why.Pressed() && !c.openBtn.Pressed() {
+		if c.open.Pressed() && !c.drag.took && !c.deny.Pressed() && !c.allow.Pressed() && !c.later.Pressed() && !c.openBtn.Pressed() {
 			fill = theme.Mix(fill, th.Fg, 0.06)
 		}
-		return box(gtx, fill, color.NRGBA{}, cardRadius, layout.Inset{Left: 16, Right: 16, Top: 14, Bottom: 14}, func(gtx C) D {
+		return box(gtx, fill, color.NRGBA{}, requestRadius, layout.UniformInset(14), func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			rows := []layout.FlexChild{
-				layout.Rigid(func(gtx C) D {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							s := gtx.Dp(8)
-							paint.FillShape(gtx.Ops, col, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
-							return D{Size: image.Pt(s+gtx.Dp(10), s)}
-						}),
-						layout.Rigid(func(gtx C) D {
-							d := a.drawAgentRepoIcon(gtx, it.Machine.ID, t, gtx.Dp(20))
-							if d.Size.X == 0 {
-								return D{}
-							}
-							return D{Size: image.Pt(d.Size.X+gtx.Dp(8), d.Size.Y)}
-						}),
-						layout.Flexed(1, func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, 1, name)
-						}),
-						layout.Rigid(func(gtx C) D {
-							return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D {
-								gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(150))
-								return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, meta)
-							})
-						}),
-					)
-				}),
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 6}.Layout(gtx, func(gtx C) D {
-						return triageCardLine(gtx, th, line)
+			rows := []layout.Widget{func(gtx C) D {
+				return a.feedHead(gtx, it, fill, func(gtx C) D {
+					return atTop(gtx, ringSize, func(gtx C) D {
+						return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, age(request.it.At, gtx.Now))
 					})
-				}),
+				}, stateLine...)
+			}}
+			add := func(top unit.Dp, w layout.Widget) {
+				rows = append(rows, func(gtx C) D { return layout.Inset{Top: top}.Layout(gtx, w) })
 			}
-			if answerable {
-				rows = append(rows, layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 12}.Layout(gtx, func(gtx C) D {
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx C) D {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return pillButton(gtx, th, &c.deny, th.SurfaceElevated, th.Fg, "Deny", false, live)
-							}),
-							layout.Rigid(layout.Spacer{Width: 8}.Layout),
-							layout.Flexed(1, func(gtx C) D {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return pillButton(gtx, th, &c.allow, th.Primary, th.OnPrimary, "Allow", false, live)
-							}),
-						)
-					})
-				}))
-			} else if len(seatOpts) > 0 {
+			wide := func(w layout.Widget) layout.Widget {
+				return func(gtx C) D { gtx.Constraints.Min.X = gtx.Constraints.Max.X; return w(gtx) }
+			}
+			if mono && text != "" {
+				add(12, func(gtx C) D {
+					return box(gtx, th.Bg, color.NRGBA{}, 12, layout.Inset{Left: 12, Right: 12, Top: 11, Bottom: 11}, wide(func(gtx C) D {
+						// why: a command breaks anywhere, or a long path runs out of the box
+						return widget.Label{MaxLines: 3, Truncator: "…"}.Layout(gtx, th.Shaper, th.MonoFont, 13.5, text, colorOp(gtx, th.Fg))
+					}))
+				})
+			} else if text != "" {
+				add(12, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 3, text) })
+			}
+			if a.list.note != "" && a.list.notePane == it.key() {
+				note := a.list.note
+				add(12, func(gtx C) D {
+					return label(gtx, th, th.UIFont, 13.5, th.Readable(th.Red, th.SurfaceSecondary), 3, note)
+				})
+			}
+			switch {
+			case answerable:
+				add(12, func(gtx C) D {
+					return layout.Flex{}.Layout(gtx,
+						layout.Flexed(1, wide(func(gtx C) D {
+							return requestButton(gtx, th, &c.deny, th.SurfaceElevated, th.Fg, "Deny", fresh, 0)
+						})),
+						layout.Rigid(layout.Spacer{Width: 8}.Layout),
+						layout.Flexed(1, wide(func(gtx C) D {
+							return requestButton(gtx, th, &c.allow, th.Primary, th.OnPrimary, "Allow", fresh, okay)
+						})),
+					)
+				})
+			case len(seatOpts) > 0:
 				for i, o := range seatOpts {
 					top := unit.Dp(8)
 					if i == 0 {
 						top = 12
 					}
-					rows = append(rows, layout.Rigid(func(gtx C) D {
-						return layout.Inset{Top: top}.Layout(gtx, func(gtx C) D {
-							gtx.Constraints.Min.X = gtx.Constraints.Max.X
-							name, _ := model.Recommended(o.Label)
-							return pillButton(gtx, th, &c.options[i], th.SurfaceElevated, th.Fg, name, false, live)
-						})
+					add(top, wide(func(gtx C) D {
+						name, _ := model.Recommended(o.Label)
+						return requestButton(gtx, th, &c.options[i], th.SurfaceElevated, th.Fg, name, fresh, 0)
 					}))
 				}
-			} else if swipes {
-				rows = append(rows, layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 12}.Layout(gtx, func(gtx C) D {
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx C) D {
-								return quietPillButton(gtx, th, &c.later, "Later", true)
-							}),
-							layout.Rigid(layout.Spacer{Width: 8}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return quietPillButton(gtx, th, &c.why, "Why?", true)
-							}),
-							layout.Rigid(layout.Spacer{Width: 8}.Layout),
-							layout.Flexed(1, func(gtx C) D {
-								gtx.Constraints.Min.X = gtx.Constraints.Max.X
-								return pillButton(gtx, th, &c.openBtn, th.SurfaceElevated, th.Fg, "Open", true, true)
-							}),
-						)
-					})
-				}))
+			case it.Group == needsYou:
+				name := "Open"
+				if request.it.Kind == model.InboxQuestion && !request.desktop() {
+					name = "Answer"
+				}
+				add(12, func(gtx C) D {
+					return layout.Flex{}.Layout(gtx,
+						layout.Flexed(1, wide(func(gtx C) D {
+							return requestButton(gtx, th, &c.openBtn, th.SurfaceElevated, th.Fg, name, true, 0)
+						})),
+						layout.Rigid(layout.Spacer{Width: 8}.Layout),
+						layout.Rigid(func(gtx C) D {
+							return requestButton(gtx, th, &c.later, color.NRGBA{}, th.Muted, "Later", true, 0)
+						}),
+					)
+				})
 			}
-			if c.explained && swipes {
-				rows = append(rows, layout.Rigid(func(gtx C) D {
-					reason := string(request.it.Kind)
-					if request.it.PaneID != "" {
-						reason += " · pane " + request.it.PaneID
-					}
-					if l := a.links[it.Machine.ID]; l != nil && !l.synced.IsZero() {
-						reason += " · synced " + l.synced.Format("15:04:05")
-					}
-					return layout.Inset{Top: 8}.Layout(gtx, func(gtx C) D {
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 13, th.Muted, 3, reason) }),
-							layout.Rigid(func(gtx C) D { return realTextButton(gtx, th, &c.refresh, "Refresh") }),
-						)
-					})
-				}))
-			}
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rigids(rows)...)
 		})
 	})
 	call := m.Stop()
 
-	defer clip.UniformRRect(image.Rectangle{Max: d.Size}, gtx.Dp(cardRadius)).Push(gtx.Ops).Pop()
+	// Past its sides, so a card on the move is cut by the screen's edge.
+	defer clip.Rect{Min: image.Pt(-d.Size.X, 0), Max: image.Pt(2*d.Size.X, d.Size.Y)}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, c)
-	dx := 0
-	if c.drag.took {
-		dx = int(c.drag.dx)
-		gtx.Execute(op.InvalidateCmd{})
-		right := map[bool]string{true: "Allow", false: "Open"}[canAllow]
-		reveal(gtx, th, d.Size, dx, right, swipeVerdict(c.drag.dx, d.Size.X) != 0)
+	dx := c.drag.x.Get(gtx)
+	if dx != 0 {
+		right := map[bool]string{true: "Allow", false: "Open"}[canAllow || c.leaving && c.answered]
+		reveal(gtx, th, d.Size, dx, right)
 	}
-	o := op.Offset(image.Pt(dx, 0)).Push(gtx.Ops)
+	defer op.Offset(image.Pt(int(dx), 0)).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
-	o.Pop()
 	return d
 }
 
-// triageCardLine draws the Needs you card's body text, setting a "Wants to run "
-// command argument in mono when it fits on one line.
-func triageCardLine(gtx C, th *theme.Theme, line string) D {
-	if cmd, ok := strings.CutPrefix(line, "Wants to run "); ok && cmd != "" {
-		return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(func(gtx C) D {
-				return label(gtx, th, th.UIFont, 14.5, th.Fg, 1, "Wants to run ")
-			}),
-			layout.Flexed(1, func(gtx C) D {
-				return label(gtx, th, th.MonoFont, 13, th.Fg, 1, cmd)
-			}),
-		)
-	}
-	return label(gtx, th, th.UIFont, 14.5, th.Fg, 2, line)
-}
-
-// triageRow draws a non-Needs-you agent (Blocked, Working, Done, Later, Offline)
-// as a flat row on the Surface sheet: state dot, title over line, machine on right.
+// triageRow draws an agent that does not wait on you as a flat row: its icon
+// in its state ring, the name over a line, and its age. A stopped agent's
+// row ends in Reply, which opens its chat.
 func (a *App) triageRow(gtx C, it triageItem) D {
-	th, v, t := a.th, &a.triage, it.Tab
-	c := v.card(it.key())
-	request := dockRow{m: it.Machine, t: t}
-	if items := phone.TabItems(t); len(items) > 0 {
-		request.it = items[0]
-	}
+	th, t := a.th, it.Tab
+	c := a.triage.card(it.key())
+	request := requestRow(it)
 	undo := it.Group == deferred && c.undo.Clicked(gtx)
 	if undo {
 		a.setLater(it, false)
 	}
-	if c.open.Clicked(gtx) && !undo {
+	// why: a tap on Reply reaches the row's own Clickable too.
+	reply, tap := c.openBtn.Clicked(gtx), c.open.Clicked(gtx)
+	if (reply || tap) && !undo {
 		a.openRequest(request)
 	}
 
-	dot := sidebar.StateColor(th, model.AgentState(t.State))
-	lineCol := th.Muted
-	meta := it.Machine.Name
-	switch it.Group {
-	case blocked:
-		dot = th.Red
-		lineCol = th.Readable(th.Red, th.Surface)
-	case working:
-		dot = th.Blue
-	case done:
-		dot = th.Green
-		if t.Exited {
-			dot = th.Muted
-		}
-	case deferred:
-		dot = th.Muted
-	case cached:
-		dot = th.Muted
+	right := age(t.At, gtx.Now)
+	if it.Group == cached {
+		right = it.Machine.Name
 		if l := a.links[it.Machine.ID]; l != nil && !l.synced.IsZero() {
-			meta += " · " + l.synced.Format("15:04")
+			right += " · " + l.synced.Format("15:04")
 		}
 	}
-	if t.State == string(model.StateError) {
-		lineCol = th.Readable(th.Red, th.Surface)
+	line, lines := cardLine(t), 1
+	if it.Group == blocked {
+		line = strings.TrimPrefix(line, "Stopped: ") // the section says it
 	}
-	name := triageItemName(t)
-	line := cardLine(t)
 	if request.desktop() {
 		line = "On desktop · " + line
 	}
+	in := layout.Inset{Left: 20, Right: 20, Top: 10, Bottom: 10}
+	if feedBig(gtx) {
+		in, lines = layout.Inset{Left: 16, Right: 16, Top: 12, Bottom: 12}, 3
+	}
+	action := func(b *widget.Clickable, s string) layout.Widget {
+		return func(gtx C) D {
+			return padTap(gtx, b, 8, func(gtx C, _ bool) D {
+				semantic.LabelOp(s).Add(gtx.Ops)
+				return label(gtx, th, weight(th.UIFont, font.SemiBold), 13, th.Readable(th.Primary, th.Surface), 1, s)
+			})
+		}
+	}
 
 	return c.open.Layout(gtx, func(gtx C) D {
-		semantic.LabelOp(name).Add(gtx.Ops)
+		semantic.LabelOp(triageItemName(t)).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
-		mRec := op.Record(gtx.Ops)
-		d := layout.Inset{Left: 20, Right: 20, Top: 10, Bottom: 10}.Layout(gtx, func(gtx C) D {
-			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(38))
-			return layout.Flex{Alignment: layout.Start}.Layout(gtx,
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 7, Right: 12}.Layout(gtx, func(gtx C) D {
-						s := gtx.Dp(8)
-						paint.FillShape(gtx.Ops, dot, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
-						return D{Size: image.Pt(s, s)}
-					})
-				}),
-				layout.Flexed(1, func(gtx C) D {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							return midFlex(gtx,
-								layout.Rigid(func(gtx C) D {
-									d := a.drawAgentRepoIcon(gtx, it.Machine.ID, t, gtx.Dp(20))
-									if d.Size.X == 0 {
-										return D{}
-									}
-									return D{Size: image.Pt(d.Size.X+gtx.Dp(8), d.Size.Y)}
-								}),
-								layout.Flexed(1, func(gtx C) D {
-									return label(gtx, th, weight(th.UIFont, font.Medium), 16, th.Fg, 1, name)
-								}),
-							)
-						}),
-						layout.Rigid(layout.Spacer{Height: 3}.Layout),
-						layout.Rigid(func(gtx C) D {
-							return label(gtx, th, th.UIFont, 13.5, lineCol, 2, line)
-						}),
-					)
-				}),
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Left: 10, Top: 2}.Layout(gtx, func(gtx C) D {
-						if it.Group == deferred {
-							return realTextButton(gtx, th, &c.undo, "Undo")
-						}
-						return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, meta)
-					})
-				}),
-			)
+		m := op.Record(gtx.Ops)
+		d := in.Layout(gtx, func(gtx C) D {
+			return a.feedHead(gtx, it, th.Surface, func(gtx C) D {
+				switch {
+				case it.Group == deferred:
+					return atTop(gtx, ringSize, action(&c.undo, "Undo"))
+				case it.Group == blocked && !t.Exited && !request.desktop():
+					return atTop(gtx, ringSize, action(&c.openBtn, "Reply"))
+				}
+				return atTop(gtx, ringSize, func(gtx C) D {
+					gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(150))
+					return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, right)
+				})
+			}, func(gtx C) D {
+				return label(gtx, th, th.UIFont, 13.5, th.Muted, lines, line)
+			})
 		})
-		call := mRec.Stop()
-		if c.open.Pressed() && !c.undo.Pressed() {
+		call := m.Stop()
+		if c.open.Pressed() && !c.undo.Pressed() && !c.openBtn.Pressed() {
 			paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Fg, 0.05), clip.Rect{Max: d.Size}.Op())
 		}
 		call.Add(gtx.Ops)
@@ -946,33 +1210,48 @@ func triageItemName(t remote.Tab) string {
 	return t.Repo
 }
 
+// requestRadius rounds a Needs you card.
+const requestRadius unit.Dp = 20
+
 // reveal is what shows under a card dragged dx px: the right action in
 // green at the left for a drag right, Later at the right for a drag left,
-// fuller once the drag passes the threshold.
-func reveal(gtx C, th *theme.Theme, size image.Point, dx int, right string, past bool) {
-	if dx == 0 {
-		return
+// at its fullest once the drag passes the commit point.
+func reveal(gtx C, th *theme.Theme, size image.Point, dx float32, right string) {
+	base, tint, s, ic := th.Green, float32(0.24), right, icCheck
+	if right != "Allow" {
+		base, tint, ic = th.Fg, 0.1, "chevron-right"
 	}
-	base, s := th.Green, right
 	if dx < 0 {
-		base, s = th.Muted, "Later"
+		base, tint, s, ic = th.Fg, 0.1, "Later", icClock
 	}
-	k := float32(0.18)
-	if past {
-		k = 0.4
-	}
-	bg := theme.Mix(th.Surface, base, k)
-	rr := clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(cardRadius))
-	paint.FillShape(gtx.Ops, bg, rr.Op(gtx.Ops))
+	k := min(abs(dx)/(0.3*float32(size.X)), 1)
+	bg := theme.Mix(th.Surface, base, tint*k)
+	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(image.Rectangle{Max: size}, gtx.Dp(requestRadius)).Op(gtx.Ops))
 	g := gtx
 	g.Constraints = layout.Constraints{Max: size}
+	col := th.Readable(base, bg)
 	m := op.Record(gtx.Ops)
-	ld := label(g, th, weight(th.UIFont, font.SemiBold), 15, th.Readable(base, bg), 1, s)
-	call := m.Stop()
-	x := gtx.Dp(20)
-	if dx < 0 {
-		x = size.X - ld.Size.X - gtx.Dp(20)
+	kids := []layout.FlexChild{
+		layout.Rigid(func(gtx C) D { return glyph(gtx, ic, 20, col) }),
+		layout.Rigid(layout.Spacer{Width: 8}.Layout),
+		layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.SemiBold), 14, col, 1, s) }),
 	}
-	defer op.Offset(image.Pt(x, (size.Y-ld.Size.Y)/2)).Push(gtx.Ops).Pop()
+	x := gtx.Dp(24)
+	if dx < 0 {
+		slices.Reverse(kids)
+	}
+	d := midFlex(g, kids...)
+	call := m.Stop()
+	if dx < 0 {
+		x = size.X - d.Size.X - x
+	}
+	defer op.Offset(image.Pt(x, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
+	// Past the commit point it stands a little larger.
+	z := 0.86 + 0.1*k
+	if k >= 1 {
+		z = 1.08
+	}
+	defer op.Affine(f32.Affine2D{}.Scale(layout.FPt(d.Size).Mul(0.5), f32.Pt(z, z))).Push(gtx.Ops).Pop()
+	defer paint.PushOpacity(gtx.Ops, min(1.6*k, 1)).Pop()
 	call.Add(gtx.Ops)
 }

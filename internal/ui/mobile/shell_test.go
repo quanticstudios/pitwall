@@ -219,7 +219,7 @@ func TestMachinesRowsExpandRemoveAndCheckDaily(t *testing.T) {
 	}
 }
 
-func TestAgentsCardLaterAndWhyButtons(t *testing.T) {
+func TestAgentsCardLaterButton(t *testing.T) {
 	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
 	a := proposalAgentsApp(Theme(), now)
 	a.w, a.ui = new(app.Window), make(chan func(), 16)
@@ -230,11 +230,6 @@ func TestAgentsCardLaterAndWhyButtons(t *testing.T) {
 
 	runShellFrame(a, &r, now)
 	c := a.triage.card(phone.NS("b", "p-arke"))
-	c.why.Click()
-	runShellFrame(a, &r, now)
-	if !c.explained {
-		t.Fatal("Why? button did not toggle explanation")
-	}
 	c.later.Click()
 	runShellFrame(a, &r, now)
 	if _, ok := a.updates.settings.Later[phone.NS("b", "p-arke")]; !ok {
