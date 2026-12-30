@@ -60,6 +60,9 @@ const coalesce = 16 * time.Millisecond
 // chatClose bounds Driver.Close when a chat or the daemon closes.
 const chatClose = 5 * time.Second
 
+// saveRetry is how often a chat pitwall could not save is tried again.
+const saveRetry = 2 * time.Second
+
 // chatStartTimeout bounds how long chat.start waits for Provider.Start.
 var chatStartTimeout = 30 * time.Second
 
@@ -137,7 +140,16 @@ type chat struct {
 	dir    string        // the chat's eventlog folder; "" in memory only
 	log    *eventlog.Log // nil until the first command loads the chat
 	loaded bool
-	saved  []byte // config.json as last written
+	saved  []byte // config.json as last written; nil after a failed write, which may have changed it
+	// openErr is why the log did not open, nil without one to open.
+	openErr error
+	// unlogged: an append to the log failed, so the log has a gap until a
+	// Compact writes the whole snapshot.
+	unlogged bool
+	// unsaved: what the chat holds is not all on disk, and the transcript
+	// says so; retry fires resave until it is.
+	unsaved bool
+	retry   *time.Timer
 	// resuming: the driver started from cfg.Resume and has not confirmed
 	// it yet; sent is the message it got meanwhile, to send again on a
 	// fallback. recap goes before the next message after a fallback.
@@ -306,7 +318,12 @@ func (d *Daemon) chatRequest(ctx context.Context, m any) (any, bool) {
 					return "", "", invalid("no queued message %s", q.ID)
 				}
 			}
+			old := c.cfg.Queue
 			c.cfg.Queue = slices.Clone(m.Queue)
+			if err := c.storeQueue(); err != nil {
+				c.cfg.Queue = old
+				return "", "", err
+			}
 			d.chatNext(ctx, c)
 			return "", "", nil
 		}
@@ -1134,6 +1151,7 @@ func (c *chat) open() {
 	l, _, snap, seq, err := eventlog.Open(c.dir)
 	if err != nil {
 		log.Printf("chat %s: %q", c.id, err)
+		c.openErr = err // save says so in the chat
 		return
 	}
 	c.log, c.snap, c.seq, c.published = l, snap, seq, seq
@@ -1190,23 +1208,132 @@ func (c *chat) markNewProvider() {
 	c.usesNewProvider.Store(true)
 }
 
-// save writes config.json when the config changed.
+// save writes config.json when the config changed. A failed write is tried
+// again (failed).
 func (c *chat) save() {
 	c.syncQueue()
-	if !c.cfgDirty || c.log == nil {
-		return
+	if err := c.write(); err != nil {
+		c.failed(err)
+	}
+}
+
+// write is save's write alone.
+func (c *chat) write() error {
+	if c.log == nil {
+		return c.openErr
+	}
+	if !c.cfgDirty {
+		return nil
+	}
+	b, _ := json.Marshal(c.cfg)
+	if !bytes.Equal(b, c.saved) {
+		if err := c.log.WriteConfig(c.cfg); err != nil {
+			c.saved = nil
+			return err
+		}
+		c.saved = b
 	}
 	c.cfgDirty = false
-	b, _ := json.Marshal(c.cfg)
-	if bytes.Equal(b, c.saved) {
+	return nil
+}
+
+// storeQueue writes a changed queue before anything acts on the change. On
+// an error, a refusal for the client, the caller puts the old queue back, so
+// pitwall never accepts a message it did not store.
+func (c *chat) storeQueue() error {
+	err := c.storeSending()
+	if errors.Is(err, store.ErrUnsynced) {
+		// why: a restart loads the change, so a client told to send it again would send it twice.
+		c.failed(err)
+		return nil
+	}
+	return c.refused(err)
+}
+
+// storeSending writes the queue with its Sending marks. Unlike storeQueue it
+// also fails when a power cut may undo the write: without its mark a sent
+// message goes again.
+func (c *chat) storeSending() error {
+	c.cfgDirty = true
+	return c.write()
+}
+
+// refused is a failed write of the queue as the client gets it.
+func (c *chat) refused(err error) error {
+	if err == nil {
+		return nil
+	}
+	log.Printf("chat %s: config: %q", c.id, err)
+	return chatError{"busy", "not saved: pitwall cannot write this chat to disk: " + diskReason(err)}
+}
+
+// diskReason is err without the path of the file, for the user.
+func diskReason(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return err.Error()
+}
+
+// failed notes that part of the chat is not on disk: once in the
+// transcript, until resave has written it.
+func (c *chat) failed(err error) {
+	if c.unsaved {
 		return
 	}
-	if err := c.log.WriteConfig(c.cfg); err != nil {
-		c.cfgDirty = true
-		log.Printf("chat %s: config: %q", c.id, err)
+	c.unsaved = true
+	log.Printf("chat %s: not saved: %q", c.id, err)
+	if c.retry != nil {
+		c.retry.Reset(saveRetry)
+	}
+	c.system("Pitwall cannot save this chat: " + diskReason(err) + ". Queued messages wait until it can.")
+}
+
+// resave tries again to write what failed, and lets the queue go on once
+// everything is on disk.
+func (d *Daemon) resave(c *chat) {
+	if !c.unsaved || c.log == nil && c.openErr == nil { // saved, or closed
 		return
 	}
-	c.saved = b
+	if err := c.rewrite(); err != nil {
+		if !errors.Is(err, store.ErrNewer) && !errors.Is(err, errUnloaded) { // no retry helps those
+			c.retry.Reset(saveRetry)
+		}
+		return
+	}
+	c.unsaved = false
+	c.system("The chat is saved again.")
+	d.chatNext(context.Background(), c)
+	c.save()
+	d.chatChanged(c)
+}
+
+var errUnloaded = errors.New("the chat's history did not load")
+
+// rewrite writes the config, and the snapshot when the log misses a part.
+func (c *chat) rewrite() error {
+	if c.log == nil {
+		l, _, _, seq, err := eventlog.Open(c.dir)
+		if err != nil {
+			return err
+		}
+		if seq > 0 {
+			// why: the disk has a history this chat never loaded, so writing the chat would erase it.
+			l.Close()
+			return errUnloaded
+		}
+		c.log, c.openErr, c.unlogged, c.cfgDirty = l, nil, true, true
+	}
+	if c.unlogged {
+		c.hold = time.Time{}
+		c.publish() // a held append, which takes no more text once the snapshot has its seq
+		if err := c.log.Compact(c.snap, c.seq); err != nil {
+			return err
+		}
+		c.unlogged = false
+	}
+	return c.write()
 }
 
 // close ends the driver, the log and the loop. It runs once per chat and is
@@ -1247,7 +1374,7 @@ func (c *chat) close() {
 				c.log.Close()
 				c.log = nil
 			}
-			c.loaded = true // why: a do queued behind this cleanup must not reopen the log
+			c.loaded, c.openErr = true, nil // why: a do or resave behind this cleanup must not reopen the log
 			for s := range c.subs {
 				s.Removed(c.id)
 			}
@@ -1272,8 +1399,11 @@ func (c *chat) loop(d *Daemon) {
 	listedAsNew := c.usesNewProvider.Load()
 	c.flush = time.NewTimer(coalesce)
 	c.flush.Stop()
+	c.retry = time.NewTimer(saveRetry)
+	c.retry.Stop()
 	defer func() {
 		c.flush.Stop()
+		c.retry.Stop()
 		if c.next != nil {
 			c.next.Stop()
 			c.next = nil
@@ -1311,6 +1441,8 @@ func (c *chat) loop(d *Daemon) {
 			c.save()
 			d.chatChanged(c)
 		case <-c.flush.C: // the held append's time is up
+		case <-c.retry.C:
+			d.resave(c)
 		case <-c.quit:
 			return
 		}
@@ -1596,9 +1728,10 @@ func (c *chat) publish() {
 		}
 		ds[i], raws[i] = e.dl, e.raw
 	}
-	if c.log != nil {
+	var lost error
+	if c.log != nil && !c.unlogged {
 		if err := c.log.AppendRaw(ds, raws); err != nil {
-			log.Printf("chat %s: log: %q", c.id, err)
+			c.unlogged, lost = true, err
 		} else if upto == c.seq && c.log.Due() {
 			if err := c.log.Compact(c.snap, c.seq); err != nil {
 				log.Printf("chat %s: compact: %q", c.id, err)
@@ -1612,6 +1745,10 @@ func (c *chat) publish() {
 		}
 	}
 	c.published = upto
+	if lost != nil {
+		c.failed(lost)
+		c.publish() // its line, to the subs
+	}
 }
 
 // reduce commits what event e does to c's snapshot, for the loop's own
@@ -1870,6 +2007,7 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 	if m.Skill != nil && m.Skill.Provider != cmp.Or(held, c.cfg.Provider) {
 		return "", "", invalid("the skill runs with %s, not this chat's %s", m.Skill.Provider, cmp.Or(held, c.cfg.Provider))
 	}
+	paused := c.cfg.Held
 	c.cfg.Held = false
 	// why: aide checks a skill against the held switch, so it waits for that switch instead of steering this turn.
 	if !c.compacting && (how == "steer" || how == "now") && c.snap.Busy() && c.drv != nil && (m.Skill == nil || held == "") {
@@ -1891,10 +2029,13 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 			// Expiry may have won while Steer was running. Recheck after publication.
 			err := haveSecrets(c.id, m.Text)
 			if err == nil {
+				err = c.storeQueue()
+			}
+			if err == nil {
 				err = c.drv.Interrupt(ctx)
 			}
 			if err != nil {
-				c.cfg.Queue = c.cfg.Queue[1:]
+				c.cfg.Queue, c.cfg.Held = c.cfg.Queue[1:], paused
 				c.swapQueuedTexts(before)
 				return "", "", err
 			}
@@ -1909,8 +2050,12 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 		queue := c.cfg.Queue
 		c.cfg.Queue = append(queue, queued(m))
 		before := c.publishQueuedTexts()
-		if err := haveSecrets(c.id, m.Text); err != nil {
-			c.cfg.Queue = queue
+		err := haveSecrets(c.id, m.Text)
+		if err == nil {
+			err = c.storeQueue()
+		}
+		if err != nil {
+			c.cfg.Queue, c.cfg.Held = queue, paused
 			c.swapQueuedTexts(before)
 			return "", "", err
 		}
@@ -1924,7 +2069,14 @@ func (d *Daemon) chatSend(ctx context.Context, c *chat, m session.Message, how s
 		return "", cmp.Or(note, "queued"), nil
 	}
 	d.chatHeld(c) // one a restart kept
-	return d.chatTurn(ctx, c, m)
+	turn, note, err = d.chatTurn(ctx, c, m)
+	if err == nil && note == "queued" { // chatTurn put it first
+		if err := c.storeQueue(); err != nil {
+			c.cfg.Queue, c.cfg.Held = c.cfg.Queue[1:], paused
+			return "", "", err
+		}
+	}
+	return turn, note, err
 }
 
 // chatJoin sends m as chatSend does, with every queued message that can
@@ -1952,7 +2104,16 @@ func (d *Daemon) chatJoin(ctx context.Context, c *chat, m session.Message, how s
 	}
 	j := joinQueued(rows)
 	j.ID = m.ID
-	queue := c.cfg.Queue
+	queue := slices.Clone(c.cfg.Queue)
+	// Marked on disk first, as chatSendRows does, so a restart does not send them again.
+	for i := range c.cfg.Queue {
+		q := &c.cfg.Queue[i]
+		q.Sending = q.Sending || slices.ContainsFunc(rows, func(r session.QueuedMessage) bool { return r.ID == q.ID })
+	}
+	if err := c.storeSending(); err != nil {
+		c.cfg.Queue = queue
+		return "", "", c.refused(err)
+	}
 	c.cfg.Queue = keep
 	if s := c.snap; !s.Busy() && len(s.PendingUserInputs) == 0 && len(s.PendingApprovals) == 0 {
 		how = "" // why: chatSend queues any How at idle, where a failed or held queue would keep it waiting
@@ -1960,6 +2121,7 @@ func (d *Daemon) chatJoin(ctx context.Context, c *chat, m session.Message, how s
 	turn, note, err := d.chatSend(ctx, c, j, how)
 	if err != nil {
 		c.cfg.Queue = queue
+		c.publishQueuedTexts()
 	}
 	return turn, note, err
 }
@@ -2074,8 +2236,8 @@ func (c *chat) prompt(m session.Message, steer bool) {
 }
 
 // chatNext starts the next turn from the queue once the chat is idle,
-// unless an interrupt holds the queue, the provider is not running or
-// chatWait says why it waits: the first message that did not fail, and
+// unless an interrupt holds the queue, the provider is not running, the
+// chat is not saved or chatWait says why it waits: the first message that did not fail, and
 // the plain ones right after it (joins), as one prompt. Its rows wait in
 // the queue marked Sending until the turn took them, so a restart in
 // between shows them as maybe sent (unsent) instead of sending them twice.
@@ -2093,6 +2255,10 @@ func (d *Daemon) chatNext(ctx context.Context, c *chat) {
 		}
 		return
 	}
+	c.publish() // the turn that just ended goes to the log first, which may fail
+	if c.unsaved {
+		return // resave sends them
+	}
 	var texts []string
 	var alone []bool
 	var images []int
@@ -2102,20 +2268,29 @@ func (d *Daemon) chatNext(ctx context.Context, c *chat) {
 		}
 		texts, alone, images = append(texts, q.Text), append(alone, q.Alone || q.Skill != nil), append(images, imageCount(q.Attachments))
 	}
-	d.chatSendRows(ctx, c, i, joins(texts, alone))
+	if err := d.chatSendRows(ctx, c, i, joins(texts, alone)); err != nil {
+		c.failed(err) // resave sends them
+	}
 }
 
 // chatSendRows starts a turn with queue rows i to i+n of c, joined into
 // one prompt. They wait in the queue marked Sending until the driver took
-// them: then they go, else they stay with why. Owned by the loop.
-func (d *Daemon) chatSendRows(ctx context.Context, c *chat, i, n int) {
+// them: then they go, else they stay with why. When the mark cannot be
+// written it sends nothing and returns why: a restart would send the rows
+// again. Owned by the loop.
+func (d *Daemon) chatSendRows(ctx context.Context, c *chat, i, n int) error {
 	rows := slices.Clone(c.cfg.Queue[i : i+n])
 	m := joinQueued(rows)
 	for k := range rows {
 		c.cfg.Queue[i+k].Sending = true
 	}
-	c.cfgDirty = true
-	c.save()
+	c.syncQueue()
+	if err := c.storeSending(); err != nil {
+		for k := range rows {
+			c.cfg.Queue[i+k].Sending = false
+		}
+		return err
+	}
 	_, note, err := d.chatTurn(ctx, c, m)
 	if note == "queued" { // the driver was busy after all: chatTurn queued m whole
 		c.cfg.Queue = c.cfg.Queue[1:]
@@ -2137,6 +2312,7 @@ func (d *Daemon) chatSendRows(ctx context.Context, c *chat, i, n int) {
 	if err != nil {
 		log.Printf("chat %s: queued message: %q", c.id, err)
 	}
+	return nil
 }
 
 // wait is why c's queue waits although its turn may be over, ""
@@ -2259,6 +2435,7 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 		return "", "", invalid("no queued message %s", m.ID)
 	}
 	q := c.cfg.Queue[i]
+	queue, held := slices.Clone(c.cfg.Queue), c.cfg.Held // for a refused change
 	switch m.Action {
 	case "edit":
 		atts := c.cfg.Queue[i].Attachments
@@ -2292,22 +2469,34 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 		if !c.snap.Busy() {
 			// Send now sends this one alone, at once; the rest keep their place, and a held queue stays held.
 			c.cfg.Queue[i].Error = ""
-			d.chatSendRows(ctx, c, i, 1)
+			if err := d.chatSendRows(ctx, c, i, 1); err != nil {
+				c.cfg.Queue = queue
+				return "", "", c.refused(err)
+			}
 			if j := slices.IndexFunc(c.cfg.Queue, func(o session.QueuedMessage) bool { return o.ID == q.ID }); j >= 0 && c.cfg.Queue[j].Error != "" {
 				return "", "", errors.New(c.cfg.Queue[j].Error)
 			}
 			return "", "", nil
 		}
-		// Keep the original queue on a refused steer.
-		queue, held := slices.Clone(c.cfg.Queue), c.cfg.Held
+		// Marked on disk first, as chatSendRows does, so a restart does not send a steered message again.
+		c.cfg.Queue[i].Sending = true
+		if err := c.storeSending(); err != nil {
+			c.cfg.Queue = queue
+			return "", "", c.refused(err)
+		}
 		c.cfg.Queue = slices.Delete(c.cfg.Queue, i, i+1)
 		turn, note, err := d.chatSend(ctx, c, session.Message{ID: q.ID, Text: q.Text, Attachments: q.Attachments, Skill: q.Skill}, m.Action)
 		if err != nil {
 			c.cfg.Queue, c.cfg.Held = queue, held
+			c.publishQueuedTexts()
 		}
 		return turn, note, err
 	default:
 		return "", "", invalid("unknown queue action %q", m.Action)
+	}
+	if err := c.storeQueue(); err != nil {
+		c.cfg.Queue = queue
+		return "", "", err
 	}
 	d.chatNext(ctx, c)
 	return "", "", nil
