@@ -29,11 +29,12 @@ func codexTabs(t *testing.T) (string, chan proto.CouncilStart) {
 		Sessions: []model.Session{{ID: "s", Name: "main"}},
 		Workspaces: []model.Workspace{
 			{ID: "wa", SessionID: "s", Name: "one", Tabs: []model.Tab{{ID: "ta", Layout: &layout.Node{Pane: "first"}}}},
-			{ID: "wb", SessionID: "s", Name: "two", Tabs: []model.Tab{{ID: "t", Layout: &layout.Node{Children: []*layout.Node{{Pane: "second"}, {Pane: "split"}}, Ratios: []float64{0.5, 0.5}}}}},
+			{ID: "wb", SessionID: "s", Name: "two", Tabs: []model.Tab{{ID: "t", Layout: &layout.Node{Children: []*layout.Node{{Pane: "second"}, {Pane: "split"}, {Pane: "bare"}}, Ratios: []float64{0.4, 0.3, 0.3}}}}},
 		},
 		Panes: []model.Pane{
 			{ID: "first", WorkspaceID: "wa", Provider: model.ProviderCodex, SessionID: "sid-1"},
 			{ID: "parked", WorkspaceID: "wa", Provider: model.ProviderCodex, SessionID: "sid-2"},
+			{ID: "bare", WorkspaceID: "wb", Cmd: []string{"codex"}},
 			{ID: "gone", WorkspaceID: "wa", Provider: model.ProviderCodex, SessionID: "sid-2", Exited: true},
 			{ID: "second", WorkspaceID: "wb", Provider: model.ProviderCodex, SessionID: "sid-2"},
 			{ID: "split", WorkspaceID: "wb", Provider: model.ProviderCodex, SessionID: "sid-3"},
@@ -120,17 +121,20 @@ func TestSessionStartContextPane(t *testing.T) {
 }
 
 // TestCouncilCaller: in a split tab the verdict goes to the agent that asked
-// for the council, and to the first agent of a tab named on the command line.
+// for the council, and to the tab's first agent for a named tab or a caller
+// no hook has reported yet, which the daemon would refuse.
 func TestCouncilCaller(t *testing.T) {
 	_, started := codexTabs(t)
-	t.Setenv("PITWALL_PANE", "split")
 	for _, tc := range []struct {
-		args []string
-		want string
+		caller string
+		args   []string
+		want   string
 	}{
-		{[]string{"why?"}, "split"},
-		{[]string{"@first", "why?"}, "first"},
+		{"split", []string{"why?"}, "split"},
+		{"bare", []string{"why?"}, "second"},
+		{"split", []string{"@first", "why?"}, "first"},
 	} {
+		t.Setenv("PITWALL_PANE", tc.caller)
 		councilCommand(tc.args, io.Discard) // fails after the start: this daemon convenes nothing
 		select {
 		case m := <-started:

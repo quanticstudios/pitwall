@@ -99,7 +99,7 @@ func councilCommand(args []string, out io.Writer) error {
 		return fmt.Errorf("tab %s runs no agent to give the verdict to", tabTitle(w))
 	}
 	agent := panes[0].ID
-	if caller := os.Getenv("PITWALL_PANE"); tab == "" && slices.ContainsFunc(panes, func(p model.Pane) bool { return p.ID == caller }) {
+	if caller := os.Getenv("PITWALL_PANE"); tab == "" && slices.ContainsFunc(panes, func(p model.Pane) bool { return p.ID == caller && model.IsAgent(p.Provider) }) {
 		agent = caller // why: in a split tab the verdict goes to the agent that asked
 	}
 	start := proto.CouncilStart{Pane: agent, Question: args[len(args)-1], Rounds: *rounds,
