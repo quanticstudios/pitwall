@@ -17,7 +17,7 @@ func TestDialogTakesKeys(t *testing.T) {
 	u, keys := keyWindow(t, conventional)
 	u.modal.open(modalAddProject, "")
 	keys(press("L", key.ModCtrl|key.ModShift))
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("Ctrl+Shift+L opened the panel behind the dialog")
 	}
 	keys(press(key.NameEscape, 0))
@@ -25,7 +25,7 @@ func TestDialogTakesKeys(t *testing.T) {
 		t.Fatal("Escape left the dialog open")
 	}
 	keys(press("L", key.ModCtrl|key.ModShift))
-	if !u.nav.panelOpen {
+	if !u.nav.panelOpen() {
 		t.Fatal("Ctrl+Shift+L did nothing once the dialog closed")
 	}
 }

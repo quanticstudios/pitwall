@@ -15,11 +15,11 @@ import (
 // starts a new session; CLAUDE_CODE_CHILD_SESSION turns off transcript
 // saving. CLAUDE_CODE_ENTRYPOINT says how the parent was started and
 // CLAUDE_CODE_SSE_PORT points at the parent's IDE connection. Codex sets
-// its four on the commands it runs. The rest are terminal session ids.
+// its six on the commands it runs. The rest are terminal session ids.
 var Markers = []string{
 	"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT",
 	"CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT",
-	"CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_CI",
+	"CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_CI",
 	"TERM_SESSION_ID", "ITERM_SESSION_ID", "WEZTERM_PANE", "KITTY_WINDOW_ID", "WT_SESSION", "GHOSTTY_SURFACE_ID",
 }
 

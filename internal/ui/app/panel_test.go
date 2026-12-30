@@ -50,14 +50,14 @@ func TestPanelToggle(t *testing.T) {
 		fb.st.Panes[0].Provider = model.ProviderClaude
 		fb.st.Panes[0].Transcript = "/t/1.jsonl"
 		fb.mu.Unlock()
-		if got := keys(press("L", key.ModCtrl|key.ModShift)); got != "" || !u.nav.panelOpen {
-			t.Fatalf("%s: Ctrl+Shift+L: open %v, pane got %q", b.Preset, u.nav.panelOpen, got)
+		if got := keys(press("L", key.ModCtrl|key.ModShift)); got != "" || !u.nav.panelOpen() {
+			t.Fatalf("%s: Ctrl+Shift+L: open %v, pane got %q", b.Preset, u.nav.panelOpen(), got)
 		}
-		if got := keys(press("L", key.ModCtrl|key.ModShift)); got != "" || u.nav.panelOpen {
-			t.Fatalf("%s: second Ctrl+Shift+L: open %v, pane got %q", b.Preset, u.nav.panelOpen, got)
+		if got := keys(press("L", key.ModCtrl|key.ModShift)); got != "" || u.nav.panelOpen() {
+			t.Fatalf("%s: second Ctrl+Shift+L: open %v, pane got %q", b.Preset, u.nav.panelOpen(), got)
 		}
-		if got := keys(press("L", key.ModCtrl)); got != "\x0c" || u.nav.panelOpen {
-			t.Fatalf("%s: Ctrl+L: open %v, pane got %q, want the clear-screen byte", b.Preset, u.nav.panelOpen, got)
+		if got := keys(press("L", key.ModCtrl)); got != "\x0c" || u.nav.panelOpen() {
+			t.Fatalf("%s: Ctrl+L: open %v, pane got %q, want the clear-screen byte", b.Preset, u.nav.panelOpen(), got)
 		}
 		u.panel.mu.Lock()
 		sliding := u.panel.watching != ""

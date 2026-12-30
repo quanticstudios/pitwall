@@ -26,7 +26,7 @@ func (u *ui) showPanes(drawn map[string]bool) {
 			}
 		}
 		addLive(u.nav.pip)
-		if u.nav.panelOpen {
+		if u.nav.panelOpen() {
 			for _, p := range u.panel.view.OpenPanes() {
 				addLive(p)
 			}

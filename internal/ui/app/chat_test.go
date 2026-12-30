@@ -66,7 +66,8 @@ func TestChatTab(t *testing.T) {
 		u.layout(gl.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: gl.Exact(image.Pt(1600, 800)), Now: now})
 	}
 	frame()
-	u.nav.workspace, u.nav.panelOpen = "wc", true
+	u.nav.workspace = "wc"
+	u.nav.setPanel(true)
 	frame()
 	frame()
 	if u.nav.workspace != "wc" {

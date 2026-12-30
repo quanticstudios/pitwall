@@ -152,7 +152,7 @@ func TestCrewAutoOpenOnFirstWorker(t *testing.T) {
 
 	// Frame 1: no workers yet; panel stays closed.
 	frame()
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel opened with no workers")
 	}
 
@@ -164,12 +164,12 @@ func TestCrewAutoOpenOnFirstWorker(t *testing.T) {
 	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pw1", WorkspaceID: "w1", Provider: model.ProviderClaude})
 	fb.st.Activities = append(fb.st.Activities, model.Activity{PaneID: "pw1", WorkspaceID: "w1", Provider: model.ProviderClaude, State: model.StateWorking, UpdatedAt: now})
 	frame()
-	if !u.nav.panelOpen {
+	if !u.nav.panelOpen() {
 		t.Fatal("panel did not auto-open when lead started its first worker")
 	}
 
 	// User closes panel; starting a second worker must not reopen it.
-	u.nav.panelOpen = false
+	u.nav.setPanel(false)
 	frame()
 	fb.st.Workspaces = append(fb.st.Workspaces, model.Workspace{
 		ID: "w2", SessionID: "s1", Name: "eng-3474", NameSet: true, Parent: "lead",
@@ -177,7 +177,7 @@ func TestCrewAutoOpenOnFirstWorker(t *testing.T) {
 	})
 	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pw2", WorkspaceID: "w2", Provider: model.ProviderClaude})
 	frame()
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel reopened after user dismissed it")
 	}
 
@@ -188,7 +188,7 @@ func TestCrewAutoOpenOnFirstWorker(t *testing.T) {
 	})
 	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pwbg", WorkspaceID: "w-bg", Provider: model.ProviderClaude})
 	frame()
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel opened on lead when background tab other started a worker")
 	}
 
@@ -196,7 +196,7 @@ func TestCrewAutoOpenOnFirstWorker(t *testing.T) {
 	st := b.State()
 	u.nav.selectWorkspace(&st, "other", "")
 	frame()
-	if !u.nav.panelOpen {
+	if !u.nav.panelOpen() {
 		t.Fatal("panel did not auto-open when switching to tab that started its first worker")
 	}
 }
@@ -256,7 +256,7 @@ func TestCrewAutoOpenSkipsUnfocusedChatsAndPastSubagents(t *testing.T) {
 
 	// Frame 1 (crewInit): snapshots not loaded yet.
 	u.syncCrewAutoOpen(&st)
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel opened before snapshots loaded")
 	}
 
@@ -268,7 +268,7 @@ func TestCrewAutoOpenSkipsUnfocusedChatsAndPastSubagents(t *testing.T) {
 		t.Fatalf("syncCrewAutoOpen called Chat on unfocused tab c-bg %d times, want 0", b.chatCalls["c-bg"])
 	}
 	// First loaded snapshot of c-old has a past subagent: must NOT auto-open.
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel auto-opened on past subagent when chat snapshot first loaded")
 	}
 
@@ -276,14 +276,14 @@ func TestCrewAutoOpenSkipsUnfocusedChatsAndPastSubagents(t *testing.T) {
 	u.nav.selectWorkspace(&st, "tab-new", "")
 	b.chatReady["c-new"] = true
 	u.syncCrewAutoOpen(&st)
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel opened on tab-new with no subagents")
 	}
 
 	// A new subagent arrives in a newer revision after tab-new's state is known: auto-opens!
 	b.chats["c-new"] = subSnap("c-new", 2, true)
 	u.syncCrewAutoOpen(&st)
-	if !u.nav.panelOpen {
+	if !u.nav.panelOpen() {
 		t.Fatal("panel did not auto-open when a new subagent started after initial load")
 	}
 }
@@ -333,7 +333,7 @@ func TestCrewActionsSendPressKillAndScreen(t *testing.T) {
 		sendResults: map[string]proto.SendResult{},
 		chatResults: map[string][]chatin.Result{},
 	}
-	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelOpen: true}}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelTabs: allPanels(b)}}
 	var ops op.Ops
 	frameAt := now
 	frame := func() {
@@ -495,7 +495,7 @@ func TestCrewPreservesViewPerTab(t *testing.T) {
 		},
 	}
 	b := &crewBackend{FakeBackend: fb, level: proto.Level, grids: map[string]vt.Grid{}, sendResults: map[string]proto.SendResult{}}
-	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelOpen: true}}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelTabs: allPanels(b)}}
 	var ops op.Ops
 	frameAt := now
 	frame := func() {
@@ -605,7 +605,7 @@ func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
 	// Frame 1 & 2: stale subagent does not auto-open the panel.
 	frame()
 	frame()
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel auto-opened for stale finished subagent")
 	}
 
@@ -620,15 +620,15 @@ func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
 	st := b.State()
 	u.nav.selectWorkspace(&st, "bg", "")
 	frame()
-	if u.nav.panelOpen {
+	if u.nav.panelOpen() {
 		t.Fatal("panel auto-opened on bg after its worker had already closed")
 	}
 	// Starting a new worker on "bg" now still auto-opens Crew.
 	fb.st.Workspaces = append(fb.st.Workspaces, wbg)
 	fb.st.Panes = append(fb.st.Panes, model.Pane{ID: "pwbg", WorkspaceID: "wbg", Provider: model.ProviderClaude})
 	frame()
-	if !u.nav.panelOpen || u.panel.view.View() != panel.ViewCrew {
-		t.Fatalf("bg after fresh worker: open=%v view=%q, want open+crew", u.nav.panelOpen, u.panel.view.View())
+	if !u.nav.panelOpen() || u.panel.view.View() != panel.ViewCrew {
+		t.Fatalf("bg after fresh worker: open=%v view=%q, want open+crew", u.nav.panelOpen(), u.panel.view.View())
 	}
 
 	// When "bg" loses its worker while viewing Crew, it falls back to Timeline;
@@ -672,14 +672,15 @@ func TestCrewDisappearsAutoOpenAndTabView(t *testing.T) {
 
 	// Switch back to "lead" (closed panel, only stale subagent so far), then a
 	// new subagent arrives: panel auto-opens on Crew!
-	u.nav.panelOpen = false
+	u.nav.setPanel(false)
 	st = b.State()
 	u.nav.selectWorkspace(&st, "lead", "")
 	frame()
 	b.chats["c-stale"] = freshSnap
 	frame()
-	if !u.nav.panelOpen || u.panel.view.View() != panel.ViewCrew {
-		t.Fatalf("lead after new subagent following stale ones: open=%v view=%q, want open+crew", u.nav.panelOpen, u.panel.view.View())
+	frame() // the panel draws from the frame after it opens
+	if !u.nav.panelOpen() || u.panel.view.View() != panel.ViewCrew {
+		t.Fatalf("lead after new subagent following stale ones: open=%v view=%q, want open+crew", u.nav.panelOpen(), u.panel.view.View())
 	}
 }
 
@@ -798,7 +799,7 @@ func TestWorkerPeekSourcesAndSubscriptions(t *testing.T) {
 		chatResults: map[string][]chatin.Result{},
 	}
 
-	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelOpen: true}}
+	u := &ui{b: b, th: theme.Dark(), panes: map[string]*paneUI{}, nav: nav{keys: aide, panelTabs: allPanels(b)}}
 	st := b.State()
 	u.nav.sync(&st)
 

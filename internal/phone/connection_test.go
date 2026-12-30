@@ -65,6 +65,7 @@ func TestSilentStream(t *testing.T) {
 func TestResumeAndNetworkChange(t *testing.T) {
 	streams := make(chan string, 8)
 	probes := make(chan string, 8)
+	hello := make(chan string, 8)
 	var dead atomic.Bool
 	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "HEAD" {
@@ -82,7 +83,7 @@ func TestResumeAndNetworkChange(t *testing.T) {
 	ts.EnableHTTP2 = true
 	ts.StartTLS()
 	defer ts.Close()
-	k := &Conn{Client: NewClient(Creds{Server: ts.URL + "/", Pin: Fingerprint(ts.Certificate().Raw)}), On: func(Event) {}, Status: func(bool, error, time.Time) {}}
+	k := &Conn{Client: NewClient(Creds{Server: ts.URL + "/", Pin: Fingerprint(ts.Certificate().Raw)}), On: func(e Event) { hello <- e.Name }, Status: func(bool, error, time.Time) {}}
 	k.Start("")
 	defer k.Stop()
 	next := func(ch chan string) string {
@@ -96,6 +97,7 @@ func TestResumeAndNetworkChange(t *testing.T) {
 		}
 	}
 	live := next(streams)
+	next(hello) // bytes read during a probe count as an answer to it
 	k.Foreground(false)
 	k.Foreground(true)
 	if next(probes) != live {

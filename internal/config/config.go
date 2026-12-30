@@ -150,7 +150,7 @@ type Keys struct {
 	SidebarTabClosed Binding `toml:"sidebar_tab_closed" group:"Window" doc:"Sidebar for this tab, closed. Keep the left sidebar closed whenever this tab is active"`
 	ShowMachineLoad  Binding `toml:"show_machine_load" group:"Window" doc:"Show machine load: show CPU, memory and disk for each machine at the foot of the sidebar"`
 	HideMachineLoad  Binding `toml:"hide_machine_load" group:"Window" doc:"Hide machine load: hide the sidebar footer's machine load strip and overload warnings"`
-	TogglePanel      Binding `toml:"toggle_panel" group:"Agents" doc:"Show or hide the agent panel. It follows the agent in the focused pane"`
+	TogglePanel      Binding `toml:"toggle_panel" group:"Agents" doc:"Show or hide the current tab's agent panel. It follows the agent in the focused pane"`
 	ChatBigger       Binding `toml:"chat_text_bigger" group:"Agents" doc:"Make the desktop chat's text bigger by a point, and keep it in [font] chat_size. The window takes this key only on a chat tab or a pane showing its chat. From the command palette in a terminal pane it makes the terminal text bigger instead, kept in [font] mono_size"`
 	ChatSmaller      Binding `toml:"chat_text_smaller" group:"Agents" doc:"Make the desktop chat's or terminal's text smaller by a point, as chat_text_bigger does"`
 	ChatReset        Binding `toml:"chat_text_reset" group:"Agents" doc:"Reset the desktop chat's text size to follow ui_size, or the terminal's to the default"`

@@ -141,7 +141,7 @@ func TestFleetSecondSpaceClosesPeek(t *testing.T) {
 func TestFleetFindTakesFocus(t *testing.T) {
 	for _, closeFirst := range []bool{false, true} {
 		u, _, keys, frame, focused := fleetWindow(t)
-		u.nav.panelOpen = true
+		u.nav.setPanel(true)
 		for range 20 {
 			frame()
 		}
@@ -256,7 +256,7 @@ func TestFleetShowTab(t *testing.T) {
 func TestFleetHidesSidePanelAndPanes(t *testing.T) {
 	u, b, keys, _, _ := fleetWindow(t)
 	u.winFocused = true
-	u.nav.panelOpen = true
+	u.nav.setPanel(true)
 	lastSee := func() (string, bool) {
 		var out *proto.SeePane
 		for _, m := range b.Sent() {
@@ -297,7 +297,7 @@ func TestFleetHidesSidePanelAndPanes(t *testing.T) {
 func TestFleetFromCrew(t *testing.T) {
 	var r *input.Router
 	u, _, keys, frame, _ := fleetWindow(t, &r)
-	u.nav.panelOpen = true
+	u.nav.setPanel(true)
 	for range 20 {
 		frame() // the panel slides in and switches to Crew
 	}
@@ -566,7 +566,7 @@ func TestFleetStaysOpenAcrossTabSwitches(t *testing.T) {
 			var r *input.Router
 			u, b, keys, frame, focused := fleetWindow(t, &r)
 			u.winFocused = true
-			u.nav.panelOpen = true
+			u.nav.panelTabs = allPanels(b)
 			// Open Fleet in orch, set explicit scope (All) and selection (w3).
 			keys(press("F", ctrlAlt))
 			if !u.fleet.on || u.fleet.ws != "orch" {

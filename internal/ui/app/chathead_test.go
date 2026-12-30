@@ -200,6 +200,7 @@ func TestChatHeadLongTitleDoesNotClipButtons(t *testing.T) {
 
 	st := b.State()
 	ws := st.Workspace("wc")
+	u.nav.workspace = "wc"
 	var r input.Router
 	var ops op.Ops
 	const width = 500
@@ -231,8 +232,8 @@ func TestChatHeadLongTitleDoesNotClipButtons(t *testing.T) {
 	// to its left. Clicking inside each must work rather than being clipped
 	// off-screen.
 	click(width - 16 - 28 - 8 - 14)
-	if !u.nav.panelOpen || u.chatHead.menu {
-		t.Fatalf("the Agent panel button: panel %v, menu %v", u.nav.panelOpen, u.chatHead.menu)
+	if !u.nav.panelOpen() || u.chatHead.menu {
+		t.Fatalf("the Agent panel button: panel %v, menu %v", u.nav.panelOpen(), u.chatHead.menu)
 	}
 	click(width - 16 - 14)
 	if !u.chatHead.menu {

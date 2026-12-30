@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
@@ -20,6 +22,7 @@ const (
 	sidebarEditWindow sidebarEditKind = iota
 	sidebarEditTab
 	sidebarEditFolder
+	sidebarEditPanel
 )
 
 type sidebarEdit struct {
@@ -138,6 +141,20 @@ func (n *nav) setFolderSidebar(id, mode string) {
 	n.sidebarEdits = append(n.sidebarEdits, sidebarEdit{kind: sidebarEditFolder, id: id, mode: mode})
 }
 
+// panelOpen reports whether the current tab's agent panel is open.
+func (n *nav) panelOpen() bool { return n.panelTabs[n.workspace] == sidebar.SidebarOpen }
+
+// setPanel opens or closes the current tab's agent panel, and no other's.
+func (n *nav) setPanel(open bool) {
+	mode := sidebar.SidebarInherit
+	if open {
+		mode = sidebar.SidebarOpen
+	}
+	if setSidebarMode(&n.panelTabs, n.workspace, mode) {
+		n.sidebarEdits = append(n.sidebarEdits, sidebarEdit{kind: sidebarEditPanel, id: n.workspace, mode: mode})
+	}
+}
+
 func (u *ui) snapshot() (model.State, []string, bool) {
 	if sn, ok := u.b.(Snapshotter); ok {
 		st, hosts := sn.Snapshot()
@@ -221,17 +238,17 @@ func (u *ui) pruneSidebar(st *model.State, confirmed map[string]bool) {
 	if len(gone) == 0 {
 		return
 	}
-	drop := func(tabs, folders *map[string]string) bool {
+	drop := func(all ...*map[string]string) bool {
 		changed := false
 		for _, id := range gone {
-			tab := setSidebarMode(tabs, id, sidebar.SidebarInherit)
-			folder := setSidebarMode(folders, id, sidebar.SidebarInherit)
-			changed = changed || tab || folder
+			for _, m := range all {
+				changed = setSidebarMode(m, id, sidebar.SidebarInherit) || changed
+			}
 		}
 		return changed
 	}
-	drop(&u.nav.sidebarTabs, &u.nav.sidebarFolders)
-	u.updateGUI(func(g *guiState) bool { return drop(&g.SidebarTabs, &g.SidebarFolders) })
+	drop(&u.nav.sidebarTabs, &u.nav.sidebarFolders, &u.nav.panelTabs)
+	u.updateGUI(func(g *guiState) bool { return drop(&g.SidebarTabs, &g.SidebarFolders, &g.PanelTabs) })
 }
 
 // sidebarHidden reports whether the left sidebar is closed for the active tab
@@ -268,10 +285,17 @@ func (u *ui) flushSidebarChange(st *model.State) {
 				if setSidebarMode(&g.SidebarFolders, e.id, e.mode) {
 					changed = true
 				}
+			case sidebarEditPanel:
+				if setSidebarMode(&g.PanelTabs, e.id, e.mode) {
+					changed = true
+				}
 			}
 		}
 		return changed
 	})
+	if !slices.ContainsFunc(edits, func(e sidebarEdit) bool { return e.kind != sidebarEditPanel }) {
+		return // why: the panel says nothing about a left sidebar shown for its focus
+	}
 	if hidden, _ := u.nav.resolveSidebar(st, u.nav.workspace); hidden && u.sidebar.Focused() {
 		u.leaveSidebar()
 	}

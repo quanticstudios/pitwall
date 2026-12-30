@@ -148,6 +148,8 @@ type guiState struct {
 	// SidebarFolders is each folder's left sidebar override ("open" or
 	// "closed"), by group id; absent folders follow the window.
 	SidebarFolders map[string]string `json:"sidebar_folders,omitempty"`
+	// PanelTabs is the tabs whose agent panel is "open", by tab id.
+	PanelTabs map[string]string `json:"panel_tabs,omitempty"`
 	// Welcome keeps the first-run card up, across restarts, until the user
 	// dismisses it or does anything else.
 	Welcome bool `json:"welcome,omitempty"`

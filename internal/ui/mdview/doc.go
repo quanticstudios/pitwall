@@ -12,7 +12,9 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
+	gparser "github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // Kind is what a Block draws as.
@@ -74,7 +76,12 @@ type Block struct {
 	Slug string
 }
 
-var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
+var (
+	md = goldmark.New(goldmark.WithExtensions(extension.GFM))
+	// chatMD also reads the file links Codex writes in a reply.
+	chatMD = goldmark.New(goldmark.WithExtensions(extension.GFM),
+		goldmark.WithParserOptions(gparser.WithInlineParsers(util.Prioritized(citations{}, 150))))
+)
 
 // Parse turns markdown into the blocks the reader draws.
 func Parse(src []byte) []Block {
@@ -90,7 +97,7 @@ func Parse(src []byte) []Block {
 // markers keeps its lines.
 func ParseChat(src []byte) []Block {
 	p := &parser{src: src, slugs: map[string]int{}, breaks: true}
-	doc := md.Parser().Parse(text.NewReader(src))
+	doc := chatMD.Parser().Parse(text.NewReader(src))
 	p.blocks(doc, 0, 0)
 	return p.out
 }
@@ -289,6 +296,12 @@ func (p *parser) inlines(n ast.Node, st Span, out *[]inl) {
 			s.Link = s.Text
 			if c.AutoLinkType == ast.AutoLinkEmail && !strings.HasPrefix(s.Link, "mailto:") {
 				s.Link = "mailto:" + s.Link
+			}
+			add(s)
+		case *citation:
+			s := st
+			if s.Text = c.raw; s.Link == "" {
+				s.Text, s.Link = c.name, c.dest
 			}
 			add(s)
 		case *ast.Image:

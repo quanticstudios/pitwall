@@ -204,7 +204,7 @@ func (u *ui) chatStrip(gtx gl.Context, st *model.State, h *chatHead, ws *model.W
 		toggle()
 	}
 	for h.panel.Clicked(gtx) {
-		u.nav.panelOpen = !u.nav.panelOpen
+		u.nav.setPanel(!u.nav.panelOpen())
 	}
 	var tr *panel.Transcript
 	if c != nil {

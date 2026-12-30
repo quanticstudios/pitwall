@@ -8,7 +8,8 @@ import (
 // Heal closes the inline code, bold, italic and strikethrough a reply
 // still streaming has opened in its last paragraph, so they draw styled
 // as they grow instead of as raw markers that vanish when the closer
-// arrives. A marker the text ends on is dropped until its text comes. An
+// arrives. A marker or Codex file link the text ends on is dropped until
+// the rest comes. An
 // open code fence is left alone: the parser already draws it as code to
 // the end.
 func Heal(src string) string {
@@ -96,6 +97,10 @@ func Heal(src string) string {
 			lineStart = c == '\n' || lineStart && c == ' '
 		}
 		return open
+	}
+	if cut := healCitation(tail, scan); cut != tail {
+		body = strings.TrimRight(body[:len(body)-(len(tail)-len(cut))], " \t")
+		src, tail = body, body[min(start, len(body)):]
 	}
 	open := scan(tail)
 	if len(open) == 0 && strings.HasSuffix(tail, "`") {
