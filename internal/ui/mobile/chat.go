@@ -123,6 +123,7 @@ func (e *chatEnv) now() time.Time {
 
 // chatView is an open tab's chat.
 type chatView struct {
+	dockH int // the pixels the composer, or the approval in its place, covers at the bottom
 	*chatDraft
 	pane       string
 	data       phone.Chat

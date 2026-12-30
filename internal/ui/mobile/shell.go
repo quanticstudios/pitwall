@@ -78,17 +78,19 @@ func circleButton(gtx C, th *theme.Theme, c *widget.Clickable, side, iconSize un
 			semantic.LabelOp(desc).Add(gtx.Ops)
 		}
 		pointer.CursorPointer.Add(gtx.Ops)
-		bg := fill
-		if c.Pressed() {
-			bg = theme.Mix(bg, th.Fg, 0.1)
-		}
-		if bg.A > 0 {
-			paint.FillShape(gtx.Ops, bg, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
-		}
-		o := op.Offset(image.Pt((s-is)/2, (s-is)/2)).Push(gtx.Ops)
-		draw(gtx, fg, is)
-		o.Pop()
-		return D{Size: image.Pt(s, s)}
+		return press(gtx, c, func(gtx C) D {
+			bg := fill
+			if c.Pressed() {
+				bg = theme.Mix(bg, th.Fg, 0.1)
+			}
+			if bg.A > 0 {
+				paint.FillShape(gtx.Ops, bg, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
+			}
+			o := op.Offset(image.Pt((s-is)/2, (s-is)/2)).Push(gtx.Ops)
+			draw(gtx, fg, is)
+			o.Pop()
+			return D{Size: image.Pt(s, s)}
+		})
 	})
 }
 
@@ -505,7 +507,7 @@ func padTap(gtx C, c *widget.Clickable, padX unit.Dp, draw func(gtx C, pressed b
 	c.Layout(gtx, func(gtx C) D {
 		pointer.CursorPointer.Add(gtx.Ops)
 		off := op.Offset(image.Pt(px, py)).Push(gtx.Ops)
-		draw(gtx, c.Pressed())
+		press(gtx, c, func(gtx C) D { return draw(gtx, c.Pressed()) })
 		off.Pop()
 		return D{Size: d.Size.Add(image.Pt(2*px, 2*py))}
 	})
@@ -565,7 +567,7 @@ func pillButton(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA,
 	return c.Layout(gtx, func(gtx C) D {
 		semantic.LabelOp(text).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
-		return draw(gtx)
+		return press(gtx, c, draw)
 	})
 }
 
@@ -591,7 +593,7 @@ func quietPillButton(gtx C, th *theme.Theme, c *widget.Clickable, text string, l
 	return c.Layout(gtx, func(gtx C) D {
 		semantic.LabelOp(text).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
-		return draw(gtx)
+		return press(gtx, c, draw)
 	})
 }
 
