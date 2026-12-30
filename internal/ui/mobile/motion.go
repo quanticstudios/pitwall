@@ -130,3 +130,25 @@ func stateRing(gtx C, th *theme.Theme, t remote.Tab, online bool, w layout.Widge
 	call.Add(gtx.Ops)
 	return D{Size: image.Pt(size, size)}
 }
+
+// fingerAt is where a finger was along its drag at a time.
+type fingerAt struct {
+	at time.Duration
+	p  float32
+}
+
+// fingerSpeed is the pixels per second of a finger let go at now, from the
+// last 80ms of its trail: none for one that stopped first.
+func fingerSpeed(trail []fingerAt, now time.Duration) float32 {
+	for len(trail) > 0 && now-trail[0].at > 80*time.Millisecond {
+		trail = trail[1:]
+	}
+	if len(trail) < 2 {
+		return 0
+	}
+	a, b := trail[0], trail[len(trail)-1]
+	if b.at <= a.at {
+		return 0
+	}
+	return (b.p - a.p) / float32((b.at - a.at).Seconds())
+}

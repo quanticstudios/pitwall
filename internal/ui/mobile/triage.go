@@ -418,14 +418,9 @@ type swipe struct {
 	start            f32.Point
 	base             float32 // x as the finger landed
 	v                float32 // the finger's speed as it let go, in pixels a second
-	trail            []swipePoint
+	trail            []fingerAt
 	down, took, vert bool
 	ticked           bool
-}
-
-type swipePoint struct {
-	at time.Duration
-	x  float32
 }
 
 // slop is how far a finger moves before the drag is a swipe or a scroll.
@@ -477,10 +472,7 @@ func (s *swipe) update(gtx C, tag event.Tag, width int) int {
 			}
 			x := s.base + d.X
 			s.x.Rest(x)
-			for len(s.trail) > 0 && e.Time-s.trail[0].at > 80*time.Millisecond {
-				s.trail = s.trail[1:]
-			}
-			s.trail = append(s.trail, swipePoint{e.Time, d.X})
+			s.trail = append(s.trail, fingerAt{e.Time, d.X})
 			if !s.ticked && swipeVerdict(x, width) != 0 {
 				s.ticked = true
 				tick()
@@ -490,7 +482,7 @@ func (s *swipe) update(gtx C, tag event.Tag, width int) int {
 				continue
 			}
 			if s.took {
-				s.v = s.speed(e.Time)
+				s.v = fingerSpeed(s.trail, e.Time)
 				x := s.x.To()
 				if end := swipeVerdict(x+anim.Project(s.v), width); float32(end)*x > 0 {
 					verdict = end
@@ -501,18 +493,6 @@ func (s *swipe) update(gtx C, tag event.Tag, width int) int {
 			s.home(gtx.Now, 0)
 		}
 	}
-}
-
-// speed is the finger's over its last 80ms, 0 if it stopped before it lifted.
-func (s *swipe) speed(at time.Duration) float32 {
-	if len(s.trail) < 2 {
-		return 0
-	}
-	first, last := s.trail[0], s.trail[len(s.trail)-1]
-	if last.at <= first.at || at-last.at > 60*time.Millisecond {
-		return 0
-	}
-	return (last.x - first.x) / float32((last.at - first.at).Seconds())
 }
 
 // home lets go of the card, which springs back to its place from v.

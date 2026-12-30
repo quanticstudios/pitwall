@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/event"
@@ -48,12 +47,6 @@ type sheet struct {
 	pid        pointer.ID
 	from, base float32 // the finger's y and the sheet's offset as the drag began
 	trail      []fingerAt
-}
-
-// fingerAt is where a finger was at a time.
-type fingerAt struct {
-	at time.Duration
-	y  float32
 }
 
 // up reports whether there is a sheet to draw: open, or still leaving.
@@ -219,22 +212,6 @@ func (s *sheet) touch(gtx C, list *layout.List, n int) {
 			}
 		}
 	}
-}
-
-// fingerSpeed is the pixels per second of a finger let go at now, from the
-// last 80ms: none for one that stopped first.
-func fingerSpeed(trail []fingerAt, now time.Duration) float32 {
-	for len(trail) > 0 && now-trail[0].at > 80*time.Millisecond {
-		trail = trail[1:]
-	}
-	if len(trail) < 2 {
-		return 0
-	}
-	a, b := trail[0], trail[len(trail)-1]
-	if b.at <= a.at {
-		return 0
-	}
-	return (b.y - a.y) / float32((b.at - a.at).Seconds())
 }
 
 // sheetTitle is a sheet's title over sub, "" for none.

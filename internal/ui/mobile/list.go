@@ -1345,9 +1345,9 @@ func rigids(ws []layout.Widget) []layout.FlexChild {
 	return out
 }
 
-// menuPanel draws a menu over a scrim, under the top round buttons at the left
-// (start) or the right, with rows; a tap on the scrim closes it.
-func (a *App) menuPanel(gtx C, start bool, rows []layout.Widget) {
+// menuPanel draws a menu over a scrim, under the top round buttons at the right,
+// with rows; a tap on the scrim closes it.
+func (a *App) menuPanel(gtx C, rows []layout.Widget) {
 	th, l := a.th, &a.list
 	if l.scrim.Clicked(gtx) {
 		l.menu = ""
@@ -1367,11 +1367,7 @@ func (a *App) menuPanel(gtx C, start bool, rows []layout.Widget) {
 	})
 	call := m.Stop()
 	anchor := image.Rect(gtx.Dp(14), 0, full.X-gtx.Dp(14), gtx.Dp(54))
-	side := kit.BelowEnd
-	if start {
-		side = kit.BelowStart
-	}
-	at := kit.Place(anchor, d.Size, image.Rectangle{Max: full}, side, gtx.Dp(4), gtx.Dp(12))
+	at := kit.Place(anchor, d.Size, image.Rectangle{Max: full}, kit.BelowEnd, gtx.Dp(4), gtx.Dp(12))
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	rect := image.Rectangle{Max: d.Size}
 	kit.Surface(gtx, rect, gtx.Dp(16), kit.Floating, th.BorderStrong, th.SurfaceElevated)
@@ -1473,7 +1469,7 @@ func (a *App) moreMenu(gtx C) {
 			)
 		})
 	})
-	a.menuPanel(gtx, false, rows)
+	a.menuPanel(gtx, rows)
 }
 
 // sessionMenu is the sheet that lists each machine's sessions under its

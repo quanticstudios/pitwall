@@ -22,8 +22,6 @@ const (
 	edgeSlop  unit.Dp = 8  // how far it goes before it is a drag, not a tap
 	underPush unit.Dp = 90 // how far the screen underneath moves aside
 	underDim          = 0.55
-	// flingWindow is how much of a drag's end its speed comes from.
-	flingWindow = 80 * time.Millisecond
 )
 
 // place is a screen's level: 0 the list and the other base screens, 1 a
@@ -85,27 +83,7 @@ type edgeDrag struct {
 	start    f32.Point
 	base     float32 // where the screen would be with the finger at 0
 	at       place   // the screen it drags
-	trail    []edgePoint
-}
-
-type edgePoint struct {
-	t time.Duration
-	x float32
-}
-
-// speed is the finger's as it lets go at t, in pixels per second.
-func (e *edgeDrag) speed(t time.Duration) float32 {
-	for len(e.trail) > 0 && t-e.trail[0].t > flingWindow {
-		e.trail = e.trail[1:]
-	}
-	if len(e.trail) < 2 {
-		return 0
-	}
-	first, last := e.trail[0], e.trail[len(e.trail)-1]
-	if last.t <= first.t {
-		return 0
-	}
-	return (last.x - first.x) / float32((last.t - first.t).Seconds())
+	trail    []fingerAt
 }
 
 // navLayout lays out the screen the state shows, and moves it in from the
@@ -235,11 +213,11 @@ func (a *App) dragEdge(gtx C) {
 				x, _ := n.x.Eval(gtx.Now)
 				e.on, e.base = true, (1-x)*width-p.Position.X
 			}
-			e.trail = append(e.trail, edgePoint{p.Time, p.Position.X})
+			e.trail = append(e.trail, fingerAt{p.Time, p.Position.X})
 			n.x.Rest(1 - min(max((e.base+p.Position.X)/width, 0), 1))
 		case pointer.Release:
 			if e.on {
-				v := e.speed(p.Time)
+				v := fingerSpeed(e.trail, p.Time)
 				x, _ := n.x.Eval(gtx.Now)
 				back := (1-x)*width+anim.Project(v) > width/2
 				var end float32 = 1

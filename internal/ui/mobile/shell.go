@@ -404,32 +404,6 @@ func pillButton(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA,
 	})
 }
 
-// quietPillButton draws a 40dp-tall borderless Muted button ("Later", "Why?").
-func quietPillButton(gtx C, th *theme.Theme, c *widget.Clickable, text string, live bool) D {
-	draw := func(gtx C) D {
-		m := op.Record(gtx.Ops)
-		content := label(gtx, th, weight(th.UIFont, font.Medium), 14, th.Muted, 1, text)
-		call := m.Stop()
-		h := max(gtx.Dp(pillBtnH), content.Size.Y+gtx.Dp(16))
-		size := image.Pt(content.Size.X+gtx.Dp(20), h)
-		if live && c.Pressed() {
-			paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(image.Rectangle{Max: size}, h/2).Op(gtx.Ops))
-		}
-		defer op.Offset(size.Sub(content.Size).Div(2)).Push(gtx.Ops).Pop()
-		call.Add(gtx.Ops)
-		return D{Size: size}
-	}
-	if !live {
-		defer paint.PushOpacity(gtx.Ops, 0.45).Pop()
-		return draw(gtx)
-	}
-	return c.Layout(gtx, func(gtx C) D {
-		semantic.LabelOp(text).Add(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
-		return press(gtx, c, draw)
-	})
-}
-
 // bottomFade paints a vertical fade from transparent to Surface over the
 // bottom h dp of the sheet so scrolling rows melt behind the dock.
 // Taps and drags go through it to the rows.
