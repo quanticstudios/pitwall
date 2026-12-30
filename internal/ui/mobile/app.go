@@ -96,6 +96,7 @@ type App struct {
 	// inserts keeps the composer that requested each keyboard picture.
 	inserts map[int]*chatView
 	reader  readerView
+	nav     nav // moves between the list, a chat and what opens over it
 
 	icons map[string]*iconFetch // by machine and hash, for the rows' repo icons and agent avatars
 	faces sidebar.FaceCache     // decoded named-agent portraits and glyphs
@@ -758,10 +759,11 @@ func (a *App) layoutFrame(gtx C) {
 	paint.Fill(gtx.Ops, a.th.Bg)
 	gtx.Metric.PxPerDp *= zoom
 	gtx.Metric.PxPerSp *= zoom
-	a.layout(gtx)
+	a.navLayout(gtx)
 	a.drawToast(realDp(gtx))
 }
 
+// layout lays out the screen the state shows; navLayout moves it in.
 func (a *App) layout(gtx C) {
 	switch {
 	case a.fleet == nil || a.adding:
