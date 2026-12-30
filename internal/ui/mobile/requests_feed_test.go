@@ -122,6 +122,33 @@ func TestAllowFoldsAndComesBack(t *testing.T) {
 	}
 }
 
+// A quick flick never allows a command; a swipe past the commit point does.
+func TestFlickDoesNotAllow(t *testing.T) {
+	g := newFeedRig(t)
+	g.frame(0)
+	g.frame(0)
+	c := g.a.triage.card(phone.NS("d", "p-billing"))
+	y := float32(g.node(t, "Allow").Min.Y - 40)
+	swipe := func(at time.Duration, xs ...float32) {
+		g.finger(pointer.Press, f32.Pt(xs[0], y), at)
+		for _, x := range xs {
+			at += 8 * time.Millisecond
+			g.finger(pointer.Move, f32.Pt(x, y), at)
+		}
+		g.finger(pointer.Release, f32.Pt(xs[len(xs)-1], y), at)
+		g.frame(0)
+	}
+	swipe(0, 60, 90, 120)
+	if c.sent || c.drag.v < 1000 {
+		t.Fatalf("a flick at %v px/s: sent %v, want fast and not sent", c.drag.v, c.sent)
+	}
+	g.frame(time.Second)
+	swipe(2*time.Second, 60, 120, 180, 240)
+	if !c.sent {
+		t.Fatal("a swipe past the commit point did not allow")
+	}
+}
+
 // An answer the agent never took does not stay hidden.
 func TestAllowUnansweredReturns(t *testing.T) {
 	g := newFeedRig(t)

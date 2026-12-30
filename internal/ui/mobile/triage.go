@@ -995,6 +995,8 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	canAllow := answerable && live
 	if it.Group == needsYou && !c.leaving && !tapped {
 		switch dir := c.drag.update(gtx, c, width); {
+		case dir > 0 && canAllow && !c.drag.ticked:
+			// why: a quick flick may throw a card to Later, but it must not run a command.
 		case dir > 0 && canAllow:
 			if act(true, flyFor); c.leaving {
 				c.drag.fly(gtx.Now, dir, width)
