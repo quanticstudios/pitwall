@@ -1029,6 +1029,8 @@ func (p *Page) appearance() []section {
 				extra: "host list sessions", control: p.toggle("sidebar", "sessions", p.s.Sidebar.Sessions)},
 			{label: "Session preview", desc: "Hover a session in the host list to see its tabs, most urgent first.",
 				extra: "host hover tabs session_preview", control: p.toggle("sidebar", "session_preview", p.s.Sidebar.SessionPreview)},
+			{label: "Ports", desc: "Show the port of a tab's dev server on its row, such as :3010. Click it to open the page. When off, a worktree's ports are still in its hover card, and a chat's servers in its side panel.",
+				extra: "port dev server localhost url ports", control: p.toggle("sidebar", "ports", p.s.Sidebar.Ports)},
 			{label: "Settle after days", desc: "Move a tab to the inbox's Settled section after this many days without agent activity. 0 never does. Pinned and snoozed tabs stay.",
 				extra: "inbox settle idle settle_after_days", control: p.stepper("Settle after days", "sidebar", "settle_after_days", float64(p.s.Sidebar.SettleAfterDays), 0, 365, 1, config.DefaultSettleAfterDays)},
 			{label: "Settle on merge", desc: "Move a tab to Settled once its pull request merges. Pinned tabs stay.",

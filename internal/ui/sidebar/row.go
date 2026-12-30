@@ -309,7 +309,7 @@ func (s *Sidebar) workspaceRow(gtx layout.Context, v *view, ws model.Workspace, 
 		// The first open port of the tab's block, else of a server the tab
 		// started: a dev server. On a remote host it shows only when a local
 		// dev proxy forwards that host's ports.
-		if port, _ := tabPort(v.st, ws.ID); port > 0 && (s.tabHost(ws.ID) == "" || s.RemoteDevProxyPort > 0) {
+		if port, _ := tabPort(v.st, ws.ID); port > 0 && !s.HidePorts && (s.tabHost(ws.ID) == "" || s.RemoteDevProxyPort > 0) {
 			line = append(line, item{opt: true, w: func(gtx layout.Context) layout.Dimensions {
 				if ghost {
 					return PortChip(gtx, th, port, base, false)

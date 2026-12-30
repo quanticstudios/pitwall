@@ -17,6 +17,7 @@ type Sidebar struct {
 	WorkingShelf    *bool    `toml:"working_shelf" doc:"In the inbox, move tabs whose agent works now to their own Working section, out of Waiting on you"`
 	Sessions        *bool    `toml:"sessions" doc:"Show host headings and sessions above the tabs in a window with several hosts. Off keeps the agents waiting on you"`
 	SessionPreview  *bool    `toml:"session_preview" doc:"Hover a session in the host list to preview its tabs, most urgent first"`
+	Ports           *bool    `toml:"ports" doc:"Show the port of a tab's dev server on its row, such as :3010. A click opens it. When off, a worktree's ports are still in the hover card, and a chat's servers in its side panel"`
 	SettleAfterDays *float64 `toml:"settle_after_days" min:"0" max:"365" doc:"Settle a tab after this many days without agent activity: it moves to the inbox's Settled section. 0 never settles one on its own. Pinned and snoozed tabs stay"`
 	SettleOnMerge   *bool    `toml:"settle_on_merge" doc:"Settle a tab once pitwall sees its pull request merge. Pinned tabs stay"`
 }
@@ -32,13 +33,14 @@ type SidebarSettings struct {
 	WorkingShelf    bool
 	Sessions        bool
 	SessionPreview  bool
+	Ports           bool
 	SettleAfterDays int // 0 never
 	SettleOnMerge   bool
 }
 
 func defaultSidebar() Sidebar {
 	on, days := true, float64(DefaultSettleAfterDays)
-	return Sidebar{View: "tree", Workers: "folded", MachineLoad: MachineLoadAlways, WorkingShelf: &on, Sessions: &on, SessionPreview: &on, SettleAfterDays: &days, SettleOnMerge: &on}
+	return Sidebar{View: "tree", Workers: "folded", MachineLoad: MachineLoadAlways, WorkingShelf: &on, Sessions: &on, SessionPreview: &on, Ports: &on, SettleAfterDays: &days, SettleOnMerge: &on}
 }
 
 // resolveSidebar fills in [sidebar]'s values from c.
@@ -46,6 +48,7 @@ func resolveSidebar(c Sidebar) (SidebarSettings, []issue) {
 	s := SidebarSettings{MachineLoad: MachineLoadAlways, WorkingShelf: c.WorkingShelf == nil || *c.WorkingShelf, SettleAfterDays: DefaultSettleAfterDays,
 		Sessions:       c.Sessions == nil || *c.Sessions,
 		SessionPreview: c.SessionPreview == nil || *c.SessionPreview,
+		Ports:          c.Ports == nil || *c.Ports,
 		SettleOnMerge:  c.SettleOnMerge == nil || *c.SettleOnMerge}
 	var out []issue
 	switch c.View {
