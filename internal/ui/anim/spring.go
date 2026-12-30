@@ -26,11 +26,11 @@ const (
 // Spring is a value on a spring. A new target takes over from where the
 // value is and how fast it moves, so a move can turn around midway.
 type Spring struct {
-	x, v     float32 // the value and its speed per second at start
-	to       float32
-	resp     float32
-	damp     float32
-	start    time.Time // zero while at rest
+	x, v  float32 // the value and its speed per second at start
+	to    float32
+	resp  float32
+	damp  float32
+	start time.Time // zero while at rest
 }
 
 // Rest puts the value at x, still. A drag calls it for every move.
