@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
@@ -18,29 +21,31 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// listView is the start screen: the large-title header, the Tabs/Agents/Usage
-// sheet, the floating quick-start pill box and the pill bottom bar.
+// listView is the start screen: the one-row header, the Tabs/Agents/Usage
+// sheet, and the dock with the navigation pill and the start button.
 type listView struct {
 	sessions, settings, retry, newTab widget.Clickable
-	menuBtn, searchBtn, moreBtn       widget.Clickable
-	collapsedTitle                    widget.Clickable
-	waitingBtn                        widget.Clickable
+	searchBtn, moreBtn                widget.Clickable
 	moreMachines, moreFilter, moreNew widget.Clickable
 	moreAdd                           widget.Clickable
 	// menu is the open menu: "sessions", "more", or "" for none.
 	menu            string
 	scrim           widget.Clickable
+	sheet           sheet // the sessions
+	sheetList       layout.List
 	rows            map[string]*widget.Clickable // session menu, group headers, machine headers
 	tabBtns         map[string]*tabRowButtons    // per workspace id
 	folded          map[string]bool              // collapsed groups, by project id
@@ -59,14 +64,15 @@ type listView struct {
 	usage                     bool
 	tabsTab, agents, usageTab widget.Clickable
 
+	at      int         // the tab shown last frame, from 1; 0 before the first
+	pill    anim.Spring // where the dock's pill is, in tabs
+	slide   anim.Spring // how far the new tab's list has to go, in 20dp steps
+	shownAt time.Time   // when the new tab's list came in
+
 	tabsList               layout.List
-	lastMachine            string // machine id of the section last touched on Tabs
 	search                 widget.Editor
 	searchBox, searchClear widget.Clickable
 	searching              bool
-	prompt                 widget.Editor
-	promptAdd, promptBox   widget.Clickable
-	promptSend             widget.Clickable
 }
 
 type tabRowButtons struct {
@@ -98,12 +104,34 @@ func (l *listView) tabBtn(id string) *tabRowButtons {
 	return b
 }
 
+// tab is the place in the dock of the tab shown, from 0.
+func (l *listView) tab() int {
+	switch {
+	case l.feed:
+		return 1
+	case l.usage:
+		return 2
+	}
+	return 0
+}
+
+// moveTab starts the pill and the new list's slide when the tab changed.
+func (l *listView) moveTab(now time.Time) {
+	to := l.tab()
+	switch from := l.at - 1; {
+	case from < 0:
+		l.pill.Rest(float32(to))
+	case from != to:
+		l.pill.Go(now, float32(to), anim.Quick)
+		l.slide.Rest(float32(cmp.Compare(to, from)))
+		l.slide.Go(now, 0, anim.Move)
+		l.shownAt = now
+	}
+	l.at = to + 1
+}
+
 // rowH is a list row's height in the app's zoomed dp: 48dp once zoomed.
-// navBarH is kept for reference; bottomNav draws in real dp at bottomNavH.
-const (
-	rowH    unit.Dp = 35
-	navBarH unit.Dp = 44
-)
+const rowH unit.Dp = 35
 
 func (a *App) listLayout(gtx C) {
 	gtx = realDp(gtx)
@@ -113,9 +141,6 @@ func (a *App) listLayout(gtx C) {
 		gtx.Execute(op.InvalidateCmd{At: l.noteUntil})
 	}
 	if l.sessions.Clicked(gtx) && (len(a.st.Sessions) > 1 || a.many()) {
-		l.menu = "sessions"
-	}
-	if l.menuBtn.Clicked(gtx) || l.collapsedTitle.Clicked(gtx) {
 		l.menu = "sessions"
 	}
 	if l.moreBtn.Clicked(gtx) {
@@ -135,9 +160,6 @@ func (a *App) listLayout(gtx C) {
 			l.tabsList.Position = layout.Position{}
 			focusSearch(gtx, &l.search, l.searching)
 		}
-	}
-	if l.waitingBtn.Clicked(gtx) {
-		l.feed, l.usage, l.menu = true, false, ""
 	}
 	if l.settings.Clicked(gtx) {
 		a.machines, l.menu = true, ""
@@ -164,7 +186,7 @@ func (a *App) listLayout(gtx C) {
 		a.retry(shown)
 	}
 	searchOn := l.feed && a.triage.searching || !l.feed && !l.usage && l.searching
-	if l.menu != "" || searchOn {
+	if !a.form.on && (l.menu != "" || searchOn) { // the New tab sheet takes Back first
 		// Back, or Esc on a desktop, closes the menu, then the search. With
 		// neither open it goes unread, so Android leaves the app.
 		for {
@@ -186,18 +208,11 @@ func (a *App) listLayout(gtx C) {
 			}
 		}
 	}
+	l.moveTab(gtx.Now)
 	title, sub, trail := a.listHeaderParts()
-	var titleClick *widget.Clickable
-	if !l.usage {
-		titleClick = &l.collapsedTitle
-	}
 	shellCollapsible(gtx, th, collapsibleShell{
-		title:      title,
-		sub:        sub,
-		titleClick: titleClick,
-		lead: func(gtx C) D {
-			return topRoundButton(gtx, th, &l.menuBtn, "Sessions and machines", shellMenuIcon)
-		},
+		title: title,
+		sub:   sub,
 		trail: trail,
 		banners: func(gtx C) D {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -207,103 +222,27 @@ func (a *App) listLayout(gtx C) {
 			)
 		},
 		body: func(gtx C, headPad int) int {
-			if l.usage {
-				if headPad > 0 {
-					defer op.Offset(image.Pt(0, headPad)).Push(gtx.Ops).Pop()
-					gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-headPad, 0)
-					gtx.Constraints.Min.Y = min(gtx.Constraints.Min.Y, gtx.Constraints.Max.Y)
-				}
-				a.usageLayout(zoomedDp(gtx))
-				return 0
+			x := int(l.slide.Get(gtx) * float32(gtx.Dp(20)))
+			defer op.Offset(image.Pt(x, 0)).Push(gtx.Ops).Pop()
+			if in := anim.At(gtx, l.shownAt, fadeFor); in < 1 {
+				defer paint.PushOpacity(gtx.Ops, in).Pop()
 			}
-			_, scrollPx := a.listSheetBody(gtx, headPad)
-			return scrollPx
+			switch {
+			case l.usage:
+				a.usageLayout(zoomedDp(gtx))
+			case l.feed:
+				a.triageBody(gtx, !a.keyboardOpen, headPad)
+			default:
+				a.tabsBody(gtx, !a.keyboardOpen, headPad)
+			}
+			return 0
 		},
 		bottom: a.bottomNav,
 	})
-	switch l.menu {
-	case "sessions":
-		a.sessionMenu(gtx)
-	case "more":
+	a.sessionMenu(gtx)
+	if l.menu == "more" {
 		a.moreMenu(gtx)
 	}
-}
-
-// listSheetBody draws the Agents or Tabs scrollable list inside the sheet,
-// with the fade and floating pill quick-start box pinned to the bottom, and
-// returns the scroll offset through headPad.
-func (a *App) listSheetBody(gtx C, headPad int) (D, int) {
-	th, l := a.th, &a.list
-	showPrompt := len(a.newLinks()) > 0
-	targetID, targetName := a.targetNewMachine()
-	placeholder := "Start an agent"
-	if !l.feed {
-		if targetName != "" {
-			placeholder = "New tab on " + targetName
-		} else {
-			placeholder = "New tab"
-		}
-	}
-	var openNew bool
-	var scrollPx int
-	full := gtx.Constraints.Max
-	d := layout.Stack{}.Layout(gtx,
-		layout.Stacked(func(gtx C) D {
-			gtx.Constraints = layout.Exact(full)
-			if l.feed {
-				_, scrollPx = a.triageBody(gtx, showPrompt, headPad)
-			} else {
-				_, scrollPx = a.tabsBody(gtx, showPrompt, headPad)
-			}
-			return D{Size: full}
-		}),
-		layout.Expanded(func(gtx C) D {
-			if !showPrompt {
-				return D{}
-			}
-			return layout.S.Layout(gtx, func(gtx C) D {
-				gtx.Constraints.Min = image.Point{}
-				m := op.Record(gtx.Ops)
-				var boxD D
-				boxD, openNew = floatingPromptBox(gtx, th, &l.promptAdd, &l.promptBox, &l.promptSend, &l.prompt, placeholder)
-				call := m.Stop()
-				fadeGtx := gtx
-				fadeGtx.Constraints.Max.Y = boxD.Size.Y + gtx.Dp(44)
-				bottomFade(fadeGtx, th, 96)
-				o := op.Offset(image.Pt(0, fadeGtx.Constraints.Max.Y-boxD.Size.Y)).Push(gtx.Ops)
-				call.Add(gtx.Ops)
-				o.Pop()
-				return D{Size: fadeGtx.Constraints.Max}
-			})
-		}),
-	)
-	if openNew {
-		brief := strings.TrimSpace(l.prompt.Text())
-		l.prompt.SetText("")
-		machine := ""
-		if !l.feed {
-			machine = targetID
-		}
-		a.openNewWith(machine, brief)
-	}
-	return d, scrollPx
-}
-
-// targetNewMachine returns the machine ID and name for the Tabs floating box:
-// the section last touched if it can start a tab, else the first such machine.
-func (a *App) targetNewMachine() (id, name string) {
-	ls := a.newLinks()
-	if len(ls) == 0 {
-		return "", ""
-	}
-	if a.list.lastMachine != "" {
-		for _, l := range ls {
-			if l.m.ID == a.list.lastMachine {
-				return l.m.ID, l.m.Name
-			}
-		}
-	}
-	return ls[0].m.ID, ls[0].m.Name
 }
 
 // needsYouCount returns the total number of tabs waiting on you across every
@@ -326,156 +265,211 @@ func (a *App) requestCount(session, machine string) int {
 	return n
 }
 
-// bottomNav is the list screen's bottom navigation bar switching between Tabs,
-// Agents and Usage, marking the active tab with a SurfaceElevated pill and
-// keeping the red needs-you count badge on Agents. Hidden while the soft
-// keyboard is open.
+// bottomNav is the dock: a pill that switches between Tabs, Agents and
+// Usage, with the needs-you count on Agents, beside a round start button.
+// It goes while the soft keyboard is open.
 func (a *App) bottomNav(gtx C) D {
 	if a.keyboardOpen {
+		a.dockH = 0
 		return D{}
 	}
 	th, l := a.th, &a.list
-	n := a.needsYouCount()
-	h := gtx.Dp(bottomNavH)
-	paint.FillShape(gtx.Ops, th.Surface, clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Op())
-	tab := func(c *widget.Clickable, on bool, iconName, s string, count int) layout.FlexChild {
-		return layout.Flexed(1, func(gtx C) D {
-			return c.Layout(gtx, func(gtx C) D {
-				semantic.LabelOp(s).Add(gtx.Ops)
-				pointer.CursorPointer.Add(gtx.Ops)
-				slotW := gtx.Constraints.Max.X
-				pillW := min(slotW-gtx.Dp(4), gtx.Dp(92))
-				pillH := gtx.Dp(52)
-				pillR := gtx.Dp(26)
-				pillRect := image.Rect((slotW-pillW)/2, (h-pillH)/2, (slotW+pillW)/2, (h+pillH)/2)
-				col := th.Muted
-				w := font.Medium
-				switch {
-				case on:
-					col = th.Fg
-					w = font.SemiBold
-					fill := th.SurfaceElevated
-					if c.Pressed() {
-						fill = theme.Mix(fill, th.Fg, 0.08)
-					}
-					paint.FillShape(gtx.Ops, fill, clip.UniformRRect(pillRect, pillR).Op(gtx.Ops))
-				case c.Pressed():
-					paint.FillShape(gtx.Ops, th.Pressed, clip.UniformRRect(pillRect, pillR).Op(gtx.Ops))
-				}
-				g := gtx
-				g.Constraints = layout.Exact(image.Pt(slotW, h))
-				layout.Center.Layout(g, func(gtx C) D {
-					gtx.Constraints.Min = image.Point{}
-					return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx C) D {
-							is := gtx.Dp(21)
-							d := sidebar.Icon(gtx, iconName, is, col)
-							if count > 0 {
-								m := op.Record(gtx.Ops)
-								shellBadge(gtx, th, count, true)
-								call := m.Stop()
-								off := op.Offset(image.Pt(is-gtx.Dp(2), -gtx.Dp(4))).Push(gtx.Ops)
-								call.Add(gtx.Ops)
-								off.Pop()
-							}
-							return d
-						}),
-						layout.Rigid(layout.Spacer{Height: 3}.Layout),
-						layout.Rigid(func(gtx C) D {
-							return label(gtx, th, weight(th.UIFont, w), 12, col, 1, s)
-						}),
-					)
-				})
-				return D{Size: image.Pt(slotW, h)}
-			})
-		})
+	m, h, w := gtx.Dp(dockMargin), gtx.Dp(dockH), gtx.Constraints.Max.X
+	size := image.Pt(w, h+m)
+	a.dockH = size.Y
+	// why: the dock's area takes a tap beside the pill, else the row under it would.
+	area := clip.Rect{Max: size}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &l.pill)
+	area.Pop()
+
+	nav := image.Rect(m, 0, w-m, h)
+	if len(a.newLinks()) > 0 && !a.listEmpty() {
+		nav.Max.X -= h + gtx.Dp(8)
+		at := image.Pt(w-m-h, 0)
+		kit.Shadow(gtx, image.Rectangle{Min: at, Max: at.Add(image.Pt(h, h))}, h/2, kit.Floating)
+		off := op.Offset(at).Push(gtx.Ops)
+		circleButton(gtx, th, &l.newTab, dockH, 24, th.Primary, th.OnPrimary, "Start an agent", icon("plus"))
+		off.Pop()
 	}
-	return layout.Inset{Left: 20, Right: 20}.Layout(gtx, func(gtx C) D {
-		return layout.Flex{}.Layout(gtx,
-			tab(&l.tabsTab, !l.feed && !l.usage, "layers", "Tabs", 0),
-			tab(&l.agents, l.feed, "bot", "Agents", n),
-			tab(&l.usageTab, l.usage, "gauge", "Usage", 0),
+	kit.Surface(gtx, nav, h/2, kit.Floating, th.SurfaceElevated, th.SurfaceSecondary)
+
+	in := gtx.Dp(4)
+	slot := (nav.Dx() - 2*in) / 3
+	x := nav.Min.X + in + int(l.pill.Get(gtx)*float32(slot))
+	paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceElevated, th.Fg, 0.055), clip.UniformRRect(image.Rect(x, in, x+slot, h-in), h/2-in).Op(gtx.Ops))
+	for i, t := range []struct {
+		c          *widget.Clickable
+		icon, name string
+		count      int
+	}{
+		{&l.tabsTab, "layers", "Tabs", 0},
+		{&l.agents, "bot", "Agents", a.needsYouCount()},
+		{&l.usageTab, "gauge", "Usage", 0},
+	} {
+		off := op.Offset(image.Pt(nav.Min.X+in+i*slot, 0)).Push(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Exact(image.Pt(slot, h))
+		t.c.Layout(g, func(gtx C) D {
+			semantic.LabelOp(t.name).Add(gtx.Ops)
+			semantic.SelectedOp(i == l.tab()).Add(gtx.Ops)
+			pointer.CursorPointer.Add(gtx.Ops)
+			return press(gtx, t.c, func(gtx C) D { return a.navTab(gtx, t.icon, t.name, t.count, i == l.tab()) })
+		})
+		off.Pop()
+	}
+	return D{Size: size}
+}
+
+// navTab draws a dock tab's icon over its name. Large text leaves no room
+// for the name, so the icon grows in its place.
+func (a *App) navTab(gtx C, iconName, name string, count int, on bool) D {
+	th := a.th
+	col := th.Muted
+	if on {
+		col = th.Fg
+	}
+	size := gtx.Constraints.Max
+	big := bigText(gtx)
+	layout.Center.Layout(gtx, func(gtx C) D {
+		gtx.Constraints.Min = image.Point{}
+		if big {
+			return sidebar.Icon(gtx, iconName, gtx.Dp(28), col)
+		}
+		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx C) D { return sidebar.Icon(gtx, iconName, gtx.Dp(20), col) }),
+			layout.Rigid(layout.Spacer{Height: 2}.Layout),
+			layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 12, col, 1, name) }),
 		)
+	})
+	if count > 0 {
+		off := op.Offset(image.Pt(size.X/2+gtx.Dp(5), gtx.Dp(7))).Push(gtx.Ops)
+		shellBadge(capText(gtx, 1.25), th, count)
+		off.Pop()
+	}
+	return D{Size: size}
+}
+
+// listEmpty reports whether the tab shown has nothing to list. Its empty
+// state then holds the start button, not the dock.
+func (a *App) listEmpty() bool {
+	if a.list.feed {
+		return len(a.triageItems()) == 0
+	}
+	return !a.list.usage && len(a.st.Workspaces) == 0
+}
+
+// emptyState says why a list is empty, centered over the dock, with a
+// button when action names one.
+func emptyState(gtx C, th *theme.Theme, iconName, title, msg string, c *widget.Clickable, action string) D {
+	center := func(gtx C, f font.Font, size unit.Sp, col color.NRGBA, s string) D {
+		return widget.Label{Alignment: text.Middle}.Layout(gtx, th.Shaper, f, size, s, colorOp(gtx, col))
+	}
+	return layout.Inset{Left: 32, Right: 32, Bottom: 90}.Layout(gtx, func(gtx C) D {
+		return layout.Center.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Point{}
+			kids := []layout.FlexChild{
+				layout.Rigid(func(gtx C) D { return emptyRing(gtx, th, iconName) }),
+				layout.Rigid(layout.Spacer{Height: 20}.Layout),
+				layout.Rigid(func(gtx C) D { return center(gtx, weight(th.UIFont, font.SemiBold), 19, th.Fg, title) }),
+				layout.Rigid(layout.Spacer{Height: 6}.Layout),
+				layout.Rigid(func(gtx C) D { return center(gtx, th.UIFont, 15, th.Muted, msg) }),
+			}
+			if action != "" {
+				kids = append(kids, layout.Rigid(layout.Spacer{Height: 22}.Layout), layout.Rigid(func(gtx C) D {
+					return c.Layout(gtx, func(gtx C) D {
+						semantic.LabelOp(action).Add(gtx.Ops)
+						pointer.CursorPointer.Add(gtx.Ops)
+						return press(gtx, c, func(gtx C) D {
+							return box(gtx, th.Primary, color.NRGBA{}, 24, layout.Inset{Left: 24, Right: 24, Top: 8, Bottom: 8}, func(gtx C) D {
+								gtx.Constraints.Min.Y = gtx.Dp(32)
+								return midFlex(gtx,
+									layout.Rigid(func(gtx C) D { return sidebar.Icon(gtx, "plus", gtx.Dp(18), th.OnPrimary) }),
+									layout.Rigid(layout.Spacer{Width: 8}.Layout),
+									layout.Rigid(func(gtx C) D {
+										return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, th.OnPrimary, 1, action)
+									}),
+								)
+							})
+						})
+					})
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx, kids...)
+		})
 	})
 }
 
-// listHeaderParts builds the title, subtitle row (session chip and waiting
-// count), and trailing round buttons for Tabs, Agents or Usage.
+// emptyRing is an empty state's icon in a dashed circle.
+func emptyRing(gtx C, th *theme.Theme, iconName string) D {
+	const dashes = 15
+	side, is := gtx.Dp(76), gtx.Dp(32)
+	mid := f32.Pt(float32(side)/2, float32(side)/2)
+	r := float64(gtx.Metric.PxPerDp) * 34
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	for i := range dashes {
+		sin, cos := math.Sincos(float64(i) * 2 * math.Pi / dashes)
+		p.MoveTo(mid.Add(f32.Pt(float32(r*cos), float32(r*sin))))
+		p.ArcTo(mid, mid, 0.57*2*math.Pi/dashes)
+	}
+	paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Fg, 0.17), clip.Stroke{Path: p.End(), Width: 2.5 * gtx.Metric.PxPerDp}.Op())
+	defer op.Offset(image.Pt((side-is)/2, (side-is)/2)).Push(gtx.Ops).Pop()
+	sidebar.Icon(gtx, iconName, is, th.Muted)
+	return D{Size: image.Pt(side, side)}
+}
+
+// startHint is an empty state's line and button: where a tab can start
+// from, or that it cannot from here.
+func (a *App) startHint(where, action string) (msg, button string) {
+	var names []string
+	for _, l := range a.newLinks() {
+		names = append(names, l.m.Name)
+	}
+	if len(names) == 0 {
+		return sentence(where) + ".", ""
+	}
+	return "Start one here, or " + where + " on " + strings.Join(names, " or ") + ".", action
+}
+
+// listHeaderParts builds the title, the session chip beside it, and the
+// trailing round buttons for Tabs, Agents or Usage.
 func (a *App) listHeaderParts() (title string, sub layout.Widget, trail []layout.Widget) {
 	th, l := a.th, &a.list
-	if !l.usage {
-		searchBg := th.SurfaceSecondary
-		searchFg := th.Fg
-		if (l.feed && a.triage.searching) || (!l.feed && l.searching) {
-			searchBg = th.SurfaceElevated
-			searchFg = th.Primary
-		}
-		trail = append(trail, func(gtx C) D {
-			return circleButton(gtx, th, &l.searchBtn, roundBtnSize, 20, searchBg, searchFg, "Search", icon("search"))
-		})
+	if l.usage {
+		return "Usage", nil, []layout.Widget{a.usageRefresh}
+	}
+	searchBg, searchFg := th.SurfaceSecondary, th.Fg
+	if l.feed && a.triage.searching || !l.feed && l.searching {
+		searchBg, searchFg = th.SurfaceElevated, th.Primary
 	}
 	trail = append(trail, func(gtx C) D {
+		return circleButton(gtx, th, &l.searchBtn, roundBtnSize, 20, searchBg, searchFg, "Search", icon("search"))
+	}, func(gtx C) D {
 		return topRoundButton(gtx, th, &l.moreBtn, "More", shellMoreIcon)
 	})
 
 	title = "Tabs"
-	s := a.st.Session(a.session)
-	switch {
-	case l.feed:
+	if l.feed {
 		title = "Agents"
-		n := countNeedsYou(a.triageItems())
-		subText := "No live requests"
-		if n == 1 {
-			subText = "1 needs you"
-		} else if n > 1 {
-			subText = fmt.Sprintf("%d need you", n)
-		}
-		sub = func(gtx C) D {
-			var kids []layout.FlexChild
-			if s != nil {
-				kids = append(kids,
-					layout.Rigid(func(gtx C) D { return a.sessionChip(gtx, s.Name) }),
-					layout.Rigid(layout.Spacer{Width: 8}.Layout),
-				)
-			}
-			kids = append(kids, layout.Rigid(func(gtx C) D {
-				return label(gtx, th, th.UIFont, 14, th.Muted, 1, subText)
-			}))
-			return midFlex(gtx, kids...)
-		}
-	case l.usage:
-		title = "Usage"
-	default:
-		title = "Tabs"
-		waiting := a.requestCount(a.session, "")
-		if s != nil || waiting > 0 {
-			sub = func(gtx C) D {
-				var kids []layout.FlexChild
-				if s != nil {
-					kids = append(kids, layout.Rigid(func(gtx C) D { return a.sessionChip(gtx, s.Name) }))
-				}
-				if waiting > 0 {
-					if len(kids) > 0 {
-						kids = append(kids, layout.Rigid(layout.Spacer{Width: 8}.Layout))
-					}
-					kids = append(kids, layout.Rigid(func(gtx C) D {
-						return l.waitingBtn.Layout(gtx, func(gtx C) D {
-							semantic.LabelOp(fmt.Sprintf("%d waiting", waiting)).Add(gtx.Ops)
-							pointer.CursorPointer.Add(gtx.Ops)
-							gtx.Constraints.Min = image.Pt(gtx.Dp(minTap), gtx.Dp(minTap))
-							return midFlex(gtx,
-								layout.Rigid(func(gtx C) D { return shellBadge(gtx, th, waiting, false) }),
-								layout.Rigid(layout.Spacer{Width: 6}.Layout),
-								layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 14, th.Muted, 1, "waiting") }),
-							)
-						})
-					}))
-				}
-				return midFlex(gtx, kids...)
-			}
-		}
+	}
+	if s := a.st.Session(a.session); s != nil {
+		sub = func(gtx C) D { return a.sessionChip(gtx, s.Name) }
 	}
 	return title, sub, trail
+}
+
+// connecting is a list's body before its machine first answers.
+func connecting(gtx C, th *theme.Theme, name string) D {
+	return layout.Inset{Left: 14, Right: 14, Bottom: 90}.Layout(gtx, func(gtx C) D {
+		return layout.Center.Layout(gtx, func(gtx C) D {
+			gtx.Constraints.Min = image.Point{}
+			return midFlex(gtx,
+				layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Surface)) }),
+				layout.Rigid(layout.Spacer{Width: 10}.Layout),
+				layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, "Connecting to "+name+"…") }),
+			)
+		})
+	})
 }
 
 // tabsBody draws the Tabs screen's machine sections, foldable groups and flat
@@ -491,29 +485,21 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 			gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-headPad, 0)
 			gtx.Constraints.Min.Y = min(gtx.Constraints.Min.Y, gtx.Constraints.Max.Y)
 		}
-		if shown != nil && !shown.online && shown.offline == "" {
-			d := layout.Center.Layout(gtx, func(gtx C) D {
-				gtx.Constraints.Min = image.Point{}
-				return midFlex(gtx,
-					layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Surface)) }),
-					layout.Rigid(layout.Spacer{Width: 10}.Layout),
-					layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, "Connecting to "+shown.m.Name+"…") }),
-				)
-			})
-			return d, 0
-		}
-		msg := "No tabs are open."
 		if len(a.newLinks()) > 0 {
-			msg = "No tabs are open. Use the box below to start one."
+			shown = nil // another machine can start one, and the dock leaves its button to this body
+		}
+		if shown != nil && !shown.online && shown.offline == "" {
+			return connecting(gtx, th, shown.m.Name), 0
 		}
 		switch {
-		case shown == nil:
-			msg = ""
-		case !shown.online:
+		case shown == nil && len(a.newLinks()) == 0:
+			return D{Size: gtx.Constraints.Max}, 0
+		case shown != nil && !shown.online:
 			// why: the offline bar above says why; a blank body read as a broken app
-			msg = shown.m.Name + " is offline. Tabs show here once it connects."
+			return emptyState(gtx, th, "wifi-off", shown.m.Name+" is offline", "Tabs show here once it connects.", nil, ""), 0
 		}
-		return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) }), 0
+		msg, action := a.startHint("open a tab in pitwall", "Start an agent")
+		return emptyState(gtx, th, "layers", "No tabs open", msg, &l.newTab, action), 0
 	}
 
 	var rows []layout.Widget
@@ -594,7 +580,6 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 				l.unfoldedWorkers = map[string]bool{}
 			}
 			l.unfoldedWorkers[root.ID] = !l.unfoldedWorkers[root.ID]
-			l.lastMachine = m.ID
 		}
 		rows = append(rows, func(gtx C) D { return a.tabsWorkspaceRow(gtx, m, root, depth, toggleKids, workersTap) })
 		if query != "" || l.unfoldedWorkers[root.ID] {
@@ -608,7 +593,7 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	machines := a.fleet.MachinesOf(a.session)
 	firstSec := true
 	matchedAny := false
-	for mi, m := range machines {
+	for _, m := range machines {
 		if s == nil {
 			break
 		}
@@ -630,7 +615,6 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 						l.folded = map[string]bool{}
 					}
 					l.folded[p.ID] = !l.folded[p.ID]
-					l.lastMachine = m.ID
 				}
 				var groupTabs []model.Workspace
 				var groupRows []layout.Widget
@@ -663,20 +647,11 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		if len(secRows) == 0 {
 			continue
 		}
-		mc, idx, first := m, mi, firstSec
+		name, first := m.Name, firstSec
 		firstSec = false
 		rows = append(rows, func(gtx C) D {
-			btn := l.btn("m:" + mc.ID)
-			if btn.Clicked(gtx) {
-				l.lastMachine = mc.ID
-			}
-			dot := hostSectionDot(th, idx, ln)
 			lat, latCol := machineLatencyText(th, ln)
-			return btn.Layout(gtx, func(gtx C) D {
-				d := shellSection(gtx, th, dot, mc.Name, lat, latCol, first)
-				d.Size.Y = max(d.Size.Y, gtx.Dp(minTap)) // a tap picks the machine new tabs start on
-				return d
-			})
+			return shellSection(gtx, th, color.NRGBA{}, name, lat, latCol, first)
 		})
 		rows = append(rows, secRows...)
 	}
@@ -701,17 +676,6 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	})
 }
 
-func hostSectionDot(th *theme.Theme, idx int, l *link) color.NRGBA {
-	if l == nil || (!l.online && l.offline == "") {
-		return th.Muted
-	}
-	if !l.online {
-		return th.Red
-	}
-	palette := []color.NRGBA{th.Blue, th.Purple, th.Green, th.Yellow}
-	return palette[idx%len(palette)]
-}
-
 func machineLatencyText(th *theme.Theme, l *link) (string, color.NRGBA) {
 	if l == nil {
 		return "", th.Muted
@@ -727,13 +691,21 @@ func machineLatencyText(th *theme.Theme, l *link) (string, color.NRGBA) {
 	return "", th.Muted
 }
 
-// tabsGroupRow draws a foldable group row: chevron, group name, and a waiting
-// or working count pill on the right.
+// tabsGroupRow draws a foldable group row: chevron, group name, and how many
+// tabs need you or work on the right.
 func (a *App) tabsGroupRow(gtx C, m phone.Machine, p model.Project, tabs []model.Workspace) D {
 	th, l := a.th, &a.list
 	c := l.btn("g:" + p.ID)
 	folded := l.folded[p.ID]
-	bg, fg, count := a.countPillStyle(m, tabs, folded)
+	count, fg := "", th.Muted
+	switch waiting, active := a.countTabs(m, tabs); {
+	case waiting > 0:
+		count, fg = triageCountLabel(waiting), th.Readable(th.Yellow, th.Surface)
+	case active > 0:
+		count, fg = fmt.Sprintf("%d working", active), th.Readable(th.Blue, th.Surface)
+	case folded:
+		count = strconv.Itoa(len(tabs))
+	}
 	return c.Layout(gtx, func(gtx C) D {
 		semantic.LabelOp(p.Name).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -746,17 +718,17 @@ func (a *App) tabsGroupRow(gtx C, m phone.Machine, p model.Project, tabs []model
 					if folded {
 						ic = "chevron-right"
 					}
-					return sidebar.Icon(gtx, ic, gtx.Dp(18), th.Fg)
+					return sidebar.Icon(gtx, ic, gtx.Dp(17), th.Fg)
 				}),
-				layout.Rigid(layout.Spacer{Width: 12}.Layout),
+				layout.Rigid(layout.Spacer{Width: 8}.Layout),
 				layout.Flexed(1, func(gtx C) D {
-					return label(gtx, th, weight(th.UIFont, font.Medium), 16, th.Fg, 1, p.Name)
+					return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, th.Fg, 1, p.Name)
 				}),
 				layout.Rigid(func(gtx C) D {
 					if count == "" {
 						return D{}
 					}
-					return statePill(gtx, th, bg, fg, count)
+					return label(gtx, th, weight(th.UIFont, font.Medium), 13, fg, 1, count)
 				}),
 			)
 		})
@@ -769,10 +741,8 @@ func (a *App) tabsGroupRow(gtx C, m phone.Machine, p model.Project, tabs []model
 	})
 }
 
-// Waiting takes priority over working. Expanded groups omit idle counts.
-func (a *App) countPillStyle(m phone.Machine, tabs []model.Workspace, showTotal bool) (bg, fg color.NRGBA, text string) {
-	th := a.th
-	var waiting, active int
+// countTabs is how many of tabs wait on you and how many work.
+func (a *App) countTabs(m phone.Machine, tabs []model.Workspace) (waiting, active int) {
 	for _, w := range tabs {
 		_, t, ok := a.fleet.Tab(w.ID)
 		if !ok {
@@ -785,21 +755,20 @@ func (a *App) countPillStyle(m phone.Machine, tabs []model.Workspace, showTotal 
 			active++
 		}
 	}
-	switch {
-	case waiting > 0:
-		return theme.Mix(th.Surface, th.Yellow, 0.14), th.Yellow, fmt.Sprintf("%d waiting", waiting)
-	case active > 0:
-		return theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, fmt.Sprintf("%d working", active)
-	case showTotal:
-		return th.SurfaceElevated, th.Muted, strconv.Itoa(len(tabs))
-	}
-	return
+	return waiting, active
 }
 
 // workersPill is a root row's fold toggle: a chevron and its workers'
-// count, or how many of them wait or work, in tabsGroupRow's colors.
+// count, or how many of them wait or work.
 func (a *App) workersPill(gtx C, m phone.Machine, c *widget.Clickable, kids []model.Workspace, unfolded bool) D {
-	bg, fg, text := a.countPillStyle(m, kids, true)
+	th := a.th
+	bg, fg, text := th.SurfaceElevated, th.Muted, strconv.Itoa(len(kids))
+	switch waiting, active := a.countTabs(m, kids); {
+	case waiting > 0:
+		bg, fg, text = theme.Mix(th.Surface, th.Yellow, 0.14), th.Yellow, fmt.Sprintf("%d waiting", waiting)
+	case active > 0:
+		bg, fg, text = theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, fmt.Sprintf("%d working", active)
+	}
 	icon, action := "chevron-right", "Show"
 	if unfolded {
 		icon, action = "chevron-down", "Hide"
@@ -811,12 +780,12 @@ func (a *App) workersPill(gtx C, m phone.Machine, c *widget.Clickable, kids []mo
 	if text != strconv.Itoa(len(kids)) {
 		description += ", " + text
 	}
-	return clickableIconPill(gtx, a.th, c, bg, fg, text, icon, description)
+	return clickableIconPill(gtx, th, c, bg, fg, text, icon, description)
 }
 
-// tabsWorkspaceRow draws one tab row at depth: repo icon with agent badge,
-// title over mono branch, and state pill over inline Allow/Deny, Restart, or
-// relative age. A root with kids, its workers, has a toggle that folds them.
+// tabsWorkspaceRow draws one tab row at depth: repo icon in its state ring,
+// title and age over the state in words and the branch or command, and
+// inline Allow/Deny or Restart. A root with kids, its workers, has a toggle that folds them.
 func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth int, kids []model.Workspace, workersTap bool) D {
 	th, l := a.th, &a.list
 	_, t, ok := a.fleet.Tab(w.ID)
@@ -833,17 +802,13 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 	denyTap := canAnswer && b.deny.Clicked(gtx)
 	restartTap := canRestart && b.restart.Clicked(gtx)
 	if allowTap {
-		l.lastMachine = m.ID
 		a.answerRow(sidebar.Answer{PaneID: phone.NS(m.ID, t.Pane), At: t.At, Allow: true})
 	} else if denyTap {
-		l.lastMachine = m.ID
 		a.answerRow(sidebar.Answer{PaneID: phone.NS(m.ID, t.Pane), At: t.At, Allow: false})
 	} else if restartTap {
-		l.lastMachine = m.ID
 		a.restartRow(w.ID)
 	}
 	if b.open.Clicked(gtx) && !allowTap && !denyTap && !restartTap && !workersTap {
-		l.lastMachine = m.ID
 		a.openChat(w.ID)
 	}
 
@@ -858,87 +823,103 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 	if sub == "" {
 		sub = t.Repo
 	}
-	pillText, pillBg, pillFg := tabStatePill(th, t)
+	state, stateCol := tabState(th, t)
+	sep := " · "
+	if cmd := approvalCommand(t); cmd != "" && !t.Exited && !t.Seen && t.State == string(model.StatePendingApproval) {
+		state, sep, sub = "Wants to run", " ", cmd
+	}
 	now := gtx.Now
 	if now.IsZero() {
 		now = time.Now()
 	}
 	ageText := ""
-	if !w.UpdatedAt.IsZero() && !canAnswer && !canRestart {
-		ageText = sidebar.RelTime(now, w.UpdatedAt)
+	if !w.UpdatedAt.IsZero() && !canRestart {
+		ageText = strings.TrimSuffix(sidebar.RelTime(now, w.UpdatedAt), " ago")
+	}
+
+	big := bigText(gtx)
+	lines, align := 1, layout.Middle
+	if big {
+		lines, align = 3, layout.Start
+	}
+	// why: Allow and Deny go under the command, which they would cut short
+	// beside it.
+	under := big || canAnswer
+	const gap = 12
+	var actions layout.Widget
+	switch {
+	case canAnswer:
+		actions = func(gtx C) D {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx C) D {
+					return tapPill(gtx, th, &b.allow, gap/2, theme.Mix(th.Surface, th.Green, 0.14), th.Green, "Allow")
+				}),
+				layout.Rigid(layout.Spacer{Width: gap}.Layout),
+				layout.Rigid(func(gtx C) D {
+					return tapPill(gtx, th, &b.deny, gap/2, theme.Mix(th.Surface, th.Red, 0.14), th.Red, "Deny")
+				}),
+			)
+		}
+	case canRestart:
+		actions = func(gtx C) D {
+			return tapPill(gtx, th, &b.restart, gap/2, theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, "Restart")
+		}
+	}
+	titleLine := func(gtx C) D {
+		line := []layout.FlexChild{layout.Flexed(1, func(gtx C) D {
+			return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, lines, title)
+		})}
+		if len(kids) > 0 {
+			line = append(line,
+				layout.Rigid(layout.Spacer{Width: 6}.Layout),
+				layout.Rigid(func(gtx C) D { return a.workersPill(gtx, m, &b.workers, kids, l.unfoldedWorkers[w.ID]) }),
+			)
+		}
+		if ageText != "" {
+			line = append(line,
+				layout.Rigid(layout.Spacer{Width: 8}.Layout),
+				layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, ageText) }),
+			)
+		}
+		return layout.Flex{Alignment: align}.Layout(gtx, line...)
 	}
 
 	left := unit.Dp(20 + 12*depth)
+	if big {
+		left = 20
+	}
 	return b.open.Layout(gtx, func(gtx C) D {
 		semantic.LabelOp(title).Add(gtx.Ops)
 		pointer.CursorPointer.Add(gtx.Ops)
 		mRec := op.Record(gtx.Ops)
 		d := layout.Inset{Left: left, Right: 20, Top: 10, Bottom: 10}.Layout(gtx, func(gtx C) D {
-			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(38))
-			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) }),
+			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(44))
+			row := []layout.FlexChild{
+				layout.Rigid(func(gtx C) D {
+					return stateRing(gtx, th, t, online, a.spinFrom, func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) })
+				}),
 				layout.Rigid(layout.Spacer{Width: 12}.Layout),
 				layout.Flexed(1, func(gtx C) D {
-					drawTitle := func(gtx C) D {
-						return label(gtx, th, weight(th.UIFont, font.Medium), 16, th.Fg, 1, title)
+					col := []layout.FlexChild{
+						layout.Rigid(titleLine),
+						layout.Rigid(layout.Spacer{Height: 2}.Layout),
+						layout.Rigid(func(gtx C) D { return stateLine(gtx, th, state, stateCol, sep, sub) }),
 					}
-					titleLine := drawTitle
-					if len(kids) > 0 {
-						titleLine = func(gtx C) D {
-							return midFlex(gtx,
-								layout.Flexed(1, drawTitle),
-								layout.Rigid(layout.Spacer{Width: 6}.Layout),
-								layout.Rigid(func(gtx C) D { return a.workersPill(gtx, m, &b.workers, kids, l.unfoldedWorkers[w.ID]) }),
-							)
-						}
-					}
-					lines := []layout.FlexChild{layout.Rigid(titleLine)}
-					if sub != "" {
-						lines = append(lines,
-							layout.Rigid(layout.Spacer{Height: 3}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return label(gtx, th, th.MonoFont, 12.5, th.Muted, 1, sub)
-							}),
-						)
-					}
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
-				}),
-				layout.Rigid(layout.Spacer{Width: 10}.Layout),
-				layout.Rigid(func(gtx C) D {
-					// An inline action stands in for the state pill, which it
-					// would crowd: its tap area spans the row's height.
-					const gap = 12
-					switch {
-					case canAnswer:
-						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx C) D {
-								return tapPill(gtx, th, &b.allow, gap/2, theme.Mix(th.Surface, th.Green, 0.14), th.Green, "Allow")
-							}),
-							layout.Rigid(layout.Spacer{Width: gap}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return tapPill(gtx, th, &b.deny, gap/2, theme.Mix(th.Surface, th.Red, 0.14), th.Red, "Deny")
-							}),
-						)
-					case canRestart:
-						return tapPill(gtx, th, &b.restart, gap/2, theme.Mix(th.Surface, th.Blue, 0.14), th.Blue, "Restart")
-					}
-					var rightKids []layout.FlexChild
-					if pillText != "" {
-						rightKids = append(rightKids, layout.Rigid(func(gtx C) D {
-							return statePill(gtx, th, pillBg, pillFg, pillText)
+					if under && actions != nil {
+						col = append(col, layout.Rigid(func(gtx C) D {
+							return layout.Inset{Top: 12, Bottom: 4}.Layout(gtx, actions)
 						}))
 					}
-					if ageText != "" {
-						rightKids = append(rightKids,
-							layout.Rigid(layout.Spacer{Height: 5}.Layout),
-							layout.Rigid(func(gtx C) D {
-								return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, ageText)
-							}),
-						)
-					}
-					return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx, rightKids...)
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, col...)
 				}),
-			)
+			}
+			if !under && actions != nil {
+				row = append(row, layout.Rigid(layout.Spacer{Width: 10}.Layout), layout.Rigid(actions))
+			}
+			if under {
+				return layout.Flex{Alignment: layout.Start}.Layout(gtx, row...)
+			}
+			return midFlex(gtx, row...)
 		})
 		call := mRec.Stop()
 		if b.open.Pressed() && !b.allow.Pressed() && !b.deny.Pressed() && !b.restart.Pressed() && !b.workers.Pressed() {
@@ -949,45 +930,68 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 	})
 }
 
-func tabStatePill(th *theme.Theme, t remote.Tab) (text string, bg, fg color.NRGBA) {
+// stateLine is a row's second line: its state in words, then rest in mono,
+// each on its own line at a large text size.
+func stateLine(gtx C, th *theme.Theme, state string, col color.NRGBA, sep, rest string) D {
+	word := layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, col, 1, state) })
+	mono := func(gtx C) D { return label(gtx, th, th.MonoFont, 12.5, th.Muted, 1, rest) }
+	switch {
+	case state == "":
+		return mono(gtx)
+	case rest == "":
+		return layout.Flex{}.Layout(gtx, word)
+	case bigText(gtx):
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, word, layout.Rigid(mono))
+	}
+	return layout.Flex{Alignment: layout.Baseline}.Layout(gtx, word,
+		layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 1, sep) }),
+		layout.Flexed(1, mono),
+	)
+}
+
+// approvalCommand is what t asks to run, "" when it does not say.
+func approvalCommand(t remote.Tab) string {
+	if r := approval(t); r != nil {
+		return firstLine(cmp.Or(r.Command, r.Tool))
+	}
+	return firstLine(t.Detail)
+}
+
+// tabState is t's state in words and their color, "" for a finished turn
+// the user has seen.
+func tabState(th *theme.Theme, t remote.Tab) (string, color.NRGBA) {
+	on := func(c color.NRGBA) color.NRGBA { return th.Readable(c, th.Surface) }
 	if t.Exited {
-		lbl := t.Label
-		if lbl == "" {
-			lbl = "Parked"
-		}
-		return lbl, th.SurfaceElevated, th.Muted
+		return cmp.Or(t.Label, "Parked"), th.Muted
 	}
 	if t.Seen {
-		return "", color.NRGBA{}, color.NRGBA{}
+		return "", th.Muted
 	}
 	switch model.AgentState(t.State) {
 	case model.StatePendingApproval:
-		return "Approval", theme.Mix(th.Surface, th.Yellow, 0.14), th.Yellow
+		return "Wants approval", on(th.Yellow)
 	case model.StateAwaitingInput:
-		return "Input", theme.Mix(th.Surface, th.Yellow, 0.14), th.Yellow
+		return "Asks", on(th.Yellow)
 	case model.StatePlanReady:
-		return "Plan", theme.Mix(th.Surface, th.Yellow, 0.14), th.Yellow
+		return "Plan ready", on(th.Yellow)
 	case model.StateWorking:
-		return "Working", theme.Mix(th.Surface, th.Blue, 0.14), th.Blue
+		return "Working", on(th.Blue)
 	case model.StateError:
-		return "Error", theme.Mix(th.Surface, th.Red, 0.14), th.Red
+		return "Stopped", on(th.Red)
 	case model.StateCompleted:
-		return "Done", theme.Mix(th.Surface, th.Green, 0.14), th.Green
+		return "Done", on(th.Green)
 	}
 	if phone.Busy(t) {
-		return "Working", theme.Mix(th.Surface, th.Blue, 0.14), th.Blue
+		return "Working", on(th.Blue)
 	}
-	if t.Label != "" {
-		return t.Label, th.SurfaceElevated, th.Muted
-	}
-	return "", color.NRGBA{}, color.NRGBA{}
+	return t.Label, th.Muted
 }
 
-// tabRepoTile draws the 32dp rounded repo icon (decoded favicon or letter tile
+// tabRepoTile draws the 28dp rounded repo icon (decoded favicon or letter tile
 // via the sidebar's shared helper) with a small agent badge at the bottom-right corner.
 func (a *App) tabRepoTile(gtx C, m phone.Machine, w model.Workspace, t remote.Tab) D {
 	th := a.th
-	size := gtx.Dp(32)
+	size := gtx.Dp(28)
 	dir := w.RepoRoot
 	if dir == "" {
 		dir = tabIconDir(m.ID, t)
@@ -1000,11 +1004,10 @@ func (a *App) tabRepoTile(gtx C, m phone.Machine, w model.Workspace, t remote.Ta
 
 	prov := model.Provider(t.Agent)
 	if model.IsAgent(prov) && prov != model.ProviderTerminal {
-		bs := gtx.Dp(14)
-		bx, by := size-bs+gtx.Dp(3), size-bs+gtx.Dp(3)
-		paint.FillShape(gtx.Ops, th.Surface, clip.Ellipse(image.Rect(bx-1, by-1, bx+bs+1, by+bs+1)).Op(gtx.Ops))
-		paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.Ellipse(image.Rect(bx, by, bx+bs, by+bs)).Op(gtx.Ops))
-		ms := gtx.Dp(10)
+		bs := gtx.Dp(17)
+		bx, by := size-bs+gtx.Dp(8), size-bs+gtx.Dp(8) // 2dp past the 40dp ring
+		paint.FillShape(gtx.Ops, th.Surface, clip.Ellipse(image.Rect(bx, by, bx+bs, by+bs)).Op(gtx.Ops))
+		ms := gtx.Dp(11)
 		o := op.Offset(image.Pt(bx+(bs-ms)/2, by+(bs-ms)/2)).Push(gtx.Ops)
 		sidebar.AgentMark(gtx, prov, ms, th.Fg)
 		o.Pop()
@@ -1115,8 +1118,8 @@ func icon(name string) func(gtx C, col color.NRGBA, size int) {
 	return func(gtx C, col color.NRGBA, size int) { sidebar.Icon(gtx, name, size, col) }
 }
 
-// sessionChip names the session shown as a SurfaceSecondary pill under the
-// large title, with a chevron when more than one session or machine exists.
+// sessionChip names the session shown as a SurfaceSecondary pill beside the
+// title, with a chevron when more than one session or machine exists.
 func (a *App) sessionChip(gtx C, name string) D {
 	th := a.th
 	others := 0
@@ -1128,31 +1131,38 @@ func (a *App) sessionChip(gtx C, name string) D {
 	canOpen := len(a.st.Sessions) > 1 || a.many()
 	draw := func(gtx C) D {
 		gtx.Constraints.Min = image.Point{}
-		pillH := gtx.Dp(28)
-		hitH := max(pillH, gtx.Dp(minTap))
+		// The name goes last, so a long one is cut before the chevron is.
+		mt := op.Record(gtx.Ops)
+		tail := midFlex(gtx,
+			layout.Rigid(func(gtx C) D {
+				if !canOpen {
+					return D{}
+				}
+				return layout.Inset{Left: 4}.Layout(gtx, func(gtx C) D {
+					return sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted)
+				})
+			}),
+			layout.Rigid(func(gtx C) D {
+				if others == 0 {
+					return D{}
+				}
+				return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return shellBadge(gtx, th, others) })
+			}),
+		)
+		tailCall := mt.Stop()
 		m := op.Record(gtx.Ops)
-		d := layout.Inset{Left: 12, Right: 10}.Layout(gtx, func(gtx C) D {
+		d := layout.Inset{Left: 11, Right: 11}.Layout(gtx, func(gtx C) D {
 			return midFlex(gtx,
 				layout.Rigid(func(gtx C) D {
+					gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-tail.Size.X)
 					return label(gtx, th, weight(th.UIFont, font.Medium), 13, th.Fg, 1, name)
 				}),
-				layout.Rigid(func(gtx C) D {
-					if !canOpen {
-						return D{}
-					}
-					return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
-						return sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted)
-					})
-				}),
-				layout.Rigid(func(gtx C) D {
-					if others == 0 {
-						return D{}
-					}
-					return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D { return shellBadge(gtx, th, others, true) })
-				}),
+				layout.Rigid(func(gtx C) D { tailCall.Add(gtx.Ops); return tail }),
 			)
 		})
 		call := m.Stop()
+		pillH := max(gtx.Dp(30), d.Size.Y+gtx.Dp(12))
+		hitH := max(pillH, gtx.Dp(minTap))
 		pillSize := image.Pt(d.Size.X, pillH)
 		size := image.Pt(pillSize.X, hitH)
 		pillY := (hitH - pillH) / 2
@@ -1179,7 +1189,7 @@ func (a *App) sessionChip(gtx C, name string) D {
 // badge is a count of tabs that wait on you: white on red, as a phone's
 // app badges are.
 func badge(gtx C, th *theme.Theme, n int) D {
-	return shellBadge(gtx, th, n, true)
+	return shellBadge(gtx, th, n)
 }
 
 // bar is the top bar: lead (a Back button, or nil), the middle, and the
@@ -1338,9 +1348,9 @@ func rigids(ws []layout.Widget) []layout.FlexChild {
 	return out
 }
 
-// menuPanel draws a menu over a scrim, under the top round buttons at the left
-// (start) or the right, with rows; a tap on the scrim closes it.
-func (a *App) menuPanel(gtx C, start bool, rows []layout.Widget) {
+// menuPanel draws a menu over a scrim, under the top round buttons at the right,
+// with rows; a tap on the scrim closes it.
+func (a *App) menuPanel(gtx C, rows []layout.Widget) {
 	th, l := a.th, &a.list
 	if l.scrim.Clicked(gtx) {
 		l.menu = ""
@@ -1360,11 +1370,7 @@ func (a *App) menuPanel(gtx C, start bool, rows []layout.Widget) {
 	})
 	call := m.Stop()
 	anchor := image.Rect(gtx.Dp(14), 0, full.X-gtx.Dp(14), gtx.Dp(54))
-	side := kit.BelowEnd
-	if start {
-		side = kit.BelowStart
-	}
-	at := kit.Place(anchor, d.Size, image.Rectangle{Max: full}, side, gtx.Dp(4), gtx.Dp(12))
+	at := kit.Place(anchor, d.Size, image.Rectangle{Max: full}, kit.BelowEnd, gtx.Dp(4), gtx.Dp(12))
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	rect := image.Rectangle{Max: d.Size}
 	kit.Surface(gtx, rect, gtx.Dp(16), kit.Floating, th.BorderStrong, th.SurfaceElevated)
@@ -1466,55 +1472,57 @@ func (a *App) moreMenu(gtx C) {
 			)
 		})
 	})
-	a.menuPanel(gtx, false, rows)
+	a.menuPanel(gtx, rows)
 }
 
-// sessionMenu lists each machine's sessions under its name, each with
-// its tabs and what waits there, and Add machine; a pick shows it.
+// sessionMenu is the sheet that lists each machine's sessions under its
+// name, each with its tabs and what waits there, and Add machine; a pick
+// shows it.
 func (a *App) sessionMenu(gtx C) {
 	th, l := a.th, &a.list
-	if l.add.Clicked(gtx) {
-		a.adding, l.menu = true, ""
+	on := l.menu == "sessions"
+	if !l.sheet.up(on) {
 		return
+	}
+	if l.add.Clicked(gtx) && on {
+		a.adding, l.menu, on = true, "", false
 	}
 	var rows []layout.Widget
 	if a.fleet != nil {
-		for _, m := range a.fleet.Machines {
+		for i, m := range a.fleet.Machines {
 			ln := a.links[m.ID]
-			head := "Sessions on " + m.Name
+			head := m.Name
 			if ln != nil && !ln.online && ln.offline != "" {
 				head += ", offline"
 			}
-			rows = append(rows, shellMenuHeading(th, head))
+			rows = append(rows, func(gtx C) D {
+				return layout.Inset{Left: 22, Right: 22, Top: map[bool]unit.Dp{false: 14}[i == 0], Bottom: 4}.Layout(gtx, func(gtx C) D {
+					return label(gtx, th, weight(th.UIFont, font.Medium), 13, th.Muted, 1, head)
+				})
+			})
 			for _, s := range a.st.Sessions {
 				if !a.on(s.ID, m.ID) {
 					continue
 				}
 				c := l.btn("s:" + m.ID + "/" + s.ID)
-				if c.Clicked(gtx) {
-					a.session, a.picked, l.menu = s.ID, true, ""
-					return
+				if c.Clicked(gtx) && on {
+					a.session, a.picked, l.menu, on = s.ID, true, "", false
 				}
 				rows = append(rows, a.sessionRow(c, s, m.ID))
 			}
 		}
 	}
 	rows = append(rows, func(gtx C) D {
-		return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx C) D { return divider(gtx, th.Border) })
+		return layout.Inset{Left: 22, Right: 22, Top: 8, Bottom: 8}.Layout(gtx, func(gtx C) D { return divider(gtx, th.Border) })
 	}, func(gtx C) D {
-		return shellMenuRow(gtx, th, &l.add, false, func(gtx C) D {
-			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "plus", gtx.Dp(16), th.Primary) })
-				}),
-				layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Primary, 1, "Add machine") }),
-			)
-		})
+		return sheetRow(gtx, th, &l.add, false, "Add machine", "", func(gtx C) D { return glyph(gtx, "plus", 20, th.Primary) })
 	})
-	a.menuPanel(gtx, true, rows)
+	if open := l.sheet.layout(gtx, th, on, &l.sheetList, sheetTitle(th, "Sessions", ""), rows); open != on {
+		l.menu = map[bool]string{true: "sessions"}[open]
+	}
 }
 
-// sessionRow is a session in the menu under machine: its name over its
+// sessionRow is a session in the sheet under machine: its name over its
 // tabs there and what waits there, with a check on the one shown and a
 // count on the others. A session on several machines is under each.
 func (a *App) sessionRow(c *widget.Clickable, s model.Session, machine string) layout.Widget {
@@ -1527,31 +1535,12 @@ func (a *App) sessionRow(c *widget.Clickable, s model.Session, machine string) l
 	}
 	waits := a.requestCount(s.ID, machine)
 	sub := strconv.Itoa(tabs) + map[bool]string{true: " tab", false: " tabs"}[tabs == 1]
+	var trail layout.Widget
 	if waits > 0 {
 		sub += " · " + strconv.Itoa(waits) + " waiting"
+		trail = func(gtx C) D { return shellBadge(gtx, th, waits) }
 	}
-	cur, name := s.ID == a.session, s.Name
-	return func(gtx C) D {
-		return shellMenuRow(gtx, th, c, cur, func(gtx C) D {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx C) D {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 1, name) }),
-						layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 12.5, th.Muted, 1, sub) }),
-					)
-				}),
-				layout.Rigid(func(gtx C) D {
-					switch {
-					case cur:
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "check", gtx.Dp(16), th.Primary) })
-					case waits > 0:
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return shellBadge(gtx, th, waits, true) })
-					}
-					return D{}
-				}),
-			)
-		})
-	}
+	return func(gtx C) D { return sheetRow(gtx, th, c, s.ID == a.session, s.Name, sub, trail) }
 }
 
 // menuRow is a zoomed menu's touch-tall row (used by newtab.go).

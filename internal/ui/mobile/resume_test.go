@@ -28,7 +28,6 @@ func TestResumeGrace(t *testing.T) {
 	now := time.Now()
 	a := proposalTabsApp(Theme(), now)
 	a.w, a.ui = new(app.Window), make(chan func(), 16)
-	a.list.lastMachine = "b"
 	a.networkChanged(true, true)
 	a.networkChanged(false, false)
 	now = now.Add(10 * time.Minute)

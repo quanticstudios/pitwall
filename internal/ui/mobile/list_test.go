@@ -307,15 +307,15 @@ func TestBottomNavNothingDrawnOrHitUnderBar(t *testing.T) {
 	}
 }
 
-// TestSeenRowPill: a finished turn the user has looked at has no pill.
-func TestSeenRowPill(t *testing.T) {
+// TestSeenRowState: a finished turn the user has looked at has no state word.
+func TestSeenRowState(t *testing.T) {
 	for _, state := range []string{"completed", "pr-open"} {
 		tab := remote.Tab{Item: remote.Item{State: state, Label: "Done"}}
-		if text, _, _ := tabStatePill(theme.Dark(), tab); text == "" {
-			t.Errorf("%s: a new turn has no pill", state)
+		if text, _ := tabState(theme.Dark(), tab); text == "" {
+			t.Errorf("%s: a new turn has no state", state)
 		}
 		tab.Seen = true
-		if text, _, _ := tabStatePill(theme.Dark(), tab); text != "" {
+		if text, _ := tabState(theme.Dark(), tab); text != "" {
 			t.Errorf("%s: a seen turn still says %q", state, text)
 		}
 	}

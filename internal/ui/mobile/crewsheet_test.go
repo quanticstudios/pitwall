@@ -659,9 +659,6 @@ func TestCrewPhoneSizingAxisAndHitTargets(t *testing.T) {
 	if sz := measure(func(gtx C) D { return crewActionButton(gtx, th, &b, "Open chat", crewBtnPlain, false) }); sz.Y < 44 {
 		t.Errorf("crewActionButton height = %ddp, want >= 44dp", sz.Y)
 	}
-	if sz := measure(func(gtx C) D { return crewIconButton(gtx, th, &b, "x", 18, th.Muted) }); sz.X < 44 || sz.Y < 44 {
-		t.Errorf("crewIconButton size = %v, want >= 44x44dp", sz)
-	}
 	if sz := measure(func(gtx C) D { return crewTextField(gtx, th, &ed, &edBox, "Or type a reply…") }); sz.Y < 44 {
 		t.Errorf("crewTextField height = %ddp, want >= 44dp", sz.Y)
 	}

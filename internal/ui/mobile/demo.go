@@ -331,7 +331,7 @@ func ChatShotAt(th *theme.Theme, state, path string, scale, width float32) error
 	var ops op.Ops
 	for i := range 3 {
 		ops.Reset()
-		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: env.Now,
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: env.Now.Add(time.Duration(i) * time.Second), // an open sheet has arrived
 			Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
 			Constraints: layout.Exact(size)}
 		if i == 0 && focus {

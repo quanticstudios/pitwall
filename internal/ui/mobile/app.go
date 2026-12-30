@@ -7,6 +7,7 @@ package mobile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"runtime"
 	"slices"
@@ -56,12 +57,14 @@ func Theme() *theme.Theme {
 // App is the app's state; Run owns it, on the window's goroutine. Other
 // goroutines hand it work through post.
 type App struct {
-	w       *app.Window
-	th      *theme.Theme
-	dir     string
-	ui      chan func()
-	closed  chan struct{}
-	updates phoneUpdates
+	spinFrom time.Time // the working rings turn for a while from then
+	spinOn   string    // the screen they turn on
+	w        *app.Window
+	th       *theme.Theme
+	dir      string
+	ui       chan func()
+	closed   chan struct{}
+	updates  phoneUpdates
 
 	fleet        *phone.Fleet // nil while no machine is paired
 	links        map[string]*link
@@ -71,6 +74,11 @@ type App struct {
 	keyboardOpen bool      // soft keyboard is up (from FrameEvent.Insets.Bottom)
 	toast        string    // a short note over every screen, such as a link copied
 	toastUntil   time.Time // when the toast goes
+	toastMove    toastMotion
+	// dockH is how much of the window's bottom, in pixels, this frame's
+	// screen covers with docked controls, for the toast to clear. A chat
+	// sets its own.
+	dockH int
 
 	st      model.State
 	session string // the State session the list shows
@@ -86,12 +94,13 @@ type App struct {
 	list  listView
 	dock  phoneDock // the list's Needs you section
 	mach  machinesView
-	form  newForm // the New tab screen, while form.on
+	form  newForm // the New tab sheet over the list, while form.on
 	chat  *chatView
 	chatM string // the machine the open chat's tab is on
 	// inserts keeps the composer that requested each keyboard picture.
 	inserts map[int]*chatView
 	reader  readerView
+	nav     nav // moves between the list, a chat and what opens over it
 
 	icons map[string]*iconFetch // by machine and hash, for the rows' repo icons and agent avatars
 	faces sidebar.FaceCache     // decoded named-agent portraits and glyphs
@@ -133,6 +142,9 @@ func (a *App) setFocused(focused bool, now time.Time) {
 			}
 			l.conn.Foreground(focused)
 		}
+	}
+	if focused {
+		followSystemMotion() // at start and on each return: the setting can change in between
 	}
 	if !focused && a.focused {
 		a.leaveChat() // the screen went off or another app came up: no longer watching
@@ -597,7 +609,7 @@ func (a *App) keepDraft() {
 	if k.ed.Len() == 0 && k.attachment == nil && !k.loadingImage && k.inserts == 0 && !k.sending {
 		return
 	}
-	k.menu = ""
+	k.menu, k.sheet = "", sheet{}
 	if a.drafts == nil {
 		a.drafts = make(map[string]*chatDraft)
 	}
@@ -751,10 +763,14 @@ func (a *App) layoutFrame(gtx C) {
 	paint.Fill(gtx.Ops, a.th.Bg)
 	gtx.Metric.PxPerDp *= zoom
 	gtx.Metric.PxPerSp *= zoom
-	a.layout(gtx)
+	if on := fmt.Sprint(a.focused, a.chat == nil, a.list.tab()); on != a.spinOn {
+		a.spinOn, a.spinFrom = on, gtx.Now
+	}
+	a.navLayout(gtx)
 	a.drawToast(realDp(gtx))
 }
 
+// layout lays out the screen the state shows; navLayout moves it in.
 func (a *App) layout(gtx C) {
 	switch {
 	case a.fleet == nil || a.adding:
@@ -762,9 +778,6 @@ func (a *App) layout(gtx C) {
 		return
 	case a.machines:
 		a.machinesLayout(gtx)
-		return
-	case a.form.on:
-		a.newLayout(gtx)
 		return
 	case a.reader.v != nil:
 		a.readerLayout(gtx)
@@ -782,6 +795,7 @@ func (a *App) layout(gtx C) {
 		return
 	case a.chat == nil || a.links[a.chatM] == nil:
 		a.listLayout(gtx)
+		a.newLayout(gtx)
 		return
 	}
 	a.chatLayout(gtx)

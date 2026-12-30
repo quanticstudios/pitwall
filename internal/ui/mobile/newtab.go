@@ -5,25 +5,33 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
+	"time"
 
+	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
-// newForm is the New tab screen: on a machine of the session shown, a
-// folder, an agent, a worktree or none, and a first message. Start opens
-// the tab there and lands in its chat.
+// newForm is the New tab sheet over the list: on a machine of the session
+// shown, a folder, an agent, a worktree or none, and a first message. Start
+// opens the tab there and lands in its chat. Closing it keeps what was typed.
 type newForm struct {
 	on       bool
 	session  string   // the session's name; "" lets the machine pick
@@ -40,16 +48,54 @@ type newForm struct {
 
 	path, branch, brief          widget.Editor
 	pathBox, branchBox, briefBox widget.Clickable
-	// menu is the open dropdown: "machine", "folder", "agent" or
-	// "worktree"; "" for none.
-	menu                     string
-	picks                    map[string]*widget.Clickable
-	selects                  map[string]*widget.Clickable
-	scrim, back, start, load widget.Clickable
-	list, menuList           layout.List
-	sending                  bool
-	note                     string
-	focus                    *widget.Editor // a pick asks to type here next frame
+	// menu is the open dropdown: "machine", "folder" or "agent"; "" for none.
+	menu               string
+	picks              map[string]*widget.Clickable
+	selects            map[string]*widget.Clickable
+	scrim, start, load widget.Clickable
+	sheet              sheet
+	list, menuList     layout.List
+	sending            bool
+	note               string
+	focus              *widget.Editor // a pick asks to type here next frame
+	unfocus            bool           // the list's search must not keep the keyboard
+	last               newPicks
+	started            bool // it started its tab, so the next one begins anew
+}
+
+// newPicks are what was picked in a form that closed before it started a tab.
+type newPicks struct {
+	machine, session, dir, agent string
+	typed, worktree              bool
+}
+
+// keepPicks remembers what is picked, for the form to open with again.
+func (f *newForm) keepPicks() {
+	if !f.loaded || f.started || f.agent >= len(f.opts.Agents) {
+		return
+	}
+	f.last = newPicks{machine: f.machine, session: f.session, agent: f.opts.Agents[f.agent].ID, typed: f.typed(), worktree: f.worktree}
+	if !f.typed() {
+		f.last.dir = f.opts.Folders[f.folder].Path
+	}
+}
+
+// pickLast picks again what keepPicks remembers, as far as it is on offer.
+func (f *newForm) pickLast() {
+	p := f.last
+	if p.machine != f.machine || p.session != f.session {
+		return
+	}
+	if at := slices.IndexFunc(f.opts.Agents, func(o remote.Agent) bool { return o.ID == p.agent }); at >= 0 {
+		f.agent = at
+	}
+	at := slices.IndexFunc(f.opts.Folders, func(o remote.Folder) bool { return o.Path == p.dir })
+	if p.typed {
+		at = len(f.opts.Folders)
+	}
+	if at >= 0 {
+		f.folder, f.worktree = at, p.worktree
+	}
 }
 
 func (f *newForm) btn(m map[string]*widget.Clickable, k string) (map[string]*widget.Clickable, *widget.Clickable) {
@@ -153,22 +199,31 @@ func (a *App) openNewWith(machine, brief string) {
 		return
 	}
 	f := &a.form
-	*f = newForm{on: true}
+	if f.sending {
+		f.on = true // the same start, still on its way
+		return
+	}
+	f.keepPicks()
+	path, branch, kept := f.path.Text(), f.branch.Text(), f.brief.Text()
+	*f = newForm{on: true, gen: f.gen, sheet: f.sheet, last: f.last, unfocus: true}
+	f.path.SetText(path)
+	f.branch.SetText(branch)
+	if brief == "" {
+		brief = kept
+	}
 	if s := a.st.Session(a.session); s != nil {
 		f.session = s.Name
 	}
 	target := ls[0].m.ID
 	for _, l := range ls {
 		f.machines = append(f.machines, l.m.ID)
-		if machine != "" && l.m.ID == machine {
+		if l.m.ID == machine || machine == "" && l.m.ID == f.last.machine && f.session == f.last.session {
 			target = l.m.ID
 		}
 	}
 	f.path.SingleLine, f.branch.SingleLine = true, true
-	if brief != "" {
-		f.brief.SetText(brief)
-	}
-	f.list.Axis, f.menuList.Axis = layout.Vertical, layout.Vertical
+	setDraft(&f.brief, brief)
+	f.menuList.Axis = layout.Vertical
 	a.loadNew(target)
 }
 
@@ -183,7 +238,7 @@ func (a *App) loadNew(machine string) {
 		o, err = c.NewOptions(ctx, session)
 		return err
 	}, func(err error) {
-		if !f.on || f.gen != gen {
+		if f.gen != gen {
 			return
 		}
 		if err != nil {
@@ -191,6 +246,7 @@ func (a *App) loadNew(machine string) {
 			return
 		}
 		f.setOptions(o)
+		f.pickLast()
 	})
 }
 
@@ -210,15 +266,25 @@ func (a *App) startNew() {
 		_, pane, err = c.NewTab(ctx, r)
 		return err
 	}, func(err error) {
-		if !f.on || f.gen != gen {
+		if f.gen != gen {
 			return // the tab opened anyway; the list shows it
 		}
 		f.sending = false
 		if err != nil {
 			f.note = sentence(err.Error())
+			if !f.on {
+				a.showToast(time.Now(), "The agent did not start. "+f.note)
+			}
 			return
 		}
-		a.form = newForm{}
+		closed := !f.on
+		*f = newForm{gen: f.gen, sheet: f.sheet, session: f.session, machines: f.machines, machine: f.machine, opts: f.opts, loaded: true, folder: f.folder, agent: f.agent, started: true}
+		// why: the chat may cover the list at once, with no more frames of the
+		// sheet; it must not be found still closing on the way back.
+		f.sheet.pos.Go(time.Now(), 0, anim.Move)
+		if closed {
+			return // the list shows it
+		}
 		if r.Session != "" {
 			a.session, a.picked = "s:"+r.Session, true
 		}
@@ -228,11 +294,20 @@ func (a *App) startNew() {
 	})
 }
 
-// newLayout draws the New form, and its open dropdown over it.
+// newLayout draws the New tab sheet over the list, and its open dropdown
+// over it.
 func (a *App) newLayout(gtx C) {
 	f, th := &a.form, a.th
-	leave := f.back.Clicked(gtx)
-	for {
+	if !f.sheet.up(f.on) {
+		return
+	}
+	if f.unfocus {
+		f.unfocus = false
+		gtx.Execute(key.FocusCmd{})
+		gtx.Execute(key.SoftKeyboardCmd{})
+	}
+	was := f.on
+	for f.on {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameBack}, key.Filter{Name: key.NameEscape})
 		if !ok {
 			break
@@ -241,14 +316,9 @@ func (a *App) newLayout(gtx C) {
 			if f.menu != "" {
 				f.menu = ""
 			} else {
-				leave = true
+				f.on = false
 			}
 		}
-	}
-	if leave {
-		gtx.Execute(key.FocusCmd{})
-		a.form = newForm{}
-		return
 	}
 	if f.load.Clicked(gtx) {
 		a.loadNew(f.machine)
@@ -273,108 +343,126 @@ func (a *App) newLayout(gtx C) {
 			break
 		}
 	}
-	if f.start.Clicked(gtx) && f.loaded && !f.sending {
+	if f.start.Clicked(gtx) && f.on && f.loaded && !f.sending {
 		a.startNew()
 	}
 	for _, ed := range []*widget.Editor{&f.path, &f.branch, &f.brief} {
 		ed.ReadOnly = f.sending
+	}
+	for _, k := range []string{"machine", "folder", "agent"} {
+		if f.sel(k).Clicked(gtx) && f.on && !f.sending {
+			f.menu = k
+		}
+	}
+	if f.sel("worktree").Clicked(gtx) && f.on && !f.sending {
+		f.note = ""
+		if f.worktree = !f.worktree; f.worktree {
+			f.focus = &f.branch
+		}
 	}
 	if f.focus != nil {
 		gtx.Execute(key.FocusCmd{Tag: f.focus})
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 		f.focus = nil
 	}
-	for _, k := range []string{"machine", "folder", "agent", "worktree"} {
-		if f.sel(k).Clicked(gtx) && !f.sending {
-			f.menu = k
-		}
+	where := "On " + a.machineName(f.machine)
+	if f.loaded && !f.typed() {
+		where = "In " + f.opts.Folders[f.folder].Name + ", on " + a.machineName(f.machine)
 	}
-	fillMax(gtx, th.Sidebar)
-	ws := a.newFields()
-	layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx C) D {
-			return a.bar(gtx, func(gtx C) D { return iconButton(gtx, th, &f.back, icon("chevron-left")) }, func(gtx C) D {
-				return label(gtx, th, weight(th.UIFont, 600), th.Sp(theme.Large), th.Fg, 1, "New tab")
-			}, nil)
-		}),
-		layout.Flexed(1, func(gtx C) D {
-			return layout.Inset{Left: pad, Right: pad, Top: 12, Bottom: pad}.Layout(gtx, func(gtx C) D {
-				return f.list.Layout(gtx, len(ws), func(gtx C, i int) D {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return ws[i](gtx)
-				})
-			})
-		}),
-	)
+	f.on = f.sheet.layout(realDp(gtx), th, f.on, &f.list, sheetTitle(th, "Start an agent", where), a.newFields())
+	if was && !f.on {
+		f.menu = ""
+		gtx.Execute(key.FocusCmd{})
+		gtx.Execute(key.SoftKeyboardCmd{Show: false})
+	}
 	if f.menu != "" {
 		a.newMenu(gtx)
 	}
 }
 
-// newFields are the form's rows, top to bottom.
+// newFields are the sheet's rows, top to bottom, in real dp.
 func (a *App) newFields() []layout.Widget {
 	f, th := &a.form, a.th
-	head := func(s string) layout.Widget {
-		return func(gtx C) D {
-			return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx C) D { return small(gtx, th, th.Muted, s) })
-		}
-	}
 	var ws []layout.Widget
+	add := func(top unit.Dp, w layout.Widget) {
+		ws = append(ws, func(gtx C) D {
+			return layout.Inset{Left: sheetPad, Right: sheetPad, Top: top}.Layout(gtx, func(gtx C) D {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return w(gtx)
+			})
+		})
+	}
+	if !f.shell() {
+		add(4, func(gtx C) D {
+			gtx.Constraints.Min.Y = gtx.Dp(112 - 26) // the field pads it by 26
+			return sheetField(gtx, th, &f.brief, &f.briefBox, "What should the agent do?", th.UIFont)
+		})
+	}
+	var chips []layout.Widget
+	if f.loaded {
+		agent, id := "No agent", ""
+		if f.agent < len(f.opts.Agents) {
+			agent, id = f.opts.Agents[f.agent].Name, f.opts.Agents[f.agent].ID
+		}
+		chips = append(chips, a.newChip("agent", "Agent", agent, func(gtx C) D {
+			if p := model.Provider(id); slices.Contains(model.Agents, p) {
+				return sidebar.AgentMark(gtx, p, gtx.Dp(16), th.Fg)
+			}
+			return glyph(gtx, "terminal", 17, th.Muted)
+		}))
+		folder := "Type a path"
+		if !f.typed() {
+			folder = f.opts.Folders[f.folder].Name
+		}
+		chips = append(chips, a.newChip("folder", "Folder", folder, func(gtx C) D { return glyph(gtx, "folder", 17, th.Muted) }))
+	}
 	if len(f.machines) > 1 {
-		ws = append(ws, head("Machine"), a.selectRow("machine", a.machineName(f.machine), "", ""), gap(12))
+		chips = append(chips, a.newChip("machine", "Machine", a.machineName(f.machine), func(gtx C) D { return glyph(gtx, "server", 17, th.Muted) }))
+	}
+	if f.loaded && f.canWorktree() {
+		chips = append(chips, a.newChip("worktree", "", "New worktree", func(gtx C) D { return glyph(gtx, "git-branch", 17, th.Muted) }))
+	}
+	if len(chips) > 0 {
+		add(12, func(gtx C) D { return wrap(gtx, 8, chips) })
 	}
 	switch {
 	case f.loadErr != "":
-		return append(ws, func(gtx C) D { return small(gtx, th, th.Readable(th.Red, th.Sidebar), f.loadErr) }, gap(10),
-			func(gtx C) D { return kit.WideButton(gtx, th, &f.load, kit.Secondary, kit.Large, "Try again") })
+		add(12, func(gtx C) D {
+			return label(gtx, th, th.UIFont, 14, th.Readable(th.Red, th.SurfaceSecondary), 0, f.loadErr)
+		})
+		add(12, func(gtx C) D {
+			return pillButton(gtx, th, &f.load, th.SurfaceElevated, th.Fg, "Try again", false, true)
+		})
+		return ws
 	case !f.loaded:
-		return append(ws, gap(theme.SpaceXS), func(gtx C) D {
+		add(14, func(gtx C) D {
 			return midFlex(gtx,
-				layout.Rigid(func(gtx C) D { return spinner(gtx, 12, th.Readable(th.Blue, th.Sidebar)) }),
-				layout.Rigid(layout.Spacer{Width: theme.SpaceS}.Layout),
-				layout.Flexed(1, func(gtx C) D { return small(gtx, th, th.Muted, "Loading folders and agents…") }),
+				layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.SurfaceSecondary)) }),
+				layout.Rigid(layout.Spacer{Width: 8}.Layout),
+				layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 14, th.Muted, 1, "Loading folders and agents…") }),
 			)
 		})
-	}
-	folder, where := "Type a path", ""
-	if !f.typed() {
-		folder, where = f.opts.Folders[f.folder].Name, f.opts.Folders[f.folder].Path
-	}
-	ws = append(ws, head("Folder"), a.selectRow("folder", folder, where, f.opts.Home))
-	if f.typed() {
-		ws = append(ws, gap(6), func(gtx C) D {
-			return field(gtx, th, &f.path, &f.pathBox, "~/project or /abs/path", th.MonoFont)
+	case f.typed():
+		add(12, func(gtx C) D {
+			return sheetField(gtx, th, &f.path, &f.pathBox, "~/project or /abs/path", th.MonoFont)
 		})
 	}
-	agent := "None"
-	if f.agent < len(f.opts.Agents) {
-		agent = f.opts.Agents[f.agent].Name
-	}
-	ws = append(ws, gap(12), head("Agent"), a.selectRow("agent", agent, "", ""))
-	if f.canWorktree() {
-		wt := "None"
-		if f.worktree {
-			wt = "New worktree"
-		}
-		ws = append(ws, gap(12), head("Worktree"), a.selectRow("worktree", wt, "", ""))
-		if f.worktree {
-			ws = append(ws, gap(6), func(gtx C) D { return field(gtx, th, &f.branch, &f.branchBox, "Branch name", th.MonoFont) })
-		}
-	}
-	if !f.shell() {
-		ws = append(ws, gap(12), head("First message (optional)"), func(gtx C) D {
-			gtx.Constraints.Min.Y = gtx.Dp(72)
-			return field(gtx, th, &f.brief, &f.briefBox, "What should the agent do?", th.UIFont)
-		})
+	if f.loaded && f.worktree && f.canWorktree() {
+		add(12, func(gtx C) D { return sheetField(gtx, th, &f.branch, &f.branchBox, "Branch name", th.MonoFont) })
 	}
 	if f.note != "" {
-		ws = append(ws, gap(10), func(gtx C) D { return small(gtx, th, th.Readable(th.Red, th.Sidebar), f.note) })
+		add(12, func(gtx C) D {
+			return label(gtx, th, th.UIFont, 14, th.Readable(th.Red, th.SurfaceSecondary), 0, f.note)
+		})
 	}
 	text := "Start"
 	if f.sending {
 		text = "Starting…"
 	}
-	return append(ws, gap(theme.SpaceL), func(gtx C) D { return kit.WideButton(gtx, th, &f.start, kit.Primary.When(!f.sending), kit.Large, text) })
+	add(14, func(gtx C) D {
+		return pillButton(gtx, th, &f.start, th.Primary, th.OnPrimary, text, false, f.loaded && !f.sending)
+	})
+	return ws
 }
 
 func (a *App) machineName(id string) string {
@@ -384,38 +472,53 @@ func (a *App) machineName(id string) string {
 	return id
 }
 
-// selectRow is a dropdown's closed face: the value picked, a muted line
-// under it when sub is set, and a chevron. A tap opens its menu. With home
-// set, sub is a folder's path, cut in the middle to fit.
-func (a *App) selectRow(k, value, sub, home string) layout.Widget {
+// newChip is a choice's closed face: lead, the value picked and a chevron,
+// which open its menu. New worktree has no menu: a tap turns it on, which
+// fills it, or off.
+func (a *App) newChip(k, what, value string, lead layout.Widget) layout.Widget {
 	th, c := a.th, a.form.sel(k)
 	return func(gtx C) D {
 		return c.Layout(gtx, func(gtx C) D {
-			fill := th.Bg
-			if c.Pressed() || a.form.menu == k {
-				fill = th.Pressed
+			desc, toggle := what+": "+value, k == "worktree"
+			if toggle {
+				desc = value
+				semantic.SelectedOp(a.form.worktree).Add(gtx.Ops)
 			}
-			return box(gtx, fill, th.BorderStrong, theme.RadiusControl, layout.Inset{Left: 10, Right: 8, Top: 8, Bottom: 8}, func(gtx C) D {
-				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(touch)-gtx.Dp(16))
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx C) D {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, th.Sp(theme.Body), th.Fg, 1, value) }),
-							layout.Rigid(func(gtx C) D {
-								if sub == "" {
-									return D{}
-								}
-								if home != "" {
-									return pathLabel(gtx, th, th.Muted, sub, home)
-								}
-								return label(gtx, th, th.MonoFont, th.Sp(theme.Caption), th.Muted, 1, sub)
-							}),
-						)
-					}),
-					layout.Rigid(func(gtx C) D {
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "chevron-down", gtx.Dp(14), th.Muted) })
-					}),
-				)
+			semantic.LabelOp(desc).Add(gtx.Ops)
+			pointer.CursorPointer.Add(gtx.Ops)
+			quiet := toggle && !a.form.worktree
+			return press(gtx, c, func(gtx C) D {
+				fill, fg := th.SurfaceElevated, th.Fg
+				if quiet {
+					fill, fg = th.SurfaceSecondary, th.Muted
+				}
+				if c.Pressed() || a.form.menu == k {
+					fill = th.Pressed
+				}
+				ring := color.NRGBA{}
+				if quiet {
+					ring = fieldLine
+				}
+				return box(gtx, fill, ring, 22, layout.Inset{Left: 14, Right: 14}, func(gtx C) D {
+					gtx.Constraints.Min = image.Pt(0, gtx.Dp(44))
+					tail := func(gtx C) D { return D{} }
+					room := gtx.Constraints.Max.X - gtx.Dp(17+8)
+					if name := map[bool]string{false: icDown, true: icCheck}[toggle]; !quiet {
+						room -= gtx.Dp(8 + 14)
+						tail = func(gtx C) D {
+							return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return glyph(gtx, name, 14, th.Muted) })
+						}
+					}
+					return midFlex(gtx,
+						layout.Rigid(lead),
+						layout.Rigid(layout.Spacer{Width: 8}.Layout),
+						layout.Rigid(func(gtx C) D {
+							gtx.Constraints.Max.X = max(room, 0)
+							return label(gtx, th, weight(th.UIFont, font.Medium), 14.5, fg, 1, value)
+						}),
+						layout.Rigid(tail),
+					)
+				})
 			})
 		})
 	}
@@ -478,19 +581,11 @@ func (a *App) newChoices() (title string, cs []choice) {
 			f.folder = n
 			f.focus = &f.path
 		}})
-	case "agent":
-		for i, ag := range f.opts.Agents {
-			cs = append(cs, choice{key: ag.ID, name: ag.Name, on: i == f.agent, pick: func() { f.agent = i }})
-		}
-		return "Agent", cs
 	}
-	return "Worktree", []choice{
-		{key: "none", name: "None", sub: "Work in the folder itself", on: !f.worktree, pick: func() { f.worktree = false }},
-		{key: "new", name: "New worktree", sub: "A new branch in .worktrees", on: f.worktree, pick: func() {
-			f.worktree = true
-			f.focus = &f.branch
-		}},
+	for i, ag := range f.opts.Agents {
+		cs = append(cs, choice{key: ag.ID, name: ag.Name, on: i == f.agent, pick: func() { f.agent = i }})
 	}
+	return "Agent", cs
 }
 
 // newMenu draws the open dropdown's menu over a scrim, in the middle of

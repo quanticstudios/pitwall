@@ -36,12 +36,12 @@ func renderChatShot(t *testing.T, th *theme.Theme, c *chatView, env chatEnv, pat
 	defer win.Release()
 	var r input.Router
 	var ops op.Ops
-	for range 3 {
+	for i := range 3 {
 		ops.Reset()
 		gtx := layout.Context{
 			Ops:         &ops,
 			Source:      r.Source(),
-			Now:         env.Now,
+			Now:         env.Now.Add(time.Duration(i) * time.Second), // an open sheet has arrived
 			Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
 			Constraints: layout.Exact(size),
 		}
@@ -132,7 +132,7 @@ func TestChatShots(t *testing.T) {
 	c, env := chatShotBase()
 	renderChatShot(t, th, c, env, filepath.Join(dir, "chat-working.png"))
 
-	// 2. Chat done (green check state button, idle composer).
+	// 2. Chat done (green check in the header, idle composer).
 	c, env = chatShotBase()
 	env.Tab.State, env.Tab.Label, env.Tab.Spinner = "completed", "Done", ""
 	c.data.Entries[4].Done = true

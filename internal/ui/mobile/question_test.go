@@ -59,7 +59,11 @@ func TestPhoneQuestion(t *testing.T) {
 			done(call(context.Background(), api))
 		}}
 	}
-	draw := func(c *chatView, env chatEnv) { ops.Reset(); c.askCard(gtx, Theme(), env) }
+	draw := func(c *chatView, env chatEnv) {
+		ops.Reset()
+		gtx.Now = gtx.Now.Add(tapGuard) // each tap comes once the buttons have settled
+		c.askCard(gtx, Theme(), env)
+	}
 
 	cv := newChat("c")
 	c := &cv
@@ -171,7 +175,11 @@ func TestPhoneQuestionSteps(t *testing.T) {
 			done(call(context.Background(), api))
 		}}
 	}
-	draw := func(c *chatView, env chatEnv) { ops.Reset(); c.askCard(gtx, Theme(), env) }
+	draw := func(c *chatView, env chatEnv) {
+		ops.Reset()
+		gtx.Now = gtx.Now.Add(tapGuard) // each tap comes once the buttons have settled
+		c.askCard(gtx, Theme(), env)
+	}
 
 	q1 := session.Question{ID: "c", Header: "Color", Prompt: "Pick color", Options: []session.PromptOption{{Label: "Red", Preview: "color: #f00"}, {Label: "Blue"}}}
 	q2 := session.Question{ID: "t", Header: "Toppings", Prompt: "Pick toppings", Multi: true, Options: []session.PromptOption{{Label: "Cheese"}, {Label: "Mushrooms"}}}

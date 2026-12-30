@@ -116,7 +116,7 @@ func TestMobileRetry(t *testing.T) {
 	a.fleet.Client("d").Server = s.URL + "/"
 	frame()
 	frame()
-	drag(r, frame, f32.Pt(100, 240), 200)
+	drag(r, frame, f32.Pt(100, 160), 200)
 	select {
 	case f := <-a.ui:
 		f()
@@ -324,7 +324,7 @@ func TestHomeListShowsAgentStatesWithoutFleetRow(t *testing.T) {
 			t.Fatalf("home list still shows the Fleet row: %q in %q", l, labels)
 		}
 	}
-	for _, want := range []string{"1 needs you", "Needs you", "Blocked", "fix-login", "CI failed: server, check", "sidebar-state", "CI failed: windows-test", "errored", "Stopped: API error"} {
+	for _, want := range []string{"Needs you", "Stopped", "fix-login", "CI failed: server, check", "sidebar-state", "CI failed: windows-test", "errored", "API error", "Reply"} {
 		if !slices.Contains(labels, want) {
 			t.Errorf("home list lacks %q: %q", want, labels)
 		}

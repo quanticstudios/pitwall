@@ -7,7 +7,9 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -23,6 +25,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/chatin"
+	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -37,6 +40,7 @@ type cardState struct {
 	allow, deny, desktop, openScreen widget.Clickable
 	reqs                             []*reqState
 	busy                             bool
+	call                             *cardCall // the newest call, so an older one's end is not this card's
 	note                             string
 	bad                              bool
 	questionBtns                     []widget.Clickable
@@ -45,24 +49,129 @@ type cardState struct {
 	submit, otherSend                widget.Clickable
 	qBack, qNext                     widget.Clickable
 	draft                            string // the box's text when the terminal question came
+	no                               denial
+}
+
+// cardCall is one call the card made, for the request id, "" for none.
+type cardCall struct{ id string }
+
+// begin marks the card busy with a call for the request id.
+func (k *cardState) begin(id string) { k.busy, k.call = true, &cardCall{id} }
+
+// ends returns what reports, when the call just begun is over, whether the
+// card still waits for it.
+func (k *cardState) ends() func() bool {
+	call := k.call
+	return func() bool {
+		if k.call != call {
+			return false
+		}
+		k.busy = false
+		return true
+	}
+}
+
+// tapGuard is how long a button that has just come under the finger takes no
+// tap: one meant for what was there must not answer an agent.
+const tapGuard = 500 * time.Millisecond
+
+func (c *chatView) guard(now time.Time) { c.steady = now.Add(tapGuard) }
+
+// hit reports a tap on b, but for one within tapGuard of a move.
+func (c *chatView) hit(gtx C, b *widget.Clickable) bool {
+	return b.Clicked(gtx) && !gtx.Now.Before(c.steady)
+}
+
+// denial is a Deny that can carry a reason: a field that opens on demand.
+type denial struct {
+	why, cancel, box widget.Clickable
+	open             bool
+	text             widget.Editor
+}
+
+// reason is what the open field says, "" while it is shut.
+func (d *denial) reason() string {
+	if !d.open {
+		return ""
+	}
+	return strings.TrimSpace(d.text.Text())
+}
+
+// closeReason shuts the card's open reason fields, for Back, and reports
+// whether one was open.
+func (k *cardState) closeReason() bool {
+	open := k.no.open
+	k.no.open = false
+	for _, rs := range k.reqs {
+		open = open || rs.no.open
+		rs.no.open = false
+	}
+	return open
+}
+
+// takesReason is whether t's agent reads why a request of kind was
+// denied. Antigravity, ACP agents and a Codex plan drop or refuse it.
+func takesReason(t remote.Tab, kind string) bool {
+	switch model.Provider(t.Agent) {
+	case model.ProviderClaude:
+		return true
+	case model.ProviderCodex:
+		return t.Chat && kind != "plan"
+	case model.ProviderOpenCode:
+		return t.Chat
+	}
+	return false
+}
+
+// denyRows are the card's buttons: no beside yes, then why, which opens the
+// field; with it open, the field over Cancel and no. why "" leaves the
+// reason out.
+func (c *chatView) denyRows(gtx C, th *theme.Theme, d *denial, no, yes *widget.Clickable, noText, yesText, why, hint string, live bool) []layout.Widget {
+	if c.hit(gtx, &d.why) && live {
+		d.open = true
+		c.guard(gtx.Now)
+		gtx.Execute(key.FocusCmd{Tag: &d.text})
+		gtx.Execute(key.SoftKeyboardCmd{Show: true})
+	}
+	if c.hit(gtx, &d.cancel) {
+		d.open = false
+		c.guard(gtx.Now)
+	}
+	if d.open && why != "" {
+		return []layout.Widget{
+			gap(12), func(gtx C) D { return cardField(gtx, th, &d.text, &d.box, hint) },
+			gap(12), func(gtx C) D { return twoButtons(gtx, th, &d.cancel, "Cancel", no, noText, live) },
+		}
+	}
+	w := []layout.Widget{gap(12), func(gtx C) D { return twoButtons(gtx, th, no, noText, yes, yesText, live) }}
+	if why != "" {
+		w = append(w, func(gtx C) D { return quietRow(gtx, th, &d.why, live, why) })
+	}
+	return w
 }
 
 // reqState is one of a chat tab's requests: an approval, a plan or a
 // question, answered by its id.
 type reqState struct {
+	id                         string
 	allow, session, deny, send widget.Clickable
 	back, next                 widget.Clickable
 	chips                      []widget.Clickable // per question step pill
 	step                       int                // current question shown on multi-question cards
 	tuiStep                    int                // last step synced from remote.Request.Step, -1 none
-	reason                     widget.Editor
-	reasonBox                  widget.Clickable
+	no                         denial
+	cmd, detail                layout.List
 	opts                       [][]widget.Clickable // per question
 	picked                     [][]string           // per question, the options tapped
 	texts                      []widget.Editor
 	textBoxes                  []widget.Clickable
 	draft                      string // the box's text when the request came
 	sent                       string // the answers, once sent: the card shows them
+}
+
+// fits reports whether the state still has a place for each part of r.
+func (rs *reqState) fits(r remote.Request) bool {
+	return slices.EqualFunc(rs.opts, r.Questions, func(o []widget.Clickable, q session.Question) bool { return len(o) == len(q.Options) })
 }
 
 func cardKey(t remote.Tab) string {
@@ -77,18 +186,32 @@ func cardKey(t remote.Tab) string {
 	return fmt.Sprintf("%s|%d|%s|%s|%s|%s", t.Pane, t.At, t.State, strings.Join(ids, ","), qid, t.AllowBlocked)
 }
 
-// askCard is the card above the composer while the tab asks something:
-// the command in view with Deny and Allow, a chat tab's approvals, plans
-// and questions, or where to answer what the phone cannot.
+// askCard is the card of what the tab asks, in the composer's place when
+// it takes the answer (docks): the command in view with Deny and Allow, a
+// chat tab's approvals, plans and questions, or where to answer what the
+// phone cannot.
 func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 	k, t := &c.card, env.Tab
 	if key := cardKey(t); key != k.key {
+		old := *k
+		if old.key != "" {
+			c.guard(gtx.Now)
+		}
 		*k = cardState{key: key, detail: layout.List{Axis: layout.Vertical}, scroll: layout.List{Axis: layout.Vertical}, draft: c.cmp.ed.Text()}
 		if t.Question != nil {
 			k.questionBtns = make([]widget.Clickable, len(t.Question.Options))
 		}
 		for _, r := range t.Requests {
+			// why: another request coming or going must not lose a reason or a pick.
+			if at := slices.IndexFunc(old.reqs, func(rs *reqState) bool { return rs.id == r.ID && rs.fits(r) }); at >= 0 {
+				k.reqs = append(k.reqs, old.reqs[at])
+				if old.busy && old.call.id == r.ID {
+					k.busy, k.call = true, old.call
+				}
+				continue
+			}
 			rs := &reqState{
+				id:        r.ID,
 				tuiStep:   -1,
 				chips:     make([]widget.Clickable, len(r.Questions)),
 				picked:    make([][]string, len(r.Questions)),
@@ -105,40 +228,61 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 	}
 	for i, r := range t.Requests {
 		if i < len(k.reqs) && r.Kind == "input" {
+			step := k.reqs[i].step
 			syncReqState(k.reqs[i], r)
+			if k.reqs[i].step != step {
+				c.guard(gtx.Now)
+			}
 		}
 	}
 	done := func(msg string) func(error) {
+		mine := k.ends()
 		return func(err error) {
-			k.busy = false
+			if !mine() {
+				return
+			}
 			if err != nil {
 				k.note, k.bad = err.Error(), true
 				return
 			}
 			k.note, k.bad = msg, false
+			if strings.HasPrefix(msg, "Allowed") {
+				tick()
+			}
 		}
 	}
 	answer := func(allow bool) {
-		k.busy = true
-		pane, at := t.Pane, t.At
-		env.Do(func(ctx context.Context, api chatAPI) error { return api.Answer(ctx, pane, at, allow) },
+		k.begin("")
+		pane, at, why := t.Pane, t.At, k.no.reason()
+		env.Do(func(ctx context.Context, api chatAPI) error {
+			if !allow && why != "" {
+				// why: a terminal prompt is the request named by its time (paneApprove).
+				return api.Approve(ctx, pane, strconv.FormatInt(at, 10), "deny", why)
+			}
+			return api.Answer(ctx, pane, at, allow)
+		},
 			done(map[bool]string{true: "Allowed.", false: "Denied."}[allow]))
 	}
-	if k.allow.Clicked(gtx) && !k.busy && env.Online && t.AllowBlocked == "" {
+	if c.hit(gtx, &k.allow) && !k.busy && env.Online && t.AllowBlocked == "" {
 		answer(true)
 	}
-	if k.deny.Clicked(gtx) && !k.busy && env.Online {
+	if c.hit(gtx, &k.deny) && !k.busy && env.Online {
 		answer(false)
 	}
 
-	if k.desktop.Clicked(gtx) && !k.busy && env.Online && env.OpenDesktop != nil {
-		k.busy = true
+	if c.hit(gtx, &k.desktop) && !k.busy && env.Online && env.OpenDesktop != nil {
+		k.begin("")
 		env.OpenDesktop(done("Opened on desktop."))
 	}
 	live := !k.busy && env.Online
 	agent := agentName(t.Agent)
 	if agent == "" {
 		agent = "The agent"
+	}
+	cmdH := gtx.Constraints.Max.Y * 2 / 5
+	why := ""
+	if takesReason(t, "approval") {
+		why = denyWhy
 	}
 	var w []layout.Widget
 	if t.Question != nil {
@@ -163,25 +307,16 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 		switch {
 		case t.Detail == "":
 		case t.State == "pending-approval": // what it wants to run
-			w = append(w, gap(10), func(gtx C) D {
-				gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(220))
-				return k.detail.Layout(gtx, 1, func(gtx C, _ int) D { return pre(gtx, th, t.Detail, 0) })
-			})
+			w = append(w, gap(12), func(gtx C) D { return commandBox(gtx, th, &k.detail, t.Detail, cmdH) })
 		default: // a question, a plan or an error, in words
 			w = append(w, gap(8), func(gtx C) D { return label(gtx, th, th.UIFont, 16, th.Fg, 8, t.Detail) })
 		}
 		switch {
 		case t.Answer && t.AllowBlocked != "":
-			w = append(w, gap(10), func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 0, t.AllowBlocked) }, gap(12), func(gtx C) D {
-				return twoButtons(gtx, th, &k.deny, "Deny", &k.desktop, "Open on desktop", live)
-			})
+			w = append(w, gap(10), func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 0, t.AllowBlocked) })
+			w = append(w, c.denyRows(gtx, th, &k.no, &k.deny, &k.desktop, "Deny", "Open on desktop", why, denyHint, live)...)
 		case t.Answer:
-			w = append(w, gap(12), func(gtx C) D {
-				return twoButtons(gtx, th, &k.deny, "Deny", &k.allow, "Allow", live)
-			})
-			if k.note == "" {
-				k.note = "Always allow is on the desktop sidebar."
-			}
+			w = append(w, c.denyRows(gtx, th, &k.no, &k.deny, &k.allow, "Deny", "Allow", why, denyHint, live)...)
 		case t.State == "awaiting-input" && t.Reply:
 			if k.note == "" {
 				k.note = "Type your answer below."
@@ -192,7 +327,7 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 			}
 		default:
 			if screenAction(env) {
-				if k.openScreen.Clicked(gtx) {
+				if c.hit(gtx, &k.openScreen) {
 					c.scr.show()
 				}
 				w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &k.openScreen, true, true, "Open screen") })
@@ -220,17 +355,20 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 			})
 		})
 	}
-	return layout.Inset{Left: 14, Right: 14, Bottom: 4, Top: 6}.Layout(gtx, func(gtx C) D {
-		ring := theme.Mix(th.SurfaceSecondary, th.Yellow, 0.35)
-		pad := layout.UniformInset(14)
+	out := layout.Inset{Left: 12, Right: 12, Bottom: 4, Top: 4}
+	if docks(env) {
+		out.Bottom = 12
+	}
+	return out.Layout(gtx, func(gtx C) D {
+		pad, share := layout.UniformInset(16), 90
 		if qCard {
-			ring = color.NRGBA{}
-			pad = layout.Inset{Left: 6, Right: 6, Top: 14, Bottom: 8}
+			pad, share = layout.Inset{Left: 6, Right: 6, Top: 14, Bottom: 8}, 60
 		}
 		if gtx.Constraints.Max.Y > 0 {
-			gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, max(gtx.Dp(180), gtx.Constraints.Max.Y*52/100))
+			gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, max(gtx.Dp(180), gtx.Constraints.Max.Y*share/100))
 		}
-		return box(gtx, th.SurfaceSecondary, ring, 22, pad, func(gtx C) D {
+		m := op.Record(gtx.Ops)
+		d := pad.Layout(gtx, func(gtx C) D {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			k.scroll.Axis = layout.Vertical
 			return k.scroll.Layout(gtx, len(w), func(gtx C, i int) D {
@@ -238,6 +376,10 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 				return w[i](gtx)
 			})
 		})
+		call := m.Stop()
+		kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(26), kit.Floating, th.SurfaceElevated, th.SurfaceSecondary)
+		call.Add(gtx.Ops)
+		return d
 	})
 }
 
@@ -254,9 +396,9 @@ func isQuestionCard(t remote.Tab) bool {
 func cardHead(th *theme.Theme, s string) layout.Widget {
 	return func(gtx C) D {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx C) D { return glyph(gtx, icAlert, 20, th.Yellow) }),
-			layout.Rigid(layout.Spacer{Width: 9}.Layout),
-			layout.Flexed(1, func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.SemiBold), 16, th.Fg, 2, s) }),
+			layout.Rigid(func(gtx C) D { return glyph(gtx, icAlert, 19, th.Yellow) }),
+			layout.Rigid(layout.Spacer{Width: 8}.Layout),
+			layout.Flexed(1, func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.SemiBold), 15, th.Fg, 2, s) }),
 		)
 	}
 }
@@ -269,20 +411,142 @@ func pre(gtx C, th *theme.Theme, s string, lines int) D {
 	})
 }
 
-// twoButtons is a row of two equal 48dp buttons, the right one primary.
+const (
+	denyWhy  = "Deny and tell it why"
+	denyHint = "What to do instead"
+)
+
+// commandBox is a command the agent wants to run, in a box up to maxH
+// tall that scrolls. Its lower edge fades while there is more to read.
+func commandBox(gtx C, th *theme.Theme, l *layout.List, s string, maxH int) D {
+	return box(gtx, th.Bg, color.NRGBA{}, 12, layout.Inset{Left: 12, Right: 12, Top: 11, Bottom: 11}, func(gtx C) D {
+		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+		text := func(gtx C, s string) D {
+			return widget.Label{LineHeight: 20, LineHeightScale: 1}.Layout(gtx, th.Shaper, th.MonoFont, 13.5, s, colorOp(gtx, th.Fg))
+		}
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints.Min.X = 0
+		ten := text(g, "0000000000").Size.X
+		m.Stop()
+		s := wrapArgs(mdview.Detab(s), gtx.Constraints.Max.X*10/max(1, ten))
+		return capped(gtx, l, maxH-gtx.Dp(22), th.Bg, func(gtx C) D { return text(gtx, s) })
+	})
+}
+
+// capped draws w at most maxH tall, scrolling in l past that. Its lower
+// edge fades to bg while there is more to read.
+func capped(gtx C, l *layout.List, maxH int, bg color.NRGBA, w layout.Widget) D {
+	maxH = max(gtx.Dp(60), min(gtx.Constraints.Max.Y, maxH))
+	m := op.Record(gtx.Ops)
+	g := gtx
+	g.Constraints.Max.Y = 1e6
+	d := w(g)
+	if call := m.Stop(); d.Size.Y <= maxH {
+		call.Add(gtx.Ops)
+		return d
+	}
+	l.Axis = layout.Vertical
+	gtx.Constraints.Max.Y = maxH
+	d = l.Layout(gtx, 1, func(gtx C, _ int) D { return w(gtx) })
+	if l.Position.OffsetLast < 0 {
+		h := gtx.Dp(28)
+		clear := bg
+		clear.A = 0
+		defer clip.Rect{Min: image.Pt(0, d.Size.Y-h), Max: d.Size}.Push(gtx.Ops).Pop()
+		paint.LinearGradientOp{Stop1: layout.FPt(image.Pt(0, d.Size.Y-h)), Stop2: layout.FPt(image.Pt(0, d.Size.Y)), Color1: clear, Color2: bg}.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+	}
+	return d
+}
+
+// wrapArgs breaks the lines of shell command s longer than cols between
+// arguments, the rest indented by two. An argument, with its quotes, stays
+// whole; the label breaks one too long for a line.
+// shortcut: it counts runes, so a line of double-width text breaks in the label, until a command needs them measured.
+func wrapArgs(s string, cols int) string {
+	var out strings.Builder
+	var quote rune
+	esc := false
+	col := 0 // runes on the line so far
+	var gap, arg []rune
+	flush := func() {
+		if col > 0 && len(gap) > 0 && len(arg) > 0 && col+len(gap)+len(arg) > cols {
+			out.WriteString("\n  ")
+			col, gap = 2, nil
+		}
+		out.WriteString(string(gap) + string(arg))
+		col += len(gap) + len(arg)
+		gap, arg = nil, nil
+	}
+	for _, r := range s {
+		switch {
+		case r == '\n':
+			flush()
+			out.WriteRune(r)
+			col, esc = 0, false
+			continue
+		case r == ' ' && quote == 0 && !esc:
+			if len(arg) > 0 {
+				flush()
+			}
+			gap = append(gap, r)
+			continue
+		case esc:
+			esc = false
+		case r == '\\' && quote != '\'':
+			esc = true
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '\'' || r == '"':
+			quote = r
+		}
+		arg = append(arg, r)
+	}
+	flush()
+	return out.String()
+}
+
+// quietRow is a full-width text button under the card's main ones.
+func quietRow(gtx C, th *theme.Theme, c *widget.Clickable, live bool, s string) D {
+	draw := func(gtx C) D {
+		col := th.Muted
+		if c.Pressed() {
+			col = th.Fg
+		}
+		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(minTap))
+		return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 14, col, 2, s) })
+	}
+	if !live {
+		defer paint.PushOpacity(gtx.Ops, 0.5).Pop()
+		return draw(gtx)
+	}
+	return c.Layout(gtx, func(gtx C) D { return press(gtx, c, draw) })
+}
+
+// twoButtons is a row of two buttons, the right one primary and wider. At
+// large text they stack, the primary one first.
 func twoButtons(gtx C, th *theme.Theme, a *widget.Clickable, al string, b *widget.Clickable, bl string, live bool) D {
+	first := func(gtx C) D { return cardButton(gtx, th, a, false, live, al) }
+	second := func(gtx C) D { return cardButton(gtx, th, b, true, live, bl) }
+	if gtx.Metric.PxPerSp > 1.4*gtx.Metric.PxPerDp {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(second), layout.Rigid(layout.Spacer{Height: 8}.Layout), layout.Rigid(first))
+	}
 	return layout.Flex{}.Layout(gtx,
-		layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, a, false, live, al) }),
-		layout.Rigid(layout.Spacer{Width: 10}.Layout),
-		layout.Flexed(1, func(gtx C) D { return cardButton(gtx, th, b, true, live, bl) }),
+		layout.Flexed(1, first),
+		layout.Rigid(layout.Spacer{Width: 8}.Layout),
+		layout.Flexed(1.6, second),
 	)
 }
 
-// cardButton is a 44dp pill button as wide as it is given: primary blue,
+// cardButton is a 48dp pill button as wide as it is given: primary blue,
 // or a neutral one on SurfaceElevated.
 func cardButton(gtx C, th *theme.Theme, c *widget.Clickable, primary, live bool, s string) D {
 	draw := func(gtx C) D {
-		size := image.Pt(gtx.Constraints.Min.X, gtx.Dp(44))
+		size := image.Pt(gtx.Constraints.Min.X, gtx.Dp(48))
 		fill, fg := th.SurfaceElevated, th.Fg
 		if primary {
 			fill, fg = th.Primary, th.OnPrimary
@@ -290,7 +554,7 @@ func cardButton(gtx C, th *theme.Theme, c *widget.Clickable, primary, live bool,
 		if c.Pressed() {
 			fill = theme.Mix(fill, th.Fg, 0.16)
 		}
-		r := gtx.Dp(20)
+		r := size.Y / 2
 		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(image.Rectangle{Max: size}, r).Op(gtx.Ops))
 		m := op.Record(gtx.Ops)
 		g := gtx
@@ -307,7 +571,7 @@ func cardButton(gtx C, th *theme.Theme, c *widget.Clickable, primary, live bool,
 		defer paint.PushOpacity(gtx.Ops, 0.5).Pop()
 		return draw(gtx)
 	}
-	return c.Layout(gtx, draw)
+	return c.Layout(gtx, func(gtx C) D { return press(gtx, c, draw) })
 }
 
 // sessionOffered is whether r's card has Allow for this session: an
@@ -324,42 +588,51 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			head = agent + " has a plan"
 		}
 		w := []layout.Widget{cardHead(th, head)}
-		if cmd := strings.Trim(strings.Join([]string{r.Tool, r.Command}, ": "), ": "); cmd != "" {
-			w = append(w, gap(10), func(gtx C) D { return pre(gtx, th, cmd, 8) })
+		maxH := gtx.Constraints.Max.Y * 2 / 5 // why: read here, since the card's list gives its rows no height
+		cmd := strings.Trim(strings.Join([]string{r.Tool, r.Command}, ": "), ": ")
+		if r.Tool == "Bash" && r.Command != "" {
+			cmd = r.Command // the head says it runs
+		}
+		if cmd != "" {
+			w = append(w, gap(12), func(gtx C) D { return commandBox(gtx, th, &rs.cmd, cmd, maxH) })
 		}
 		if r.Path != "" {
 			w = append(w, gap(6), func(gtx C) D { return label(gtx, th, th.MonoFont, 13.5, th.Muted, 2, r.Path) })
 		}
 		if r.Detail != "" {
-			w = append(w, gap(8), func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 10, r.Detail) })
+			w = append(w, gap(8), func(gtx C) D {
+				return capped(gtx, &rs.detail, maxH, th.SurfaceSecondary, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 0, r.Detail) })
+			})
 		}
 		approve := func(decision, msg string) {
-			k.busy = true
+			k.begin(r.ID)
 			reason := ""
 			if decision == "deny" {
-				reason = strings.TrimSpace(rs.reason.Text())
+				reason = rs.no.reason()
 			}
 			id := r.ID
 			env.Do(func(ctx context.Context, api chatAPI) error { return api.Approve(ctx, chat, id, decision, reason) }, done(msg))
 		}
-		if rs.allow.Clicked(gtx) && !k.busy && env.Online {
+		if c.hit(gtx, &rs.allow) && !k.busy && env.Online {
 			approve("allow", "Allowed.")
 		}
-		if rs.session.Clicked(gtx) && !k.busy && env.Online && sessionOffered(r) {
+		if c.hit(gtx, &rs.session) && !k.busy && env.Online && sessionOffered(r) {
 			approve("allow-session", "Allowed for this session.")
 		}
-		if rs.deny.Clicked(gtx) && !k.busy && env.Online {
+		if c.hit(gtx, &rs.deny) && !k.busy && env.Online {
 			approve("deny", "Denied.")
 		}
 		live := !k.busy && env.Online
-		allow, deny, hint := "Allow", "Deny", "Reason to deny (optional)"
+		allow, deny, why, hint := "Allow", "Deny", denyWhy, denyHint
 		if r.Kind == "plan" {
-			allow, deny, hint = "Approve", "Keep planning", "What to change (optional)"
+			allow, deny, why, hint = "Approve", "Keep planning", "Say what to change", "What to change"
 		}
-		w = append(w, gap(12), func(gtx C) D { return cardField(gtx, th, &rs.reason, &rs.reasonBox, hint) },
-			gap(10), func(gtx C) D { return twoButtons(gtx, th, &rs.deny, deny, &rs.allow, allow, live) })
-		if sessionOffered(r) {
-			w = append(w, gap(10), func(gtx C) D { return cardButton(gtx, th, &rs.session, false, live, "Allow for this session") })
+		if !takesReason(env.Tab, r.Kind) {
+			why = ""
+		}
+		w = append(w, c.denyRows(gtx, th, &rs.no, &rs.deny, &rs.allow, deny, allow, why, hint, live)...)
+		if sessionOffered(r) && !rs.no.open {
+			w = append(w, func(gtx C) D { return quietRow(gtx, th, &rs.session, live, "Allow for this session") })
 		}
 		return w
 	}
@@ -382,11 +655,16 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 	}
 	rs.step = min(max(rs.step, 0), len(qs)-1)
 	i := rs.step
+	defer func() {
+		if rs.step != i {
+			c.guard(gtx.Now) // the next question's options come under the same finger
+		}
+	}()
 	q := qs[i]
 	if len(qs) > 1 {
 		var chips []layout.Widget
 		for si, sq := range qs {
-			if si < len(rs.chips) && rs.chips[si].Clicked(gtx) {
+			if si < len(rs.chips) && c.hit(gtx, &rs.chips[si]) {
 				rs.step = si
 				k.note, k.bad = "", false
 			}
@@ -433,7 +711,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 	if len(q.Options) > 0 {
 		preview := ""
 		for j, o := range q.Options {
-			if rs.opts[i][j].Clicked(gtx) && rs.sent == "" && live {
+			if c.hit(gtx, &rs.opts[i][j]) && rs.sent == "" && live {
 				rs.tap(i, q, o.Label)
 				k.note, k.bad = "", false
 				if !q.Multi {
@@ -464,18 +742,18 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			})
 		}
 	}
-	if len(q.Options) == 0 {
+	if len(q.Options) == 0 || !untyped(q) {
 		w = append(w, gap(6), func(gtx C) D {
 			return layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx C) D {
-				return cardField(gtx, th, &rs.texts[i], &rs.textBoxes[i], "Answer")
+				return cardField(gtx, th, &rs.texts[i], &rs.textBoxes[i], typeHint(len(q.Options)))
 			})
 		})
 	}
-	if rs.back.Clicked(gtx) && rs.step > 0 {
+	if c.hit(gtx, &rs.back) && rs.step > 0 {
 		rs.step--
 		k.note, k.bad = "", false
 	}
-	if rs.next.Clicked(gtx) {
+	if c.hit(gtx, &rs.next) {
 		if !rs.answeredAt(rs.step) {
 			k.note, k.bad = "Pick or type an answer.", true
 		} else {
@@ -483,7 +761,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			rs.step = rs.nextStep(rs.step)
 		}
 	}
-	if rs.send.Clicked(gtx) && live {
+	if c.hit(gtx, &rs.send) && live {
 		c.sendInput(env, r, rs, done)
 	}
 	if rs.sent != "" { // sent this frame: no flash of the questions
@@ -491,7 +769,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 		return answered()
 	}
 	last := rs.step == len(qs)-1
-	needAction := len(qs) > 1 || q.Multi || len(q.Options) == 0
+	needAction := len(qs) > 1 || q.Multi || len(q.Options) == 0 || strings.TrimSpace(rs.texts[i].Text()) != ""
 	if needAction {
 		btnWrap := func(inner layout.Widget) layout.Widget {
 			return func(gtx C) D {
@@ -526,6 +804,7 @@ func syncReqState(rs *reqState, r remote.Request) {
 		i := len(rs.picked)
 		rs.picked = append(rs.picked, nil)
 		rs.texts = append(rs.texts, widget.Editor{})
+		rs.textBoxes = append(rs.textBoxes, widget.Clickable{})
 		rs.opts = append(rs.opts, make([]widget.Clickable, len(r.Questions[i].Options)))
 		rs.chips = append(rs.chips, widget.Clickable{})
 	}
@@ -685,7 +964,8 @@ func (c *chatView) sendInput(env chatEnv, r remote.Request, rs *reqState, done f
 	for _, q := range r.Questions {
 		shown = append(shown, answers[q.ID]...)
 	}
-	k.busy, rs.sent = true, strings.Join(shown, ", ")
+	rs.sent = strings.Join(shown, ", ")
+	k.begin(r.ID)
 	chat, id, finish := env.Tab.Pane, r.ID, done("")
 	env.Do(func(ctx context.Context, api chatAPI) error { return api.Input(ctx, chat, id, answers) }, func(err error) {
 		if err != nil {
@@ -693,6 +973,14 @@ func (c *chatView) sendInput(env chatEnv, r remote.Request, rs *reqState, done f
 		}
 		finish(err)
 	})
+}
+
+// typeHint is the typed answer's hint beside n options.
+func typeHint(n int) string {
+	if n > 0 {
+		return "Or type your own answer"
+	}
+	return "Your answer"
 }
 
 // untyped reports whether q takes no typed answer, as the folder trust
@@ -713,8 +1001,8 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 		if !q.Other || text == k.draft {
 			return false
 		}
-		k.busy = true
-		pane, id := t.Pane, q.ID
+		k.begin("")
+		pane, id, mine := t.Pane, q.ID, k.ends()
 		env.Do(func(ctx context.Context, api chatAPI) error {
 			a, ok := api.(interface {
 				Question(context.Context, string, string, int, string) error
@@ -724,8 +1012,7 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 			}
 			return a.Question(ctx, pane, id, -2, text)
 		}, func(err error) {
-			k.busy = false
-			if err != nil {
+			if mine() && err != nil {
 				k.note, k.bad = err.Error(), true
 			}
 		})
@@ -749,9 +1036,9 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 	rs.texts[i].SetText(strings.TrimSpace(text))
 	if rs.complete() {
 		c.sendInput(env, r, rs, func(string) func(error) {
+			mine := k.ends()
 			return func(err error) {
-				k.busy = false
-				if err != nil {
+				if mine() && err != nil {
 					k.note, k.bad = err.Error(), true
 				}
 			}
@@ -883,7 +1170,7 @@ func wrap(gtx C, gap unit.Dp, ws []layout.Widget) D {
 // cardField is a text field in the card, 48dp at one line, focused by a
 // tap anywhere in it.
 func cardField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, hint string) D {
-	ring := th.BorderStrong
+	ring := fieldLine
 	if gtx.Focused(ed) {
 		ring = theme.Mix(th.Bg, th.Primary, 0.7)
 	}

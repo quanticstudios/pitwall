@@ -31,8 +31,8 @@ static void loadPhoto(JNIEnv *env, jobject view) {
 	}
 }
 
-// pitwallPhoto opens the picker (mode 0), reads the clipboard (1) or
-// starts taking keyboard images (2).
+// pitwallPhoto opens the picker (mode 0), reads the clipboard (1),
+// starts taking keyboard images (2) or vibrates (3).
 int pitwallPhoto(JavaVM *vm, jobject view, int mode) {
 	JNIEnv *env;
 	int attached = 0, rc = 0;

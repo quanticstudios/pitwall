@@ -44,13 +44,11 @@ const crewHit unit.Dp = 44
 // worker and running or recent subagent on a shared time axis, with needs-you
 // lanes auto-opened at the top for safe inline answering.
 type crewSheet struct {
-	open     bool
-	chip     widget.Clickable
-	scrim    widget.Clickable
-	body     widget.Clickable // absorbs taps between controls on the sheet
-	closeBtn widget.Clickable
-	list     layout.List
-	lanes    map[string]*crewLaneUI
+	open  bool
+	chip  widget.Clickable
+	sheet sheet
+	list  layout.List
+	lanes map[string]*crewLaneUI
 }
 
 // crewAskSig identifies one distinct needs-you prompt so a new question or
@@ -210,16 +208,16 @@ func crewNeedsBannerText(needs []*crew.Worker) string {
 	return fmt.Sprintf("%d needs you · %s", len(needs), crew.NeedsPhrase(needs[0]))
 }
 
-// crewSheetLayout draws the open Crew sheet over the chat, at most 91% of its
-// height, and handles lane toggles, answers, sends, Open chat, and Kill confirm.
+// crewSheetLayout draws the Crew sheet over the chat while it is open or
+// leaving, and handles lane toggles, answers, sends, Open chat, and Kill confirm.
 func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 	s := &c.sheet
-	if !s.open {
+	if !s.sheet.up(s.open) {
 		return
 	}
 	items := c.crewItems
-	if len(items) == 0 || s.scrim.Clicked(gtx) || s.closeBtn.Clicked(gtx) {
-		s.open = false
+	if len(items) == 0 {
+		s.open, s.sheet = false, sheet{}
 		return
 	}
 	now := env.now()
@@ -237,6 +235,9 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		lu := s.syncAsk(it, raw)
 		if lu.autoOpened {
 			needs = append(needs, it.Worker)
+		}
+		if !s.open {
+			continue // on its way out it takes no answers
 		}
 
 		if lu.btn.Clicked(gtx) {
@@ -299,54 +300,10 @@ func (c *chatView) crewSheetLayout(gtx C, th *theme.Theme, env chatEnv) {
 		rows = append(rows, func(gtx C) D { return crewLegendRow(gtx, th, legend) })
 	}
 
-	size := gtx.Constraints.Max
-	s.scrim.Layout(gtx, func(gtx C) D {
-		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: size}.Op())
-		return D{Size: size}
-	})
-
-	s.list.Axis = layout.Vertical
-	gtx.Constraints = layout.Constraints{Min: image.Pt(size.X, 0), Max: image.Pt(size.X, size.Y*91/100)}
-	m := op.Record(gtx.Ops)
-	d := s.body.Layout(gtx, func(gtx C) D {
-		return layout.Inset{Left: 14, Right: 14, Bottom: 12}.Layout(gtx, func(gtx C) D {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Top: 6, Bottom: 2}.Layout(gtx, func(gtx C) D {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return layout.Center.Layout(gtx, func(gtx C) D {
-							g := image.Pt(gtx.Dp(38), gtx.Dp(4))
-							paint.FillShape(gtx.Ops, theme.Mix(th.SurfaceElevated, th.Fg, 0.25), clip.UniformRRect(image.Rectangle{Max: g}, g.Y/2).Op(gtx.Ops))
-							return D{Size: g}
-						})
-					})
-				}),
-				layout.Rigid(func(gtx C) D {
-					return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx C) D {
-						gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(crewHit))
-						return midFlex(gtx,
-							layout.Flexed(1, func(gtx C) D {
-								return label(gtx, th, weight(th.UIFont, font.SemiBold), 16.5, th.Fg, 1, "Crew · "+strconv.Itoa(len(items)))
-							}),
-							layout.Rigid(func(gtx C) D {
-								return crewIconButton(gtx, th, &s.closeBtn, "x", 18, th.Muted)
-							}),
-						)
-					})
-				}),
-				layout.Rigid(func(gtx C) D {
-					return s.list.Layout(gtx, len(rows), func(gtx C, i int) D { return rows[i](gtx) })
-				}),
-			)
-		})
-	})
-	call := m.Stop()
-	defer op.Offset(image.Pt(0, size.Y-d.Size.Y)).Push(gtx.Ops).Pop()
-	r := gtx.Dp(18)
-	rect := image.Rectangle{Max: image.Pt(d.Size.X, d.Size.Y+r)}
-	paint.FillShape(gtx.Ops, th.BorderStrong, clip.UniformRRect(rect, r).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.UniformRRect(image.Rect(0, 1, rect.Max.X, rect.Max.Y), r).Op(gtx.Ops))
-	call.Add(gtx.Ops)
+	for i, w := range rows {
+		rows[i] = func(gtx C) D { return layout.Inset{Left: 14, Right: 14}.Layout(gtx, w) }
+	}
+	s.open = s.sheet.layout(gtx, th, s.open, &s.list, sheetTitle(th, "Crew · "+strconv.Itoa(len(items)), ""), rows)
 }
 
 func (c *chatView) rawWorker(id string) *remote.Worker {
@@ -1743,7 +1700,7 @@ func crewSendRow(gtx C, th *theme.Theme, ed *widget.Editor, edBox, sendBtn *widg
 }
 
 func crewTextField(gtx C, th *theme.Theme, ed *widget.Editor, fs *widget.Clickable, hint string) D {
-	ring := th.BorderStrong
+	ring := fieldLine
 	if gtx.Focused(ed) {
 		ring = theme.Mix(th.Bg, th.Primary, 0.6)
 	}
@@ -1854,21 +1811,6 @@ func crewActionButton(gtx C, th *theme.Theme, btn *widget.Clickable, txt string,
 	return btn.Layout(gtx, func(gtx C) D {
 		pointer.CursorPointer.Add(gtx.Ops)
 		return draw(gtx)
-	})
-}
-
-func crewIconButton(gtx C, th *theme.Theme, c *widget.Clickable, icon string, size unit.Dp, col color.NRGBA) D {
-	return c.Layout(gtx, func(gtx C) D {
-		pointer.CursorPointer.Add(gtx.Ops)
-		s := gtx.Dp(crewHit)
-		if c.Pressed() {
-			paint.FillShape(gtx.Ops, th.Pressed, clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
-		}
-		is := gtx.Dp(size)
-		o := op.Offset(image.Pt((s-is)/2, (s-is)/2)).Push(gtx.Ops)
-		glyph(gtx, icon, size, col)
-		o.Pop()
-		return D{Size: image.Pt(s, s)}
 	})
 }
 
