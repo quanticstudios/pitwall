@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	edgeWidth unit.Dp = 24 // a drag that starts this near the left edge goes back
+	edgeWidth unit.Dp = 48 // a drag that starts this near the left edge goes back; Android keeps the outer 24 or so for its own Back
 	edgeSlop  unit.Dp = 8  // how far it goes before it is a drag, not a tap
 	underPush unit.Dp = 90 // how far the screen underneath moves aside
 	underDim          = 0.55
