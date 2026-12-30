@@ -71,3 +71,28 @@ func TestPanelSaved(t *testing.T) {
 	u.pruneSidebar(&st, map[string]bool{u.hostOf(id): true})
 	saved(nil)
 }
+
+// TestPanelLateHostTab: a tab that comes with its workers after the window
+// has started, as another host's do, keeps its closed panel; a worker it
+// starts later opens it.
+func TestPanelLateHostTab(t *testing.T) {
+	tab := func(id, parent string) model.Workspace {
+		return model.Workspace{ID: id, SessionID: "s1", Name: id, NameSet: true, Parent: parent}
+	}
+	st := model.State{Sessions: []model.Session{{ID: "s1"}}, Workspaces: []model.Workspace{tab("here", "")}}
+	u := &ui{b: NewFakeBackend(), nav: nav{workspace: "here"}}
+	u.syncCrewAutoOpen(&st)
+	st.Workspaces = append(st.Workspaces, tab("far", ""), tab("far-1", "far"), tab("idle", ""))
+	u.syncCrewAutoOpen(&st)
+	u.nav.workspace = "far"
+	u.syncCrewAutoOpen(&st)
+	if u.nav.panelOpen() {
+		t.Fatal("a late tab's old worker opened its panel")
+	}
+	u.nav.workspace = "idle"
+	st.Workspaces = append(st.Workspaces, tab("idle-1", "idle"))
+	u.syncCrewAutoOpen(&st)
+	if !u.nav.panelOpen() {
+		t.Fatal("a late tab's first worker did not open its panel")
+	}
+}

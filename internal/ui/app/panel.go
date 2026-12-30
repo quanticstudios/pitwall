@@ -151,8 +151,9 @@ func (s *sidePanel) follow(p *model.Pane, invalidate func()) {
 func (s *sidePanel) stop() { s.follow(nil, nil) }
 
 // syncCrewAutoOpen opens the right panel on Crew the first time a tab starts a
-// worker. Tabs that already had workers at window start do not pop open, and a
-// tab whose panel was already auto-opened once stays closed after dismissal.
+// worker. Tabs that already have workers when the window first sees them, at
+// its start or when their host connects, do not pop open, and a tab whose
+// panel was already auto-opened once stays closed after dismissal.
 // Auto-open for child workers reads st.WorkRail without touching chat
 // subscriptions; subagents are checked only on the focused tab's chat, only
 // when its snapshot version changes, and never on its first loaded snapshot.
@@ -169,10 +170,8 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 		p.tabView = map[string]panel.View{}
 		p.chatSubs = map[string]*chatSubState{}
 		for _, w := range st.Workspaces {
-			if len(st.WorkRail(w.ID, nil)) > 0 {
-				p.hadWorkers[w.ID] = true
-				p.autoOpened[w.ID] = true
-			}
+			has := len(st.WorkRail(w.ID, nil)) > 0
+			p.hadWorkers[w.ID], p.autoOpened[w.ID] = has, has
 		}
 		return
 	}
@@ -184,7 +183,9 @@ func (u *ui) syncCrewAutoOpen(st *model.State) {
 			liveChats[w.Chat] = true
 		}
 		has := len(st.WorkRail(w.ID, nil)) > 0
-		if has && !p.hadWorkers[w.ID] && !p.autoOpened[w.ID] {
+		if had, known := p.hadWorkers[w.ID]; has && !known {
+			p.autoOpened[w.ID] = true // why: a host's tabs come after the window's, their workers already running
+		} else if has && !had && !p.autoOpened[w.ID] {
 			p.pendingOpen[w.ID] = true
 		}
 		p.hadWorkers[w.ID] = has
