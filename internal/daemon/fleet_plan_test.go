@@ -648,9 +648,9 @@ func TestLandFleetTasks(t *testing.T) {
 
 	// Another ticket under the same id is new work, planned now.
 	other := p.Clone()
-	other.Task("t1").Ticket = "ENG-9"
+	other.Task("t1").Ticket, other.Task("t1").QueuedAt = "ENG-9", now.Add(-time.Hour)
 	must(t, d.setFleetPlan(orch, other))
-	if o, _ := plan(d, orch); !o.Task("t1").Queued() || !o.Task("t1").QueuedAt.After(p.Task("t1").QueuedAt) {
+	if o, _ := plan(d, orch); !o.Task("t1").Queued() || o.Task("t1").QueuedAt.Before(now) {
 		t.Errorf("a new ticket kept what the old one had: %+v", o.Task("t1"))
 	}
 	must(t, d.setFleetPlan(orch, p))
