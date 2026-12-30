@@ -403,6 +403,9 @@ func (f *fakeControl) asked() any {
 func (f *fakeControl) State() model.State {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for w := range f.watches {
+		f.watches[w] = true
+	}
 	st := f.st
 	st.Panes = slices.Clone(st.Panes)
 	st.Activities = slices.Clone(st.Activities)
@@ -431,7 +434,7 @@ func (f *fakeControl) Watch(changed func(), exited func(string, int)) func() {
 	if f.watches == nil {
 		f.watches = map[*[2]any]bool{}
 	}
-	f.watches[w] = true
+	f.watches[w] = false // until its request reads the state
 	f.mu.Unlock()
 	return func() { f.mu.Lock(); delete(f.watches, w); f.mu.Unlock() }
 }
@@ -448,6 +451,19 @@ func (f *fakeControl) set(edit func(*model.State), exit ...any) {
 			w[1].(func(string, int))(exit[0].(string), exit[1].(int))
 		}
 	}
+}
+
+// resolved reports whether a watching request has read the state, so its
+// pane may go.
+func (f *fakeControl) resolved() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, read := range f.watches {
+		if read {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeControl) watching() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.watches) }
@@ -658,7 +674,7 @@ func TestControlWait(t *testing.T) {
 	await := func(req string, change func(*model.State), exit ...any) map[string]any {
 		t.Helper()
 		c.line(t, req)
-		for f.watching() == 0 {
+		for !f.resolved() {
 			time.Sleep(time.Millisecond)
 		}
 		f.set(change, exit...)
@@ -932,7 +948,7 @@ func TestControlPrompt(t *testing.T) {
 	}
 	f.edit(func(f *fakeControl) { f.onDo = onDo })
 	c.line(t, `{"type":"promptPane","id":"1","pane":"@p1","text":"run the tests","wait":true,"timeoutMs":20000}`)
-	for start := time.Now(); f.watching() == 0; time.Sleep(time.Millisecond) {
+	for start := time.Now(); !f.resolved(); time.Sleep(time.Millisecond) {
 		if time.Since(start) > 5*time.Second {
 			t.Fatal("promptPane does not watch")
 		}
