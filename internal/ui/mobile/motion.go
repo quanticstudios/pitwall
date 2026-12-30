@@ -1,16 +1,23 @@
 package mobile
 
 import (
+	"image"
 	"image/color"
+	"math"
 	"time"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
+	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
 
@@ -64,7 +71,62 @@ func pressDepth(gtx C, c *widget.Clickable) float32 {
 	return in * (1 - anim.At(gtx, p.End, pressOut))
 }
 
-// stateRing draws w, a row's icon, in a 40dp ring that shows t's state.
+// ringSize is stateRing's side. A 28dp icon leaves the ring a 4dp gap.
+const ringSize unit.Dp = 40
+
+// ringShape is how stateRing tells t's state: the ring's color, its dashes
+// (0 for a full ring), how much of each dash is drawn, and whether it turns.
+func ringShape(th *theme.Theme, t remote.Tab, online bool) (col color.NRGBA, dashes int, fill float32, turns bool) {
+	faint := theme.Mix(th.Surface, th.Fg, 0.16)
+	if !online {
+		return faint, 0, 1, false
+	}
+	switch groupOf(t) {
+	case needsYou:
+		return th.Yellow, 9, 0.62, false
+	case blocked:
+		return th.Red, 17, 0.45, false
+	case working:
+		return th.Blue, 1, 0.58, true
+	}
+	if t.Exited || t.State == "" || t.State == string(model.StateParked) {
+		return faint, 0, 1, false
+	}
+	return sidebar.StateColor(th, model.AgentState(t.State)), 0, 1, false
+}
+
+// stateRing draws w, a row's icon, in the middle of a 40dp ring that shows
+// t's state by shape as well as color. Only a working agent's ring turns.
 func stateRing(gtx C, th *theme.Theme, t remote.Tab, online bool, w layout.Widget) D {
-	return w(gtx)
+	size := gtx.Dp(ringSize)
+	col, dashes, fill, turns := ringShape(th, t, online)
+	line := 2.2 * gtx.Metric.PxPerDp
+	mid := f32.Pt(float32(size)/2, float32(size)/2)
+	r := mid.X - 1.8*gtx.Metric.PxPerDp
+	at := func(a float64) f32.Point {
+		sin, cos := math.Sincos(a)
+		return mid.Add(f32.Pt(r*float32(cos), r*float32(sin)))
+	}
+	var turn float64
+	if turns && !anim.Reduced() {
+		turn = float64(gtx.Now.UnixMilli()%1000) / 1000 * 2 * math.Pi
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+	}
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	step := 2 * math.Pi / float64(max(dashes, 1))
+	for i := range max(dashes, 1) {
+		a := turn - math.Pi/2 + float64(i)*step
+		p.MoveTo(at(a))
+		p.ArcTo(mid, mid, float32(step)*fill)
+	}
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: p.End(), Width: line}.Op())
+
+	gtx.Constraints = layout.Constraints{Max: image.Pt(size, size)}
+	m := op.Record(gtx.Ops)
+	d := w(gtx)
+	call := m.Stop()
+	defer op.Offset(image.Pt(size, size).Sub(d.Size).Div(2)).Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
+	return D{Size: image.Pt(size, size)}
 }
