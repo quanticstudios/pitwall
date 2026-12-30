@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -40,12 +41,18 @@ func claimPane(cmd string) {
 	}
 }
 
-// sessionPane is the pane that holds the agent session sid, pane itself
-// when several do and it is one of them, "" when none does.
+// sessionPane is the running pane that holds the agent session sid, pane
+// itself when several do and it is one of them, "" when none does. A chat
+// stays itself: it runs an app-server of its own.
 func sessionPane(st model.State, sid, pane string) string {
+	if slices.ContainsFunc(st.Chats, func(c model.Chat) bool { return c.ID == pane }) {
+		return pane
+	}
 	found := ""
 	for _, p := range st.Panes {
-		if sid == "" || p.SessionID != sid || p.Exited {
+		if sid == "" || p.SessionID != sid || p.Exited || slices.ContainsFunc(st.Activities, func(a model.Activity) bool {
+			return a.PaneID == p.ID && a.State == model.StateParked // why: another tab may have resumed a parked one's session
+		}) {
 			continue
 		}
 		if p.ID == pane {

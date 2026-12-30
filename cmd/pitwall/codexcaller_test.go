@@ -1,18 +1,23 @@
 package main
 
 import (
+	"io"
 	"net"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/quanticstudios/pitwall/internal/layout"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
 )
 
 // codexTabs serves the state of two Codex tabs on one app-server: "first"
-// started it, "second" came later. "gone" exited and left its session.
-func codexTabs(t *testing.T) string {
+// started it, "second" came later and resumed the session that "parked" and
+// the exited "gone" still name. "split" shares second's tab. "chat" is a
+// Codex chat. It passes on each council a client starts.
+func codexTabs(t *testing.T) (string, chan proto.CouncilStart) {
 	t.Helper()
 	sock := sockPath(t, "d.sock")
 	ln, err := net.Listen("unix", sock)
@@ -23,15 +28,20 @@ func codexTabs(t *testing.T) string {
 	st := model.State{
 		Sessions: []model.Session{{ID: "s", Name: "main"}},
 		Workspaces: []model.Workspace{
-			{ID: "wa", SessionID: "s", Name: "one"},
-			{ID: "wb", SessionID: "s", Name: "two"},
+			{ID: "wa", SessionID: "s", Name: "one", Tabs: []model.Tab{{ID: "ta", Layout: &layout.Node{Pane: "first"}}}},
+			{ID: "wb", SessionID: "s", Name: "two", Tabs: []model.Tab{{ID: "t", Layout: &layout.Node{Children: []*layout.Node{{Pane: "second"}, {Pane: "split"}}, Ratios: []float64{0.5, 0.5}}}}},
 		},
 		Panes: []model.Pane{
 			{ID: "first", WorkspaceID: "wa", Provider: model.ProviderCodex, SessionID: "sid-1"},
+			{ID: "parked", WorkspaceID: "wa", Provider: model.ProviderCodex, SessionID: "sid-2"},
 			{ID: "gone", WorkspaceID: "wa", Provider: model.ProviderCodex, SessionID: "sid-2", Exited: true},
 			{ID: "second", WorkspaceID: "wb", Provider: model.ProviderCodex, SessionID: "sid-2"},
+			{ID: "split", WorkspaceID: "wb", Provider: model.ProviderCodex, SessionID: "sid-3"},
 		},
+		Activities: []model.Activity{{PaneID: "parked", State: model.StateParked}},
+		Chats:      []model.Chat{{ID: "chat", Provider: model.ProviderCodex}},
 	}
+	started := make(chan proto.CouncilStart, 1)
 	go func() {
 		for {
 			nc, err := ln.Accept()
@@ -46,7 +56,10 @@ func codexTabs(t *testing.T) string {
 					if err != nil {
 						return
 					}
-					if _, ok := m.(proto.Sync); ok {
+					switch m := m.(type) {
+					case proto.CouncilStart:
+						started <- m
+					case proto.Sync:
 						c.Send(proto.StateMsg{State: st, Level: proto.Level})
 					}
 				}
@@ -54,7 +67,7 @@ func codexTabs(t *testing.T) string {
 		}
 	}()
 	t.Setenv("PITWALL_SOCKET", sock)
-	return sock
+	return sock, started
 }
 
 // TestClaimPane: a command from a tool shell of a shared Codex app-server
@@ -68,6 +81,7 @@ func TestClaimPane(t *testing.T) {
 		{"a Codex that sets no session", "new", "first", "sid-2", "", "second"},
 		{"the tab that started the server", "new", "first", "sid-1", "sid-1", "first"},
 		{"codex exec, in no pane", "new", "first", "other", "other", "first"},
+		{"a chat, with a server of its own", "new", "chat", "sid-2", "sid-2", "chat"},
 		{"no Codex", "new", "first", "", "", "first"},
 		{"a session left over in the daemon's environment", "new", "first", "", "sid-2", "first"},
 		{"outside a pane", "new", "", "sid-2", "sid-2", ""},
@@ -86,20 +100,45 @@ func TestClaimPane(t *testing.T) {
 // TestSessionStartContextPane: the line that tells an agent where it runs
 // names the Codex session's own tab, and none when no tab holds it.
 func TestSessionStartContextPane(t *testing.T) {
-	sock := codexTabs(t)
+	sock, _ := codexTabs(t)
 	for _, tc := range []struct {
-		provider model.Provider
-		sid      string
-		want     string
+		provider  model.Provider
+		pane, sid string
+		want      string
 	}{
-		{model.ProviderCodex, "sid-2", `pane @second (tab #2 \"two\", session \"main\")`},
-		{model.ProviderCodex, "new", ""},
-		{model.ProviderClaude, "new", `pane @first (tab #1 \"one\", session \"main\")`},
+		{model.ProviderCodex, "first", "sid-2", `pane @second (tab #2 \"two\", session \"main\")`},
+		{model.ProviderCodex, "first", "new", ""},
+		{model.ProviderCodex, "chat", "new", "pane @chat."},
+		{model.ProviderClaude, "first", "new", `pane @first (tab #1 \"one\", session \"main\")`},
 	} {
 		var out strings.Builder
-		writeSessionStartContext(sock, "first", tc.provider, []byte(`{"session_id":"`+tc.sid+`"}`), &out)
+		writeSessionStartContext(sock, tc.pane, tc.provider, []byte(`{"session_id":"`+tc.sid+`"}`), &out)
 		if got := out.String(); !strings.Contains(got, tc.want) || tc.want == "" && got != "" {
 			t.Errorf("%s %s: %q, want %q", tc.provider, tc.sid, got, tc.want)
+		}
+	}
+}
+
+// TestCouncilCaller: in a split tab the verdict goes to the agent that asked
+// for the council, and to the first agent of a tab named on the command line.
+func TestCouncilCaller(t *testing.T) {
+	_, started := codexTabs(t)
+	t.Setenv("PITWALL_PANE", "split")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"why?"}, "split"},
+		{[]string{"@first", "why?"}, "first"},
+	} {
+		councilCommand(tc.args, io.Discard) // fails after the start: this daemon convenes nothing
+		select {
+		case m := <-started:
+			if m.Pane != tc.want {
+				t.Errorf("%q: verdict goes to %q, want %q", tc.args, m.Pane, tc.want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Errorf("%q started no council", tc.args)
 		}
 	}
 }
