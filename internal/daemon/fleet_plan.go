@@ -76,8 +76,8 @@ func (d *Daemon) clearFleetPlan(owner string) {
 
 // takeFleetPlan merges the plan of closed tab old into the plan of tab id,
 // which takes its workers over. id's own fields win for a task both have,
-// but a task it only queued gets the worker old started. Plans that do not
-// merge into a valid one stay as they are. Callers hold d.mu.
+// but a task it only queued gets the worker old started on the same ticket.
+// Plans that do not merge into a valid one stay as they are. Callers hold d.mu.
 func (d *Daemon) takeFleetPlan(old, id string) {
 	from, ok := d.st.Fleet[old]
 	if !ok {
@@ -92,11 +92,8 @@ func (d *Daemon) takeFleetPlan(old, id string) {
 	for _, t := range from.Tasks {
 		if mine := p.Task(t.ID); mine == nil {
 			p.Tasks = append(p.Tasks, t)
-		} else if mine.Queued() {
-			mine.Workspace, mine.QueuedAt = t.Workspace, t.QueuedAt
-			if mine.Ticket == t.Ticket {
-				mine.Landed = t.Landed
-			}
+		} else if mine.Queued() && mine.Ticket == t.Ticket { // the same id can be other work
+			mine.Workspace, mine.QueuedAt, mine.Landed = t.Workspace, t.QueuedAt, t.Landed
 		}
 	}
 	if p.Cast == nil {

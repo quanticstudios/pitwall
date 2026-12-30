@@ -684,13 +684,14 @@ func TestLandFleetTasks(t *testing.T) {
 	must(t, d.setFleetPlan("next", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1"}}}))
 	must(t, d.setFleetPlan("third", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-7"}}}))
 	d.mu.Lock()
-	gone := d.st.Fleet[orch].Clone()
+	gone, third := d.st.Fleet[orch].Clone(), d.st.Fleet["third"].Tasks[0]
+	gone.Task("t1").QueuedAt = third.QueuedAt.Add(-time.Hour)
 	d.takeFleetPlan(orch, "next")
 	d.st.Fleet["gone"] = gone
 	d.takeFleetPlan("gone", "third")
 	d.mu.Unlock()
-	if o, _ := plan(d, "third"); !o.Task("t1").Queued() {
-		t.Error("another ticket landed the task with its id")
+	if o, _ := plan(d, "third"); !o.Task("t1").Queued() || !o.Task("t1").QueuedAt.Equal(third.QueuedAt) {
+		t.Errorf("another ticket changed the task with its id: %+v", o.Task("t1"))
 	}
 	p, _ = plan(d, "next")
 	if len(p.Tasks) != 4 || p.Task("t1").Landed.IsZero() {
