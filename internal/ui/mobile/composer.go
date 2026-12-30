@@ -283,6 +283,9 @@ func (c *chatView) dock(gtx C, th *theme.Theme, env chatEnv) D {
 	case c.dockH == 0: // the chat opens as it is
 		s.card = card
 		s.up.Rest(1)
+		if card {
+			c.guard(gtx.Now) // the second tap of two that opened the chat
+		}
 	case card != s.card:
 		s.card, s.from, s.at = card, c.dockH, gtx.Now
 		c.guard(gtx.Now)

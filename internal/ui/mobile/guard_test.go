@@ -74,7 +74,16 @@ func TestSecondRequestKeepsReason(t *testing.T) {
 	g.frame(0, nil)
 	rs := g.c.card.reqs[0]
 	rs.no.why.Click()
+	g.frame(100*time.Millisecond, nil)
+	if rs.no.open {
+		t.Fatal("the tap that opened the chat reached its card")
+	}
+	g.frame(tapGuard, nil)
+	rs.no.why.Click()
 	g.frame(0, nil)
+	if !rs.no.open {
+		t.Fatal("the reason's field did not open")
+	}
 	rs.no.text.SetText("use rg")
 	g.frame(tapGuard, nil)
 	g.requests("r1", "r2")
@@ -113,7 +122,16 @@ func TestDoubleTapCancel(t *testing.T) {
 	g.frame(0, nil)
 	rs := g.c.card.reqs[0]
 	rs.no.why.Click()
+	g.frame(100*time.Millisecond, nil)
+	if rs.no.open {
+		t.Fatal("the tap that opened the chat reached its card")
+	}
+	g.frame(tapGuard, nil)
+	rs.no.why.Click()
 	g.frame(0, nil)
+	if !rs.no.open {
+		t.Fatal("the reason's field did not open")
+	}
 	g.frame(tapGuard, nil)
 	rs.no.cancel.Click()
 	g.frame(0, nil)
@@ -179,7 +197,30 @@ func TestDragBackDoesNotAllow(t *testing.T) {
 	}
 }
 
-// Two messages on their way settle: the newest rises once.
+// A double tap on an option does not answer the next question.
+func TestDoubleTapOption(t *testing.T) {
+	api := &inputAPI{}
+	_, env := chatShotBase()
+	env.Open, env.Online, env.Tab = true, true, askTab(askReq("i", colorQ("a", false), colorQ("b", false)))
+	env.Do = func(call func(context.Context, chatAPI) error, done func(error)) {
+		done(call(context.Background(), api))
+	}
+	c := newChat("c")
+	s := &dockShow{c: &c, env: env, scale: 1, text: 1}
+	s.frame(0, nil)
+	s.frame(tapGuard, nil)
+	rs := c.card.reqs[0]
+	rs.opts[0][0].Click()
+	s.frame(0, nil)
+	rs.opts[1][0].Click()
+	s.frame(150*time.Millisecond, nil)
+	if rs.step != 1 || len(rs.picked[1]) != 0 || len(api.inputs) != 0 {
+		t.Fatalf("step %d, picked %v, sent %v", rs.step, rs.picked, api.inputs)
+	}
+}
+
+// Two messages on their way settle: the newest rises once, also when the
+// older one reaches the transcript.
 func TestTwoMessagesSettle(t *testing.T) {
 	g := newMoveRig(moveEntries(1)...)
 	g.frame(0)
@@ -190,6 +231,13 @@ func TestTwoMessagesSettle(t *testing.T) {
 	g.frame(time.Second)
 	if _, moving := g.c.rise.Eval(g.now); moving || g.c.rose.Text != "two" {
 		t.Fatalf("still moving %v, on %q", moving, g.c.rose.Text)
+	}
+	sent := slices.Clone(g.c.data.Pending)
+	g.c.data.Drop(sent[0])
+	g.c.riseSettled(sent)
+	g.frame(0)
+	if _, moving := g.c.rise.Eval(g.now); moving || g.c.rose.Text != "two" {
+		t.Fatalf("the older one settled: moving %v, on %q", moving, g.c.rose.Text)
 	}
 }
 

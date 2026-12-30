@@ -228,7 +228,11 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 	}
 	for i, r := range t.Requests {
 		if i < len(k.reqs) && r.Kind == "input" {
+			step := k.reqs[i].step
 			syncReqState(k.reqs[i], r)
+			if k.reqs[i].step != step {
+				c.guard(gtx.Now)
+			}
 		}
 	}
 	done := func(msg string) func(error) {
@@ -651,6 +655,11 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 	}
 	rs.step = min(max(rs.step, 0), len(qs)-1)
 	i := rs.step
+	defer func() {
+		if rs.step != i {
+			c.guard(gtx.Now) // the next question's options come under the same finger
+		}
+	}()
 	q := qs[i]
 	if len(qs) > 1 {
 		var chips []layout.Widget

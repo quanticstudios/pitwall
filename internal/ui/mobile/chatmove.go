@@ -215,8 +215,8 @@ func (c *chatView) foldEnd() {
 // starts it for one the log did not show while it was on its way.
 func (c *chatView) riseSettled(sent []*phone.Pending) {
 	for _, p := range sent {
-		if c.data.Has(p) {
-			continue
+		if c.data.Has(p) || p != c.rose && slices.ContainsFunc(c.data.Pending, onItsWay) {
+			continue // a newer one has the move
 		}
 		for _, e := range slices.Backward(c.data.Entries) {
 			if e.Kind == flow.EntryUser {
