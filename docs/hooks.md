@@ -125,6 +125,12 @@ new session started in either shows no state until it is the only one
 there. Hooks from an agent the app-server runs, such as `codex exec` from a
 tool shell, are dropped as nested.
 
+The app-server's tool shells carry that first pane's `PITWALL_PANE` too. A
+`pitwall` command run there looks up the pane that holds the session in
+`CODEX_THREAD_ID` or `CODEX_SESSION_ID` and acts for that pane, so a worker
+or council goes to the tab whose Codex started it. A script that reads
+`$PITWALL_PANE` itself still sees the first pane.
+
 ## Plan limits
 
 Claude Code reports its 5-hour and weekly plan limits only to its status

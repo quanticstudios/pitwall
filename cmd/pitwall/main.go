@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -238,6 +239,7 @@ const usage = `usage:
 
 func main() {
 	if filepath.Base(os.Args[0]) == "tmux" {
+		claimPane("tmux")
 		exit("tmux", runTmux(os.Args[1:], os.Stdout))
 		return
 	}
@@ -246,6 +248,7 @@ func main() {
 		cmd = os.Args[1]
 	}
 	attachConsole(cmd)
+	claimPane(cmd)
 	var err error
 	switch cmd {
 	case "--version", "-v", "version":
@@ -554,71 +557,48 @@ func runHook(args []string) int {
 	}
 	sendHook(path, pane, provider, payload)
 	if agent.IsSessionStart(provider, payload) {
-		writeSessionStartContext(path, pane, os.Stdout)
+		writeSessionStartContext(path, pane, provider, payload, os.Stdout)
 	}
 	return 0
 }
 
 // writeSessionStartContext emits the Claude Code / Codex SessionStart
 // hookSpecificOutput.additionalContext line naming this pane, its tab and
-// session so an agent knows where it runs without inspecting env vars.
-func writeSessionStartContext(path, pane string, out io.Writer) {
-	tabAddr, tabName, sessName := lookupHookPane(path, pane)
+// session so an agent knows where it runs without inspecting env vars. A
+// Codex app-server's PITWALL_PANE can be another tab's (claimPane), so for
+// Codex the pane is the one the daemon gave the session, else no line.
+func writeSessionStartContext(path, pane string, provider model.Provider, payload []byte, out io.Writer) {
+	// why: a short budget, so a hook never stalls
+	st, _ := stateWithin(path, 300*time.Millisecond)
+	if provider == model.ProviderCodex {
+		if pane = sessionPane(st, hookSession(payload), pane); pane == "" {
+			return
+		}
+	}
+	tabAddr, tabName, sessName := lookupHookPane(st, pane)
 	if b := agent.SessionStartOutput(pane, tabAddr, tabName, sessName); len(b) > 0 {
 		_, _ = out.Write(append(b, '\n'))
 	}
 }
 
-// lookupHookPane best-effort resolves pane's tab address, tab title and
-// session name from the daemon within a short budget so a hook never stalls.
-func lookupHookPane(path, pane string) (tabAddr, tabName, sessName string) {
-	if path == "" || pane == "" {
+// lookupHookPane is pane's tab address, tab title and session name in st,
+// "" for each it does not have.
+func lookupHookPane(st model.State, pane string) (tabAddr, tabName, sessName string) {
+	i := slices.IndexFunc(st.Panes, func(p model.Pane) bool { return p.ID == pane })
+	if i < 0 {
 		return "", "", ""
 	}
-	nc, err := net.DialTimeout("unix", path, 200*time.Millisecond)
-	if err != nil {
+	w := st.Workspace(st.Panes[i].WorkspaceID)
+	if w == nil {
 		return "", "", ""
 	}
-	defer nc.Close()
-	_ = nc.SetDeadline(time.Now().Add(300 * time.Millisecond))
-	conn := proto.NewConn(nc)
-	if err := conn.Send(proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "cli"}); err != nil {
-		return "", "", ""
+	if s := st.Session(w.SessionID); s != nil {
+		sessName = s.Name
 	}
-	if err := conn.Send(proto.Sync{}); err != nil {
-		return "", "", ""
+	if n := slices.IndexFunc(st.Numbered(w.SessionID), func(t model.Workspace) bool { return t.ID == w.ID }); n >= 0 {
+		tabAddr = fmt.Sprintf("#%d", n+1)
 	}
-	for {
-		msg, err := conn.Recv()
-		if err != nil {
-			return "", "", ""
-		}
-		m, ok := msg.(proto.StateMsg)
-		if !ok {
-			continue
-		}
-		for _, p := range m.State.Panes {
-			if p.ID != pane {
-				continue
-			}
-			w := m.State.Workspace(p.WorkspaceID)
-			if w == nil {
-				return "", "", ""
-			}
-			if s := m.State.Session(w.SessionID); s != nil {
-				sessName = s.Name
-			}
-			tabs := m.State.Numbered(w.SessionID)
-			for i, t := range tabs {
-				if t.ID == w.ID {
-					tabAddr = fmt.Sprintf("#%d", i+1)
-					break
-				}
-			}
-			return tabAddr, tabTitle(*w), sessName
-		}
-		return "", "", ""
-	}
+	return tabAddr, tabTitle(*w), sessName
 }
 
 // sendHook forwards one hook event. It waits at most hookWait, for the

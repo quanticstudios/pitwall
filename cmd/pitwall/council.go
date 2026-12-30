@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -97,7 +98,11 @@ func councilCommand(args []string, out io.Writer) error {
 	if len(panes) == 0 {
 		return fmt.Errorf("tab %s runs no agent to give the verdict to", tabTitle(w))
 	}
-	start := proto.CouncilStart{Pane: panes[0].ID, Question: args[len(args)-1], Rounds: *rounds,
+	agent := panes[0].ID
+	if caller := os.Getenv("PITWALL_PANE"); tab == "" && slices.ContainsFunc(panes, func(p model.Pane) bool { return p.ID == caller && model.IsAgent(p.Provider) }) {
+		agent = caller // why: in a split tab the verdict goes to the agent that asked
+	}
+	start := proto.CouncilStart{Pane: agent, Question: args[len(args)-1], Rounds: *rounds,
 		Context: model.CouncilContext{Diff: *diff, Files: files}}
 	if *since > 0 {
 		start.Context.ChatSince = time.Now().Add(-*since)
