@@ -254,7 +254,7 @@ func (a *App) usageLayout(gtx C) D {
 		line()
 		add(0, 20, func(gtx C) D { return usageLine(gtx, th, "Total", u.sum.Total) })
 	}
-	rows = append(rows, func(C) D { return D{Size: image.Pt(0, a.dockH+gtx.Dp(16))} })
+	rows = append(rows, func(C) D { return D{Size: image.Pt(0, gtx.Dp(floatClear))} })
 	u.list.Axis = layout.Vertical
 	return u.list.Layout(gtx, len(rows), func(gtx C, i int) D {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
