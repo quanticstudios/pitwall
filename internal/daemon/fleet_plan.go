@@ -26,6 +26,7 @@ func (d *Daemon) setFleetPlan(owner string, p model.FleetPlan) error {
 	p = p.Clone()
 	old := d.st.Fleet[owner]
 	for i := range p.Tasks {
+		p.Tasks[i].Landed = time.Time{} // the daemon's own, which putFleetPlan keeps
 		if t := old.Task(p.Tasks[i].ID); t != nil {
 			if p.Tasks[i].Workspace == "" {
 				p.Tasks[i].Workspace = t.Workspace
@@ -59,6 +60,10 @@ func (d *Daemon) patchFleetPlan(owner string, patch model.FleetPatch) error {
 	if err := patch.Validate(); err != nil {
 		return err
 	}
+	patch.Tasks = slices.Clone(patch.Tasks)
+	for i := range patch.Tasks {
+		patch.Tasks[i].Landed = time.Time{} // as in setFleetPlan
+	}
 	return d.putFleetPlan(owner, old.Apply(patch))
 }
 
@@ -88,7 +93,10 @@ func (d *Daemon) takeFleetPlan(old, id string) {
 		if mine := p.Task(t.ID); mine == nil {
 			p.Tasks = append(p.Tasks, t)
 		} else if mine.Queued() {
-			mine.Workspace, mine.QueuedAt, mine.Landed = t.Workspace, t.QueuedAt, t.Landed
+			mine.Workspace, mine.QueuedAt = t.Workspace, t.QueuedAt
+			if mine.Ticket == t.Ticket {
+				mine.Landed = t.Landed
+			}
 		}
 	}
 	if p.Cast == nil {

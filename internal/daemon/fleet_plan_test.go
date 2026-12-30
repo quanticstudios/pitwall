@@ -656,6 +656,12 @@ func TestLandFleetTasks(t *testing.T) {
 	must(t, d.setFleetPlan(orch, p))
 	d.landFleetTasks(t.Context())
 
+	// Only git lands a task, not a client that sends the field.
+	must(t, d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t2", Ticket: "ENG-2", Landed: now}}}))
+	if o, _ := plan(d, orch); !o.Task("t2").Queued() || o.Task("t1").Queued() {
+		t.Errorf("after a client sent Landed: %+v", o.Tasks)
+	}
+
 	// A worker that leaves the plan while git runs takes its repo along.
 	d.o.LandedTickets = func(_ context.Context, repo string, _ time.Time) (map[string]time.Time, error) {
 		must(t, d.patchFleetPlan(orch, model.FleetPatch{RemoveTasks: []string{"t0"}}))
@@ -673,18 +679,25 @@ func TestLandFleetTasks(t *testing.T) {
 	// its plan, queued there or not; a tab that runs it again counts instead.
 	d.mu.Lock()
 	next := model.Workspace{ID: "next", SessionID: d.workspace(orch).SessionID}
-	d.st.Workspaces = append(d.st.Workspaces, next)
+	d.st.Workspaces = append(d.st.Workspaces, next, model.Workspace{ID: "third", SessionID: next.SessionID})
 	d.mu.Unlock()
 	must(t, d.setFleetPlan("next", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1"}}}))
+	must(t, d.setFleetPlan("third", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-7"}}}))
 	d.mu.Lock()
+	gone := d.st.Fleet[orch].Clone()
 	d.takeFleetPlan(orch, "next")
+	d.st.Fleet["gone"] = gone
+	d.takeFleetPlan("gone", "third")
 	d.mu.Unlock()
+	if o, _ := plan(d, "third"); !o.Task("t1").Queued() {
+		t.Error("another ticket landed the task with its id")
+	}
 	p, _ = plan(d, "next")
 	if len(p.Tasks) != 4 || p.Task("t1").Landed.IsZero() {
 		t.Errorf("the plan's new tab has %+v", p.Tasks)
 	}
 	for _, l := range fleet.Build(fleet.Input{State: snapshot(d), Now: now}).Lanes() {
-		if l.Task == "t1" || l.Task == "t3" && len(l.WaitsFor) > 0 {
+		if l.Owner == "next" && (l.Task == "t1" || l.Task == "t3" && len(l.WaitsFor) > 0) {
 			t.Errorf("lane %s still waits: %+v", l.Task, l.WaitsFor)
 		}
 	}
