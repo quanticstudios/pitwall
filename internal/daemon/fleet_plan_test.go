@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/forge"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
@@ -600,5 +601,109 @@ func TestMendFleetPlans(t *testing.T) {
 	got, _ := plan(d, next)
 	if len(got.Tasks) != 3 || got.Task("t1").Workspace != "w1" || got.Task("t2").Workspace != "w2" || !got.Task("t3").Queued() {
 		t.Fatalf("mended plan %+v", got.Tasks)
+	}
+}
+
+// TestLandFleetTasks: a queued task whose ticket landed after it was queued
+// leaves the queue and holds nothing back, in the repo of the plan's tab or
+// of a closed worker, and setting the plan again does not requeue it.
+func TestLandFleetTasks(t *testing.T) {
+	d, _, orch := closedDaemon(t, t.TempDir())
+	must(t, d.setFleetPlan(orch, model.FleetPlan{Tasks: []model.FleetTask{
+		{ID: "t0", Ticket: "ENG-0", Workspace: "w0"},
+		{ID: "t1", Ticket: "ENG-1"},
+		{ID: "t2", Ticket: "ENG-2"},
+		{ID: "t3", Ticket: "ENG-3", WaitsFor: []model.FleetWait{{Task: "t1"}}},
+		{ID: "t4"},
+	}}))
+	now := time.Now()
+	d.mu.Lock()
+	d.workspace(orch).RepoRoot = "/lead"
+	d.st.Closed = append(d.st.Closed, model.ClosedTab{ID: "c0", ClosedAt: now, Tab: model.Workspace{ID: "w0", RepoRoot: "/work"}})
+	d.mu.Unlock()
+	d.o.LandedTickets = func(_ context.Context, repo string, _ time.Time) (map[string]time.Time, error) {
+		if repo == "/lead" {
+			return map[string]time.Time{"ENG-2": now.Add(-time.Hour), "": now.Add(time.Hour)}, nil
+		}
+		return map[string]time.Time{"ENG-0": now.Add(time.Hour), "ENG-1": now.Add(time.Hour)}, nil
+	}
+	d.landFleetTasks(t.Context())
+	again, _ := plan(d, orch)
+	again = again.Clone()
+	for i := range again.Tasks {
+		again.Tasks[i].Landed = time.Time{}
+	}
+	must(t, d.setFleetPlan(orch, again))
+
+	p, _ := plan(d, orch)
+	var queued []string
+	for _, task := range p.Tasks {
+		if task.Queued() {
+			queued = append(queued, task.ID)
+		}
+	}
+	if !slices.Equal(queued, []string{"t2", "t3", "t4"}) || !p.Task("t0").Landed.IsZero() {
+		t.Fatalf("queued %v, tasks %+v", queued, p.Tasks)
+	}
+
+	// Another ticket under the same id is new work, planned now.
+	other := p.Clone()
+	other.Task("t1").Ticket, other.Task("t1").QueuedAt = "ENG-9", now.Add(-time.Hour)
+	must(t, d.setFleetPlan(orch, other))
+	if o, _ := plan(d, orch); !o.Task("t1").Queued() || o.Task("t1").QueuedAt.Before(now) {
+		t.Errorf("a new ticket kept what the old one had: %+v", o.Task("t1"))
+	}
+	must(t, d.setFleetPlan(orch, p))
+	d.landFleetTasks(t.Context())
+
+	// Only git lands a task, not a client that sends the field.
+	must(t, d.patchFleetPlan(orch, model.FleetPatch{Tasks: []model.FleetTask{{ID: "t2", Ticket: "ENG-2", Landed: now}}}))
+	if o, _ := plan(d, orch); !o.Task("t2").Queued() || o.Task("t1").Queued() {
+		t.Errorf("after a client sent Landed: %+v", o.Tasks)
+	}
+
+	// A worker that leaves the plan while git runs takes its repo along.
+	d.o.LandedTickets = func(_ context.Context, repo string, _ time.Time) (map[string]time.Time, error) {
+		must(t, d.patchFleetPlan(orch, model.FleetPatch{RemoveTasks: []string{"t0"}}))
+		if repo == "/work" {
+			return map[string]time.Time{"ENG-2": now.Add(time.Hour)}, nil
+		}
+		return nil, nil
+	}
+	d.landFleetTasks(t.Context())
+	if o, _ := plan(d, orch); !o.Task("t2").Queued() {
+		t.Error("a repo that left the plan landed a task")
+	}
+
+	// A closed orchestrator's landed task stays landed in the tab that takes
+	// its plan, queued there or not; a tab that runs it again counts instead.
+	d.mu.Lock()
+	next := model.Workspace{ID: "next", SessionID: d.workspace(orch).SessionID}
+	d.st.Workspaces = append(d.st.Workspaces, next, model.Workspace{ID: "third", SessionID: next.SessionID})
+	d.mu.Unlock()
+	must(t, d.setFleetPlan("next", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1"}}}))
+	must(t, d.setFleetPlan("third", model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-7"}}}))
+	d.mu.Lock()
+	gone, third := d.st.Fleet[orch].Clone(), d.st.Fleet["third"].Tasks[0]
+	gone.Task("t1").QueuedAt = third.QueuedAt.Add(-time.Hour)
+	d.takeFleetPlan(orch, "next")
+	d.st.Fleet["gone"] = gone
+	d.takeFleetPlan("gone", "third")
+	d.mu.Unlock()
+	if o, _ := plan(d, "third"); !o.Task("t1").Queued() || !o.Task("t1").QueuedAt.Equal(third.QueuedAt) {
+		t.Errorf("another ticket changed the task with its id: %+v", o.Task("t1"))
+	}
+	p, _ = plan(d, "next")
+	if len(p.Tasks) != 4 || p.Task("t1").Landed.IsZero() {
+		t.Errorf("the plan's new tab has %+v", p.Tasks)
+	}
+	for _, l := range fleet.Build(fleet.Input{State: snapshot(d), Now: now}).Lanes() {
+		if l.Owner == "next" && (l.Task == "t1" || l.Task == "t3" && len(l.WaitsFor) > 0) {
+			t.Errorf("lane %s still waits: %+v", l.Task, l.WaitsFor)
+		}
+	}
+	must(t, d.attachFleetTask("next", "t1", orch))
+	if p, _ = plan(d, "next"); !p.Task("t1").Landed.IsZero() {
+		t.Error("a task a tab runs again still counts as landed")
 	}
 }

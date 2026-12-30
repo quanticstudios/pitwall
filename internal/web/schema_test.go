@@ -415,6 +415,7 @@ func TestFleetEventMatchesSchema(t *testing.T) {
 						Lane:     "normal",
 						QueuedAt: time.Date(2026, 12, 11, 16, 0, 0, 0, time.UTC),
 					},
+					{ID: "DEMO-2", Ticket: "DEMO-2", Landed: time.Date(2026, 12, 11, 17, 0, 0, 0, time.UTC)},
 				},
 			},
 		},

@@ -50,6 +50,7 @@ func retroState(start time.Time) model.State {
 				{ID: "DEMO-3", Ticket: "DEMO-3", Workspace: "w3", Stack: "st", Outcome: &model.FleetOutcome{Started: start, Agent: "qa", Drivers: []string{"Neon"}}},
 				{ID: "DEMO-4", Ticket: "DEMO-4", Workspace: "w4"},
 				{ID: "DEMO-5", Ticket: "DEMO-5"},
+				{ID: "landed", Ticket: "DEMO-99", Landed: start}, // no worker and nothing left to do: not in a retro
 			},
 		}},
 	}

@@ -26,6 +26,7 @@ func (d *Daemon) setFleetPlan(owner string, p model.FleetPlan) error {
 	p = p.Clone()
 	old := d.st.Fleet[owner]
 	for i := range p.Tasks {
+		p.Tasks[i].Landed = time.Time{} // the daemon's own, which putFleetPlan keeps
 		if t := old.Task(p.Tasks[i].ID); t != nil {
 			if p.Tasks[i].Workspace == "" {
 				p.Tasks[i].Workspace = t.Workspace
@@ -59,6 +60,10 @@ func (d *Daemon) patchFleetPlan(owner string, patch model.FleetPatch) error {
 	if err := patch.Validate(); err != nil {
 		return err
 	}
+	patch.Tasks = slices.Clone(patch.Tasks)
+	for i := range patch.Tasks {
+		patch.Tasks[i].Landed = time.Time{} // as in setFleetPlan
+	}
 	return d.putFleetPlan(owner, old.Apply(patch))
 }
 
@@ -71,8 +76,8 @@ func (d *Daemon) clearFleetPlan(owner string) {
 
 // takeFleetPlan merges the plan of closed tab old into the plan of tab id,
 // which takes its workers over. id's own fields win for a task both have,
-// but a task it only queued gets the worker old started. Plans that do not
-// merge into a valid one stay as they are. Callers hold d.mu.
+// but a task it only queued gets the worker old started on the same ticket.
+// Plans that do not merge into a valid one stay as they are. Callers hold d.mu.
 func (d *Daemon) takeFleetPlan(old, id string) {
 	from, ok := d.st.Fleet[old]
 	if !ok {
@@ -87,8 +92,8 @@ func (d *Daemon) takeFleetPlan(old, id string) {
 	for _, t := range from.Tasks {
 		if mine := p.Task(t.ID); mine == nil {
 			p.Tasks = append(p.Tasks, t)
-		} else if mine.Queued() {
-			mine.Workspace, mine.QueuedAt = t.Workspace, t.QueuedAt
+		} else if mine.Queued() && mine.Ticket == t.Ticket { // the same id can be other work
+			mine.Workspace, mine.QueuedAt, mine.Landed = t.Workspace, t.QueuedAt, t.Landed
 		}
 	}
 	if p.Cast == nil {
@@ -234,9 +239,21 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 		return err
 	}
 	now := time.Now()
+	old := d.st.Fleet[owner]
 	for i := range p.Tasks {
-		if p.Tasks[i].Queued() && p.Tasks[i].QueuedAt.IsZero() {
-			p.Tasks[i].QueuedAt = now
+		t := &p.Tasks[i]
+		if previous := old.Task(t.ID); previous != nil {
+			if previous.Ticket != t.Ticket { // other work: what landed before it was planned is not it
+				t.QueuedAt, t.Landed = time.Time{}, time.Time{}
+			} else if t.Landed.IsZero() {
+				t.Landed = previous.Landed
+			}
+		}
+		if t.Workspace != "" {
+			t.Landed = time.Time{} // a tab does it again, and says itself how far it is
+		}
+		if t.Queued() && t.QueuedAt.IsZero() {
+			t.QueuedAt = now
 		}
 	}
 	bound := map[string]string{}
@@ -256,7 +273,6 @@ func (d *Daemon) putFleetPlan(owner string, p model.FleetPlan) error {
 			}
 		}
 	}
-	old := d.st.Fleet[owner]
 	for _, t := range old.Tasks {
 		if bound[t.Workspace] == "" {
 			if l := d.taskLane(t.Workspace); l != nil && t.Outcome != nil {

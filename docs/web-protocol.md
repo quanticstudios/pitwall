@@ -1459,7 +1459,8 @@ tab that has left pitwall's history, or an agent that could not start. After
 an error the old agent still runs, or its tab is still closed.
 
 A task's `Outcome` counts its rounds in `Fixes` and keeps their `Rejected`
-approaches and its first prompt, `Task`.
+approaches and its first prompt, `Task`. `Landed` is when the default branch
+got a commit for the ticket of a task no tab ran; such a task has no lane.
 
 <a id="pull-requests"></a>
 ## Pull requests

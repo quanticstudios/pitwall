@@ -126,7 +126,9 @@ type Options struct {
 	Stats     func(ctx context.Context, worktree string) (model.BranchStats, error)
 	// StatsFrom is Stats against branch onto (gitstat.StatsFrom), for a
 	// stacked worker; nil uses Stats.
-	StatsFrom         func(ctx context.Context, worktree, onto string) (model.BranchStats, error)
+	StatsFrom func(ctx context.Context, worktree, onto string) (model.BranchStats, error)
+	// LandedTickets is gitstat.LandedTickets; nil leaves tasks queued.
+	LandedTickets     func(ctx context.Context, repoRoot string, since time.Time) (map[string]time.Time, error)
 	AddWorktree       func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom) (path, branch string, err error)
 	AddSparseWorktree func(ctx context.Context, repoRoot, name string, from model.WorktreeFrom, sparse []string) (path, branch string, err error)
 	RemoveWorktree    func(ctx context.Context, repoRoot, path string, deleteBranch, force bool) error
@@ -532,6 +534,7 @@ func Defaults() Options {
 		Branch:            gitBranch,
 		Stats:             gitstat.Stats,
 		StatsFrom:         gitstat.StatsFrom,
+		LandedTickets:     gitstat.LandedTickets,
 		AddWorktree:       gitstat.AddWorktree,
 		AddSparseWorktree: gitstat.AddSparseWorktree,
 		RemoveWorktree:    gitstat.RemoveWorktree,
@@ -3151,6 +3154,7 @@ func (d *Daemon) statsLoop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		d.refreshStats(ctx, "")
+		d.landFleetTasks(ctx)
 		d.checkClosed()
 		select {
 		case <-ctx.Done():

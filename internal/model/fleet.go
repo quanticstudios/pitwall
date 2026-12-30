@@ -53,7 +53,8 @@ type FleetWait struct {
 }
 
 // FleetTask is one piece of planned work. A task with no Workspace is
-// queued; launching it, or attaching a tab to it, sets Workspace.
+// queued until it lands; launching it, or attaching a tab to it, sets
+// Workspace.
 type FleetTask struct {
 	ID       string      // stable within its plan
 	Ticket   string      `json:",omitempty"`
@@ -70,10 +71,13 @@ type FleetTask struct {
 	Workspace string        `json:",omitempty"`
 	QueuedAt  time.Time     `json:",omitzero"`
 	Outcome   *FleetOutcome `json:",omitempty"`
+	// Landed is when the default branch got a commit for the ticket of a
+	// task no tab ran. The daemon fills it in.
+	Landed time.Time `json:",omitzero"`
 }
 
-// Queued reports whether t has no tab yet.
-func (t FleetTask) Queued() bool { return t.Workspace == "" }
+// Queued reports whether t has no tab yet and its work has not landed.
+func (t FleetTask) Queued() bool { return t.Workspace == "" && t.Landed.IsZero() }
 
 // Task returns the task with id, or nil.
 func (p *FleetPlan) Task(id string) *FleetTask {

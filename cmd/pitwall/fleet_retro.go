@@ -110,6 +110,9 @@ func collectRetro(st model.State, owner string, since time.Time, events []timelo
 			queued = append(queued, ticket)
 			continue
 		}
+		if t.Workspace == "" {
+			continue // landed without a worker
+		}
 		w := retroWorker{Ticket: ticket, Title: retroLine(t.Title), Tab: "gone"}
 		var lane model.Lane
 		var pane string
