@@ -1241,12 +1241,30 @@ func (c *chat) write() error {
 // an error, a refusal for the client, the caller puts the old queue back, so
 // pitwall never accepts a message it did not store.
 func (c *chat) storeQueue() error {
-	c.cfgDirty = true
-	if err := c.write(); err != nil {
-		log.Printf("chat %s: config: %q", c.id, err)
-		return chatError{"busy", "not saved: pitwall cannot write this chat to disk: " + diskReason(err)}
+	err := c.storeSending()
+	if errors.Is(err, store.ErrUnsynced) {
+		// why: a restart loads the change, so a client told to send it again would send it twice.
+		c.failed(err)
+		return nil
 	}
-	return nil
+	return c.refused(err)
+}
+
+// storeSending writes the queue with its Sending marks. Unlike storeQueue it
+// also fails when a power cut may undo the write: without its mark a sent
+// message goes again.
+func (c *chat) storeSending() error {
+	c.cfgDirty = true
+	return c.write()
+}
+
+// refused is a failed write of the queue as the client gets it.
+func (c *chat) refused(err error) error {
+	if err == nil {
+		return nil
+	}
+	log.Printf("chat %s: config: %q", c.id, err)
+	return chatError{"busy", "not saved: pitwall cannot write this chat to disk: " + diskReason(err)}
 }
 
 // diskReason is err without the path of the file, for the user.
@@ -2092,9 +2110,9 @@ func (d *Daemon) chatJoin(ctx context.Context, c *chat, m session.Message, how s
 		q := &c.cfg.Queue[i]
 		q.Sending = q.Sending || slices.ContainsFunc(rows, func(r session.QueuedMessage) bool { return r.ID == q.ID })
 	}
-	if err := c.storeQueue(); err != nil {
+	if err := c.storeSending(); err != nil {
 		c.cfg.Queue = queue
-		return "", "", err
+		return "", "", c.refused(err)
 	}
 	c.cfg.Queue = keep
 	if s := c.snap; !s.Busy() && len(s.PendingUserInputs) == 0 && len(s.PendingApprovals) == 0 {
@@ -2218,8 +2236,8 @@ func (c *chat) prompt(m session.Message, steer bool) {
 }
 
 // chatNext starts the next turn from the queue once the chat is idle,
-// unless an interrupt holds the queue, the provider is not running or
-// chatWait says why it waits: the first message that did not fail, and
+// unless an interrupt holds the queue, the provider is not running, the
+// chat is not saved or chatWait says why it waits: the first message that did not fail, and
 // the plain ones right after it (joins), as one prompt. Its rows wait in
 // the queue marked Sending until the turn took them, so a restart in
 // between shows them as maybe sent (unsent) instead of sending them twice.
@@ -2236,6 +2254,10 @@ func (d *Daemon) chatNext(ctx context.Context, c *chat) {
 			})
 		}
 		return
+	}
+	c.publish() // the turn that just ended goes to the log first, which may fail
+	if c.unsaved {
+		return // resave sends them
 	}
 	var texts []string
 	var alone []bool
@@ -2263,7 +2285,7 @@ func (d *Daemon) chatSendRows(ctx context.Context, c *chat, i, n int) error {
 		c.cfg.Queue[i+k].Sending = true
 	}
 	c.syncQueue()
-	if err := c.storeQueue(); err != nil {
+	if err := c.storeSending(); err != nil {
 		for k := range rows {
 			c.cfg.Queue[i+k].Sending = false
 		}
@@ -2449,7 +2471,7 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 			c.cfg.Queue[i].Error = ""
 			if err := d.chatSendRows(ctx, c, i, 1); err != nil {
 				c.cfg.Queue = queue
-				return "", "", err
+				return "", "", c.refused(err)
 			}
 			if j := slices.IndexFunc(c.cfg.Queue, func(o session.QueuedMessage) bool { return o.ID == q.ID }); j >= 0 && c.cfg.Queue[j].Error != "" {
 				return "", "", errors.New(c.cfg.Queue[j].Error)
@@ -2458,9 +2480,9 @@ func (d *Daemon) chatQueue(ctx context.Context, c *chat, m proto.ChatQueue) (str
 		}
 		// Marked on disk first, as chatSendRows does, so a restart does not send a steered message again.
 		c.cfg.Queue[i].Sending = true
-		if err := c.storeQueue(); err != nil {
+		if err := c.storeSending(); err != nil {
 			c.cfg.Queue = queue
-			return "", "", err
+			return "", "", c.refused(err)
 		}
 		c.cfg.Queue = slices.Delete(c.cfg.Queue, i, i+1)
 		turn, note, err := d.chatSend(ctx, c, session.Message{ID: q.ID, Text: q.Text, Attachments: q.Attachments, Skill: q.Skill}, m.Action)

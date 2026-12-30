@@ -247,3 +247,110 @@ func TestChatFullDiskTranscript(t *testing.T) {
 		t.Fatalf("transcript on disk %q, want %q", ids(got), ids(want))
 	}
 }
+
+// noFolderSync makes the folder sync after a write to the chat's folder
+// fail: the new file is in place, but a power cut may bring the old one back.
+func noFolderSync(t *testing.T, root, chat string) (fix func()) {
+	t.Helper()
+	unixPerms(t)
+	dir := filepath.Join(root, chat)
+	if err := os.Chmod(dir, 0300); err != nil { // files can come and go, the folder does not open
+		t.Fatal(err)
+	}
+	fix = func() {
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(fix)
+	return fix
+}
+
+// TestChatQueueFolderSyncRestart: a message that reached config.json is
+// accepted although the folder did not sync, because a restart loads it. The
+// chat says it is not saved.
+func TestChatQueueFolderSyncRestart(t *testing.T) {
+	parallel(t)
+	root := t.TempDir()
+	f := &fakes{statsCalls: map[string]int{}}
+	opts := func(o *Options) {
+		o.Chats = root
+		o.Providers = map[model.Provider]session.Provider{model.ProviderCodex: &stubProvider{}}
+	}
+	hello := proto.Hello{Version: proto.Version, Level: proto.Level, Kind: "gui", Cwd: t.TempDir()}
+	sock, stop := runWith(t, f, opts)
+	gui := dialHello(t, sock, hello)
+	r := chatCall[proto.ChatResult](gui, proto.ChatNew{Provider: model.ProviderCodex, Dir: t.TempDir(), Prompt: "long job"})
+	if r.Code != "" {
+		t.Fatalf("new: %+v", r)
+	}
+	id := r.Chat
+	waitChat(gui, "running", func(s model.State) bool { return chatOf(s).State == session.StateRunning })
+	fix := noFolderSync(t, root, id)
+	if r := chatCall[proto.ChatResult](gui, proto.ChatSend{Chat: id, Text: "kept"}); r.Code != "" {
+		t.Fatalf("queue without a folder sync: %+v, want it accepted: a restart sends it", r)
+	}
+	if got, want := diskQueue(t, root, id), []string{"kept"}; !slices.Equal(got, want) {
+		t.Fatalf("queue on disk %q, want %q", got, want)
+	}
+	stop()
+	fix()
+	sock, stop = runWith(t, f, opts)
+	defer stop()
+	gui = dialHello(t, sock, hello)
+	waitChat(gui, "chat back", func(s model.State) bool { c := chatOf(s); return c.ID == id && c.Queued == 1 })
+}
+
+// TestChatFolderSyncRecovers: without a folder sync the chat says so and
+// sends nothing from the queue, whose mark a power cut could undo, until the
+// folder syncs.
+func TestChatFolderSyncRecovers(t *testing.T) {
+	parallel(t)
+	d, drv, root, id := fullDiskChat(t)
+	drv.steer = nil // it takes a message mid-turn
+	fix := noFolderSync(t, root, id)
+	if r := chatDo(t, d, proto.ChatQueue{Chat: id, Action: "steer", ID: chatSnap(t, d, id).QueuedInputs[1].ID}); r.Code != "busy" {
+		t.Fatalf("steer without a folder sync: %+v, want busy", r)
+	}
+	drv.end(session.TurnCompleted)
+	eventually(t, "the turn's end", func() bool { return !chatSnap(t, d, id).Busy() })
+	s := chatSnap(t, d, id)
+	if got := systemLines(s); len(got) != 1 || !strings.Contains(got[0], "cannot save this chat: permission denied") {
+		t.Fatalf("system lines %q, want one that says it is not saved", got)
+	}
+	if got := drv.got(); len(got) != 1 || len(s.QueuedInputs) != 3 {
+		t.Fatalf("driver calls %q with %d queued, want nothing sent", got, len(s.QueuedInputs))
+	}
+	fix()
+	eventually(t, "the queue to go", func() bool { return len(drv.got()) == 2 })
+}
+
+// TestChatQueueWaitsForTranscript: a turn's end the log could not take holds
+// the queue until the transcript is on disk, also while config.json can be
+// written.
+func TestChatQueueWaitsForTranscript(t *testing.T) {
+	parallel(t)
+	d, drv, root, id := fullDiskChat(t)
+	c, err := d.chat(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.run(func() { c.log.Close() }) // appends fail, config.json does not
+	drv.end(session.TurnCompleted)
+	eventually(t, "the turn's end", func() bool { return !chatSnap(t, d, id).Busy() || len(drv.got()) > 1 })
+	if r := chatDo(t, d, proto.ChatSend{Chat: id, Text: "four", How: "queue"}); r.Code != "" {
+		t.Fatalf("queue with a writable config: %+v", r)
+	}
+	if got := drv.got(); len(got) != 1 {
+		t.Fatalf("driver calls %q before the transcript was saved", got)
+	}
+	if got, want := diskQueue(t, root, id), []string{"one", "two", "three", "four"}; !slices.Equal(got, want) {
+		t.Fatalf("queue on disk %q, want %q", got, want)
+	}
+	c.run(func() {
+		if c.log, _, _, _, err = eventlog.Open(filepath.Join(root, id)); err != nil {
+			t.Error(err)
+		}
+	})
+	eventually(t, "the queue to go", func() bool { return len(drv.got()) == 2 })
+}

@@ -504,7 +504,8 @@ func keep(path string, data []byte) error {
 }
 
 // WriteAtomic writes data to path through a temp file and a rename, so a
-// crash leaves the old file or the new one. The file is 0600.
+// crash leaves the old file or the new one. The file is 0600. An error that
+// is ErrUnsynced came after the rename.
 func WriteAtomic(path string, data []byte) error { return writeAtomic(path, data, true) }
 
 // writeAtomic is WriteAtomic; without sync, the caller syncs the folder.
@@ -534,8 +535,15 @@ func writeAtomic(path string, data []byte, sync bool) error {
 	if !sync {
 		return nil
 	}
-	return syncDir(dir)
+	if err := syncDir(dir); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsynced, err)
+	}
+	return nil
 }
+
+// ErrUnsynced is WriteAtomic's error when path holds the new data but the
+// folder did not sync, so a power cut may bring the old data back.
+var ErrUnsynced = errors.New("written, but the folder did not sync")
 
 // syncDir makes the renames in dir durable. A variable so tests can fail it.
 var syncDir = func(dir string) error {

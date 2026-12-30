@@ -649,6 +649,8 @@ Changes use `session.patch`, including an empty array when the last message
 leaves.
 A change pitwall cannot write to disk answers `busy` with the reason, and the
 queue stays as it was, in the snapshot and on disk.
+When the write reached the file but the disk did not confirm it, the change
+counts, because a restart loads it, and the chat says it is not saved.
 The chat gets a `system` item that says it is not saved, also when a turn
 runs while the disk is full. Pitwall tries again every 2 seconds and adds
 another `system` item once the chat is saved. Queued messages wait until then.
