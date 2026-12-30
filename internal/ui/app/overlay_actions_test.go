@@ -234,7 +234,7 @@ func TestFleetRespawnClearsOldRefusal(t *testing.T) {
 func TestFleetCrewReturnYieldsToPalette(t *testing.T) {
 	var r *input.Router
 	u, _, keys, frame, focused := fleetWindow(t, &r)
-	u.nav.panelOpen = true
+	u.nav.setPanel(true)
 	for range 20 {
 		frame()
 	}

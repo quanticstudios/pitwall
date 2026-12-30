@@ -62,7 +62,7 @@ func (u *ui) openCouncil(st *model.State, ws string) {
 	if ws != u.nav.workspace {
 		u.nav.selectWorkspace(st, ws, "")
 	}
-	u.nav.panelOpen = true
+	u.nav.setPanel(true)
 	u.panel.ask = &councilAsk{ws: ws}
 	if u.invalidate != nil {
 		u.invalidate()

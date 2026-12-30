@@ -128,6 +128,7 @@ func Run(b Backend) error {
 	u.nav.sidebarHidden = u.gui.SidebarHidden
 	u.nav.sidebarTabs = u.gui.SidebarTabs
 	u.nav.sidebarFolders = u.gui.SidebarFolders
+	u.nav.panelTabs = u.gui.PanelTabs
 	u.sidebarShown = u.nav.sidebarHidden
 	u.welcome.on = u.gui.Welcome && Host == "" // a host's agents are not on this PATH
 	stop := make(chan struct{})
@@ -377,6 +378,7 @@ type ui struct {
 	sidebarSeen  map[string]string // tabs and folders seen open, by id, to their host
 	slideAt      time.Time
 	panelShown   bool
+	panelWS      string // the tab panelShown is about
 	panelAt      time.Time
 
 	// focusReq is the latest attach request, kept until its session is in
@@ -453,7 +455,7 @@ type ui struct {
 	linkBackdrop                           int
 	relaunchTried, quit, offline           bool
 
-	panel       sidePanel                    // the agent panel on the right while nav.panelOpen
+	panel       sidePanel                    // the agent panel on the right while nav.panelOpen()
 	transcripts map[string]*panel.Transcript // the chat tabs', by chat id, see chatTranscript
 	chatHead    chatHead                     // the chat tab's header, or its terminal view's bar
 	paneHeads   map[string]*chatHead         // the pane chats' headers, by pane id
@@ -886,7 +888,7 @@ func (u *ui) layout(gtx gl.Context) {
 	}
 	if OpenPanel && u.nav.workspace != "" {
 		OpenPanel = false
-		u.nav.panelOpen = true
+		u.nav.setPanel(true)
 	}
 	if PeekTab != "" && u.nav.workspace != "" {
 		u.openPeek(&st, PeekTab, "")
@@ -1044,9 +1046,13 @@ func (u *ui) layout(gtx gl.Context) {
 	// The sidebar slides in or out and pushes them along; the agent panel
 	// slides in from the right edge (aide's 200ms ease-out).
 	u.syncCrewAutoOpen(&st)
+	u.flushSidebarChange(&st)
 	shown := u.slide(gtx, u.slideAt, !hidden) // how much of the sidebar shows
-	sideOpen := u.nav.panelOpen && !u.settings.Shown() && !u.review.on && !u.fleetShown()
-	if sideOpen != u.panelShown {
+	sideOpen := u.nav.panelOpen() && !u.settings.Shown() && !u.review.on && !u.fleetShown()
+	if u.nav.workspace != u.panelWS {
+		// why: a slide here would show one tab's panel leaving with another tab's content
+		u.panelWS, u.panelShown, u.panelAt = u.nav.workspace, sideOpen, time.Time{}
+	} else if sideOpen != u.panelShown {
 		u.panelShown, u.panelAt = sideOpen, gtx.Now
 	}
 	pshown := u.slide(gtx, u.panelAt, sideOpen)

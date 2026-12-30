@@ -39,8 +39,8 @@ func TestHostStaysOffLocalPaths(t *testing.T) {
 	u.panel.mu.Lock()
 	watching := u.panel.watching
 	u.panel.mu.Unlock()
-	if !u.nav.panelOpen || watching != "" {
-		t.Errorf("panel open %v, watching %q", u.nav.panelOpen, watching)
+	if !u.nav.panelOpen() || watching != "" {
+		t.Errorf("panel open %v, watching %q", u.nav.panelOpen(), watching)
 	}
 
 	local := t.TempDir()

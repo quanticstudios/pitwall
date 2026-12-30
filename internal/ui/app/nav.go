@@ -122,8 +122,8 @@ type nav struct {
 	sidebarHidden  bool              // window's left sidebar setting; toggle_sidebar flips it when nothing overrides the tab
 	sidebarTabs    map[string]string // per-tab left sidebar override ("open" or "closed"), by tab id
 	sidebarFolders map[string]string // per-folder left sidebar override ("open" or "closed"), by group id
-	sidebarEdits   []sidebarEdit     // pending sidebar edits to apply to gui.json
-	panelOpen      bool              // toggle_panel flips it; kept for the window's life only
+	sidebarEdits   []sidebarEdit     // pending sidebar and panel edits to apply to gui.json
+	panelTabs      map[string]string // the tabs whose agent panel is "open", by tab id; toggle_panel flips the current tab's
 
 	// An OpenPane is in flight: the workspace and the panes it had, so the
 	// pane that shows up next gets focus.
@@ -1167,7 +1167,7 @@ func (n *nav) globalOp(st *model.State, act string) any {
 	case "hide_machine_load":
 		n.machineLoad = config.MachineLoadOff
 	case "toggle_panel":
-		n.panelOpen = !n.panelOpen
+		n.setPanel(!n.panelOpen())
 	case "find":
 		n.find = n.focused() != ""
 	case "scrollback_browser":
