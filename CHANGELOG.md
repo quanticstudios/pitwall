@@ -24,6 +24,18 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.13
+
+- Pitwall refuses a queued message, or an edit, removal or move in the queue, when it cannot save it, for example on a full disk, and says why. Before, it accepted the message and a restart lost it.
+- A chat Pitwall cannot save says so in the chat, and Pitwall saves it by itself once there is space again.
+- With several Codex tabs open, workers, councils and messages a Codex starts attach to its own tab, not to the Codex tab opened first. The note a Codex session gets about where it runs names its own tab too.
+- A council started from a split tab gives its verdict to the agent that asked, not to the tab's first agent.
+- Files a Codex agent links in its reply show as a link with the file's name, not as raw `:codex-file-citation{…}` text.
+- The agent panel on the right opens and closes for each tab on its own, and every tab keeps its choice across restarts. Ctrl+Shift+L, the panel button and Crew opening by itself change only the tab you are in.
+- Crew no longer keeps finished work as queued. When a commit whose subject starts with a planned task's ticket reaches the default branch, the task leaves the queue, also when no worker tab ran it.
+- A long queue in Crew shows its first five tasks, with **Show N more** for the rest.
+- Settings, Appearance, Sidebar has a Ports switch. Turn it off to hide dev server ports, such as `:3010`, on the tab rows.
+
 ## v0.6.12
 
 - `/secret` in the chat composer gives Claude Code, Codex or Antigravity a password, key or token as a private file. The message carries its name and path, never the value, and the file goes when the tab closes or after 24 hours.

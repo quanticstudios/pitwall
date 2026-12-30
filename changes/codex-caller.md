@@ -1,2 +1,0 @@
-- With several Codex tabs open, workers, councils and messages a Codex starts attach to its own tab, not to the Codex tab opened first. The note a Codex session gets about where it runs names its own tab too.
-- A council started from a split tab gives its verdict to the agent that asked, not to the tab's first agent.
