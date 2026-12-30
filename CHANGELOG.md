@@ -24,6 +24,30 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.14
+
+- The phone app slides into a chat, a file or a terminal screen, and you can drag back out from the left edge.
+- The phone app's Agents, Tabs and Usage screens have a one-row header, so the list starts higher up, and one dock at the bottom with the three tabs and a round button that starts an agent. It takes the place of the prompt box.
+- A tab's row on the phone says its state in words before the branch, or the command it wants to run, with Allow and Deny under it.
+- At the largest text sizes the phone's lists wrap names and grow buttons, so nothing is cut off.
+- The phone's Agents list shows each command in its own box, and a ring around each icon tells working, waiting, stopped and done apart.
+- Allow turns green and the card folds away at once. If the answer does not get through, the card comes back and says why.
+- Swiped cards follow your finger and leave at its speed, and stopped agents have a Reply button that opens their chat.
+- The phone app's chat header is one line under the title: the state, how long the turn has run and the machine. When a turn ends, its ring closes into a check.
+- In a phone chat, a message you send rises into place, and tool rows slide open and shut. The row you tap stays where it is on the screen.
+- Latest message is in the phone chat's menu while you are scrolled up.
+- In the phone app, the message box is one row until you tap it, then it opens to show its tools.
+- In the phone app, an approval, a plan or a question takes the message box's place, and a long command or plan scrolls inside its card.
+- In the phone app, "Deny and tell it why" opens a field and sends your reason with the denial, for agents that read one.
+- The phone app's model picker, sessions, Crew and New tab are bottom sheets you can drag, flick or tap away.
+- The phone's model picker marks the model a chat runs on, also when new chats can no longer pick it.
+- New tab on the phone opens over the list and keeps what you typed when you close it.
+- The phone app's Usage tab warns first about a plan limit that runs out before it resets or is over 90% used, and says when it resets.
+- The Usage tab lists the fullest limit first. A tick on each bar shows where even use would be by now.
+- Short notes, such as "Copied the link.", sit just above the phone app's bottom controls and leave sooner.
+- The phone app gives a light vibration under your finger, when touch feedback is on in Android's settings.
+- The phone app stops its animations when Android's animations are off.
+
 ## v0.6.13
 
 - Pitwall refuses a queued message, or an edit, removal or move in the queue, when it cannot save it, for example on a full disk, and says why. Before, it accepted the message and a restart lost it.
