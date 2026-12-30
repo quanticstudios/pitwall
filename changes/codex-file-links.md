@@ -1,0 +1,1 @@
+- Files a Codex agent links in its reply show as a link with the file's name, not as raw `:codex-file-citation{…}` text.

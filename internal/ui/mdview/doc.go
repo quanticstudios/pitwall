@@ -12,7 +12,9 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
+	gparser "github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // Kind is what a Block draws as.
@@ -74,7 +76,8 @@ type Block struct {
 	Slug string
 }
 
-var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
+var md = goldmark.New(goldmark.WithExtensions(extension.GFM),
+	goldmark.WithParserOptions(gparser.WithInlineParsers(util.Prioritized(citations{}, 150))))
 
 // Parse turns markdown into the blocks the reader draws.
 func Parse(src []byte) []Block {
