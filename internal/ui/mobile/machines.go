@@ -177,6 +177,7 @@ func (a *App) machinesLayout(gtx C) {
 		layout.Spacer{Height: 24}.Layout,
 	)
 
+	a.dockH = 0
 	shellCollapsible(gtx, th, collapsibleShell{
 		title: "Machines",
 		lead:  func(gtx C) D { return topRoundButton(gtx, th, &v.back, "Back", shellBackIcon) },

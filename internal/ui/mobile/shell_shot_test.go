@@ -259,8 +259,7 @@ func attachShotFixtureIcons(t *testing.T, a *App, repoForTab map[string]string) 
 }
 
 // proposalTabsScrollApp extends proposalTabsApp with extra tabs on laptop
-// below the fold so the Tabs list can scroll cleanly through and past the
-// collapsible large title band.
+// below the fold so the Tabs list can scroll.
 func proposalTabsScrollApp(th *theme.Theme, now time.Time) *App {
 	a := proposalTabsApp(th, now)
 	ago := func(m time.Duration) int64 { return now.Add(-m * time.Minute).UnixNano() }
@@ -283,7 +282,7 @@ func proposalTabsScrollApp(th *theme.Theme, now time.Time) *App {
 }
 
 // proposalMachinesScrollApp builds a Machines screen with enough paired
-// machines to scroll past its collapsible large title band.
+// machines to scroll.
 func proposalMachinesScrollApp(th *theme.Theme, now time.Time) *App {
 	ms := []phone.Machine{
 		{ID: "d", Name: "desktop", Server: "https://desktop.tailnet.ts.net"},
@@ -305,8 +304,8 @@ func proposalMachinesScrollApp(th *theme.Theme, now time.Time) *App {
 	return a
 }
 
-// TestListScreensShots renders Agents, Tabs (top, mid-collapse and collapsed)
-// and Machines (top and collapsed) at 360x760 dp, scale 2, dark, into
+// TestListScreensShots renders Agents, Tabs (at the top and scrolled)
+// and Machines (the same) at 360x760 dp, scale 2, dark, into
 // PITWALL_SHOTS for visual review.
 func TestListScreensShots(t *testing.T) {
 	dir := os.Getenv("PITWALL_SHOTS")

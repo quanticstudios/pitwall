@@ -663,23 +663,13 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 			}),
 			layout.Flexed(1, func(gtx C) D {
 				if shown != nil && !shown.online && shown.offline == "" {
-					return layout.Center.Layout(gtx, func(gtx C) D {
-						gtx.Constraints.Min = image.Point{}
-						return midFlex(gtx,
-							layout.Rigid(func(gtx C) D { return spinner(gtx, 16, th.Readable(th.Blue, th.Surface)) }),
-							layout.Rigid(layout.Spacer{Width: 10}.Layout),
-							layout.Rigid(func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, "Connecting to "+shown.m.Name+"…") }),
-						)
-					})
-				}
-				msg := "No agents are running."
-				if len(a.newLinks()) > 0 {
-					msg = "No agents are running. Use the box below to start one."
+					return connecting(gtx, th, shown.m.Name)
 				}
 				if v.searching || v.onlyWaiting {
-					msg = "No matching agents."
+					return emptyState(gtx, th, "search", "No matching agents", "Try another search or filter.", nil, "")
 				}
-				return layout.Center.Layout(gtx, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Muted, 0, msg) })
+				msg, action := a.startHint("run claude or codex in any pitwall tab", "Start an agent")
+				return emptyState(gtx, th, "bot", "No agents running", msg, &a.list.newTab, action)
 			}),
 		)
 		return d, 0
