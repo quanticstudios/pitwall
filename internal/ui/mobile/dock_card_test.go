@@ -351,3 +351,17 @@ func TestDockShots(t *testing.T) {
 		snap(s, "question"+at)
 	}
 }
+
+// Back shuts the reason field before it leaves the chat.
+func TestBackClosesDenyReason(t *testing.T) {
+	c := newChat("p")
+	c.swap.card = true
+	c.card.reqs = []*reqState{{}}
+	c.card.reqs[0].no.open = true
+	if !c.handleBack(layout.Context{Ops: new(op.Ops)}) || c.card.reqs[0].no.open {
+		t.Error("Back did not close the reason field")
+	}
+	if c.handleBack(layout.Context{Ops: new(op.Ops)}) {
+		t.Error("a second Back stayed in the chat")
+	}
+}

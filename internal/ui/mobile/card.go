@@ -65,6 +65,18 @@ func (d *denial) reason() string {
 	return strings.TrimSpace(d.text.Text())
 }
 
+// closeReason shuts the card's open reason fields, for Back, and reports
+// whether one was open.
+func (k *cardState) closeReason() bool {
+	open := k.no.open
+	k.no.open = false
+	for _, rs := range k.reqs {
+		open = open || rs.no.open
+		rs.no.open = false
+	}
+	return open
+}
+
 // takesReason is whether t's agent reads why a request of kind was
 // denied. Antigravity, ACP agents and a Codex plan drop or refuse it.
 func takesReason(t remote.Tab, kind string) bool {

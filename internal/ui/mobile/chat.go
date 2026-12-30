@@ -270,6 +270,7 @@ func (c *chatView) handleBack(gtx C) bool {
 		c.cmp.menu = ""
 	case len(c.slashes.Rows()) > 0:
 		c.slashes.Close(c.cmp.ed.Text())
+	case c.swap.card && c.card.closeReason():
 	default:
 		return false
 	}
