@@ -138,6 +138,9 @@ func (a *App) setFocused(focused bool, now time.Time) {
 			l.conn.Foreground(focused)
 		}
 	}
+	if focused {
+		followSystemMotion() // at start and on each return: the setting can change in between
+	}
 	if !focused && a.focused {
 		a.leaveChat() // the screen went off or another app came up: no longer watching
 	}

@@ -16,6 +16,7 @@ import android.net.NetworkRequest;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.ContentInfo;
+import android.view.HapticFeedbackConstants;
 import android.view.OnReceiveContentListener;
 import android.view.View;
 import android.view.ViewTreeObserver;
@@ -108,9 +109,14 @@ public final class PhotoPick {
     private static final String GRANT = "pitwall.inputContentInfo";
     private static int inserts; // keyboard images taken, for their ids; the UI thread's alone
 
-    // mode: 0 opens the photo picker, 1 reads the clipboard, 2 accepts keyboard images.
+    // mode: 0 opens the photo picker, 1 reads the clipboard, 2 accepts keyboard images,
+    // 3 is a light vibration, which Android skips when the user turned touch feedback off.
     public static void start(final View view, final int mode) {
         view.post(new Runnable() { public void run() {
+            if (mode == 3) {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                return;
+            }
             Activity activity = (Activity) view.getContext();
             if (mode == 2) {
                 watchNetwork(activity.getApplicationContext());
