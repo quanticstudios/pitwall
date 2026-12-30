@@ -1,6 +1,7 @@
 package mdview
 
 import (
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
@@ -68,6 +69,9 @@ func (citations) Parse(_ ast.Node, block text.Reader, _ gparser.Context) ast.Nod
 			block.Advance(len(raw))
 			c := &citation{raw: string(raw), name: dest, dest: dest}
 			if !webLink.MatchString(dest) {
+				if u, err := url.Parse(strings.NewReplacer("#", "%23", "?", "%3F").Replace(dest)); err == nil && strings.EqualFold(u.Scheme, "file") {
+					dest = fileURLPath(u.Path)
+				}
 				c.name = path.Base(strings.ReplaceAll(dest, `\`, "/"))
 				c.dest = escapeLine(citeEscape.Replace(dest))
 			}
@@ -85,11 +89,15 @@ func escapeLine(p string) string {
 }
 
 // healCitation drops a citation still being written at the end of tail,
-// unless it is in code. open is what tail's markers leave open before it.
+// unless it is or may be in code. open is what tail's markers leave open before it.
 func healCitation(tail string, open func(string) []string) string {
 	at := citeOpen.FindStringIndex(tail)
 	if at == nil || strings.Contains(tail[:at[0]], "```") || strings.Contains(tail[:at[0]], "~~~") {
 		return tail
+	}
+	line := tail[strings.LastIndexByte(tail[:at[0]], '\n')+1 : at[0]]
+	if strings.HasPrefix(line, "    ") || strings.HasPrefix(line, "\t") {
+		return tail // may be indented code
 	}
 	for _, tok := range open(tail[:at[0]]) {
 		if tok[0] == '`' {

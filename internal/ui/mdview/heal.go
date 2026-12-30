@@ -100,7 +100,7 @@ func Heal(src string) string {
 	}
 	if cut := healCitation(tail, scan); cut != tail {
 		body = strings.TrimRight(body[:len(body)-(len(tail)-len(cut))], " \t")
-		tail = body[min(start, len(body)):]
+		src, tail = body, body[min(start, len(body)):]
 	}
 	open := scan(tail)
 	if len(open) == 0 && strings.HasSuffix(tail, "`") {

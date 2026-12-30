@@ -105,6 +105,8 @@ func (p Place) URL() string {
 	}
 }
 
+var escapedColon = regexp.MustCompile(`(?i)%3a`)
+
 // lineAnchor is a #fragment that names lines, as code hosts write them:
 // L42, L42C7, L42-L60, L42-60.
 var lineAnchor = regexp.MustCompile(`^L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$`)
@@ -129,15 +131,16 @@ func FileLink(link string) (p Place, ok bool) {
 		}
 		path, _, _ = strings.Cut(path, "?")
 	}
-	// why: before decoding, so report%3A10 stays a file's name.
+	// why: an escaped colon is part of the name, as in report%3A10, and no path has a NUL.
+	if un, err := url.PathUnescape(escapedColon.ReplaceAllString(path, "%00")); err == nil {
+		path = un
+	}
 	if m := lineSuffix.FindString(path); m != "" {
 		path = strings.TrimSuffix(path, m)
 		first, _, _ := strings.Cut(m[1:], ":")
 		p.Lines.From = lineNo(first)
 	}
-	if un, err := url.PathUnescape(path); err == nil {
-		path = un
-	}
+	path = strings.ReplaceAll(path, "\x00", ":")
 	if isURL {
 		path = fileURLPath(path)
 	}
