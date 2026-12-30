@@ -58,6 +58,44 @@ type newForm struct {
 	sending            bool
 	note               string
 	focus              *widget.Editor // a pick asks to type here next frame
+	unfocus            bool           // the list's search must not keep the keyboard
+	last               newPicks
+	started            bool // it started its tab, so the next one begins anew
+}
+
+// newPicks are what was picked in a form that closed before it started a tab.
+type newPicks struct {
+	machine, session, dir, agent string
+	typed, worktree              bool
+}
+
+// keepPicks remembers what is picked, for the form to open with again.
+func (f *newForm) keepPicks() {
+	if !f.loaded || f.started || f.agent >= len(f.opts.Agents) {
+		return
+	}
+	f.last = newPicks{machine: f.machine, session: f.session, agent: f.opts.Agents[f.agent].ID, typed: f.typed(), worktree: f.worktree}
+	if !f.typed() {
+		f.last.dir = f.opts.Folders[f.folder].Path
+	}
+}
+
+// pickLast picks again what keepPicks remembers, as far as it is on offer.
+func (f *newForm) pickLast() {
+	p := f.last
+	if p.machine != f.machine || p.session != f.session {
+		return
+	}
+	if at := slices.IndexFunc(f.opts.Agents, func(o remote.Agent) bool { return o.ID == p.agent }); at >= 0 {
+		f.agent = at
+	}
+	at := slices.IndexFunc(f.opts.Folders, func(o remote.Folder) bool { return o.Path == p.dir })
+	if p.typed {
+		at = len(f.opts.Folders)
+	}
+	if at >= 0 {
+		f.folder, f.worktree = at, p.worktree
+	}
 }
 
 func (f *newForm) btn(m map[string]*widget.Clickable, k string) (map[string]*widget.Clickable, *widget.Clickable) {
@@ -161,8 +199,13 @@ func (a *App) openNewWith(machine, brief string) {
 		return
 	}
 	f := &a.form
+	if f.sending {
+		f.on = true // the same start, still on its way
+		return
+	}
+	f.keepPicks()
 	path, branch, kept := f.path.Text(), f.branch.Text(), f.brief.Text()
-	*f = newForm{on: true, gen: f.gen, sheet: f.sheet}
+	*f = newForm{on: true, gen: f.gen, sheet: f.sheet, last: f.last, unfocus: true}
 	f.path.SetText(path)
 	f.branch.SetText(branch)
 	if brief == "" {
@@ -174,7 +217,7 @@ func (a *App) openNewWith(machine, brief string) {
 	target := ls[0].m.ID
 	for _, l := range ls {
 		f.machines = append(f.machines, l.m.ID)
-		if machine != "" && l.m.ID == machine {
+		if l.m.ID == machine || machine == "" && l.m.ID == f.last.machine && f.session == f.last.session {
 			target = l.m.ID
 		}
 	}
@@ -203,6 +246,7 @@ func (a *App) loadNew(machine string) {
 			return
 		}
 		f.setOptions(o)
+		f.pickLast()
 	})
 }
 
@@ -228,10 +272,13 @@ func (a *App) startNew() {
 		f.sending = false
 		if err != nil {
 			f.note = sentence(err.Error())
+			if !f.on {
+				a.showToast(time.Now(), "The agent did not start. "+f.note)
+			}
 			return
 		}
 		closed := !f.on
-		*f = newForm{gen: f.gen, sheet: f.sheet, session: f.session, machines: f.machines, machine: f.machine, opts: f.opts, loaded: true, folder: f.folder, agent: f.agent}
+		*f = newForm{gen: f.gen, sheet: f.sheet, session: f.session, machines: f.machines, machine: f.machine, opts: f.opts, loaded: true, folder: f.folder, agent: f.agent, started: true}
 		// why: the chat may cover the list at once, with no more frames of the
 		// sheet; it must not be found still closing on the way back.
 		f.sheet.pos.Go(time.Now(), 0, anim.Move)
@@ -253,6 +300,11 @@ func (a *App) newLayout(gtx C) {
 	f, th := &a.form, a.th
 	if !f.sheet.up(f.on) {
 		return
+	}
+	if f.unfocus {
+		f.unfocus = false
+		gtx.Execute(key.FocusCmd{})
+		gtx.Execute(key.SoftKeyboardCmd{})
 	}
 	was := f.on
 	for f.on {

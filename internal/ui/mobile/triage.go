@@ -41,6 +41,23 @@ type triageView struct {
 	clearFilter                                  widget.Clickable
 	searching                                    bool
 	onlyWaiting                                  bool
+	order                                        string    // the requests shown, to see them move
+	steady                                       time.Time // the cards' buttons take taps from then on
+}
+
+// guard holds the cards' buttons for tapGuard once their order changes: the
+// second tap of two on Allow must not allow the card that moves up.
+func (v *triageView) guard(now time.Time, items []triageItem) {
+	order := "|"
+	for _, it := range items {
+		if c := v.cards[it.key()]; it.Group == needsYou && (c == nil || !c.leaving) {
+			order += it.key() + "=" + requestKey(it.Tab) + "|"
+		}
+	}
+	if v.order != "" && order != v.order {
+		v.steady = now.Add(tapGuard)
+	}
+	v.order = order
 }
 
 // triageCard is one card's widgets, its drag and how it leaves the feed.
@@ -420,7 +437,7 @@ type swipe struct {
 	v                float32 // the finger's speed as it let go, in pixels a second
 	trail            []fingerAt
 	down, took, vert bool
-	ticked           bool
+	over             int // the side whose commit point the card is past, as swipeVerdict
 }
 
 // slop is how far a finger moves before the drag is a swipe or a scroll.
@@ -473,9 +490,10 @@ func (s *swipe) update(gtx C, tag event.Tag, width int) int {
 			x := s.base + d.X
 			s.x.Rest(x)
 			s.trail = append(s.trail, fingerAt{e.Time, d.X})
-			if !s.ticked && swipeVerdict(x, width) != 0 {
-				s.ticked = true
-				tick()
+			if over := swipeVerdict(x, width); over != s.over {
+				if s.over = over; over != 0 {
+					tick()
+				}
 			}
 		case pointer.Release:
 			if !s.down || e.PointerID != s.id {
@@ -594,6 +612,7 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		v.list.Position = layout.Position{}
 	}
 	items, hidden := a.feedItems(gtx)
+	v.guard(gtx.Now, items)
 	items = slices.DeleteFunc(items, func(it triageItem) bool { return !v.matches(it) })
 
 	var rows []layout.Widget
@@ -642,7 +661,7 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rigids(rows)...)
 			}),
 			layout.Flexed(1, func(gtx C) D {
-				if shown != nil && !shown.online && shown.offline == "" {
+				if shown != nil && !shown.online && shown.offline == "" && len(a.newLinks()) == 0 {
 					return connecting(gtx, th, shown.m.Name)
 				}
 				if v.searching || v.onlyWaiting {
@@ -790,7 +809,7 @@ func (a *App) agentIcon(gtx C, it triageItem, base color.NRGBA) D {
 		defer op.Offset(image.Pt(x+(disc-size)/2, y+(disc-size)/2)).Push(gtx.Ops).Pop()
 		sidebar.AgentMark(gtx, prov, size, th.Fg)
 	}
-	return stateRing(gtx, th, it.Tab, l != nil && l.online, func(gtx C) D {
+	return stateRing(gtx, th, it.Tab, l != nil && l.online, a.spinFrom, func(gtx C) D {
 		s := gtx.Dp(28)
 		if d := a.drawAgentRepoIcon(gtx, it.Machine.ID, it.Tab, s); d.Size.X == 0 {
 			mark(gtx, 0, 0, gtx.Dp(16), s, th.SurfaceElevated)
@@ -941,11 +960,12 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	}
 	// why: a tap on a button inside the card reaches the card's own Clickable too.
 	denied, allowed := c.deny.Clicked(gtx), c.allow.Clicked(gtx)
+	early := gtx.Now.Before(a.triage.steady)
 	picked := false
 	for i := range seatOpts {
 		if c.options[i].Clicked(gtx) {
 			picked = true
-			if live {
+			if live && !early {
 				a.dockAnswer(request, i)
 			}
 		}
@@ -954,6 +974,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	tapped := denied || allowed || picked || laterTap || openBtnTap
 	if !c.leaving {
 		switch {
+		case early && tapped:
 		case laterTap && it.Group == needsYou:
 			later(0)
 		case openBtnTap, cardTap && !tapped:
@@ -965,7 +986,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	canAllow := answerable && live
 	if it.Group == needsYou && !c.leaving && !tapped {
 		switch dir := c.drag.update(gtx, c, width); {
-		case dir > 0 && canAllow && !c.drag.ticked:
+		case dir > 0 && canAllow && c.drag.over != dir:
 			// why: a quick flick may throw a card to Later, but it must not run a command.
 		case dir > 0 && canAllow:
 			if act(true, flyFor); c.leaving {

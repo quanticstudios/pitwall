@@ -7,6 +7,7 @@ package mobile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"runtime"
 	"slices"
@@ -56,12 +57,14 @@ func Theme() *theme.Theme {
 // App is the app's state; Run owns it, on the window's goroutine. Other
 // goroutines hand it work through post.
 type App struct {
-	w       *app.Window
-	th      *theme.Theme
-	dir     string
-	ui      chan func()
-	closed  chan struct{}
-	updates phoneUpdates
+	spinFrom time.Time // the working rings turn for a while from then
+	spinOn   string    // the screen they turn on
+	w        *app.Window
+	th       *theme.Theme
+	dir      string
+	ui       chan func()
+	closed   chan struct{}
+	updates  phoneUpdates
 
 	fleet        *phone.Fleet // nil while no machine is paired
 	links        map[string]*link
@@ -760,6 +763,9 @@ func (a *App) layoutFrame(gtx C) {
 	paint.Fill(gtx.Ops, a.th.Bg)
 	gtx.Metric.PxPerDp *= zoom
 	gtx.Metric.PxPerSp *= zoom
+	if on := fmt.Sprint(a.focused, a.chat == nil, a.list.tab()); on != a.spinOn {
+		a.spinOn, a.spinFrom = on, gtx.Now
+	}
 	a.navLayout(gtx)
 	a.drawToast(realDp(gtx))
 }

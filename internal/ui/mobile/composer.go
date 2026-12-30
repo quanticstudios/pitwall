@@ -272,7 +272,7 @@ type dockSwap struct {
 // the user answers with a message, or in the tab, leaves the composer.
 func docks(env chatEnv) bool {
 	t := env.Tab
-	return env.Open && (t.Question != nil || t.Answer || len(t.Requests) > 0 || t.State == "pending-approval")
+	return env.Open && (t.Question != nil || t.Answer || len(t.Requests) > 0)
 }
 
 // dock draws the bottom of the chat: the composer, or the card of what
@@ -285,6 +285,7 @@ func (c *chatView) dock(gtx C, th *theme.Theme, env chatEnv) D {
 		s.up.Rest(1)
 	case card != s.card:
 		s.card, s.from, s.at = card, c.dockH, gtx.Now
+		c.guard(gtx.Now)
 		s.up.Rest(0)
 		s.up.Go(gtx.Now, 1, anim.Move)
 	}
@@ -389,7 +390,7 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 	}
 	c.imageClicks(gtx, env)
 	// why: Clicked hands each tap out once, so Stop and Send read it once
-	switch tapped := k.send.Clicked(gtx); {
+	switch tapped := c.hit(gtx, &k.send); {
 	case tapped && st == sendStop:
 		c.stopTurn(env)
 		st = sendSending

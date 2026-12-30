@@ -121,9 +121,12 @@ func (c *chatView) toggleWork(w *workRow) {
 // startMoves starts the move of a message just sent, and ends the one of a
 // Worked line that has opened or shut.
 func (c *chatView) startMoves(gtx C) {
-	for _, p := range c.data.Pending {
-		if onItsWay(p) && p != c.rose {
-			c.rose, c.rising = p, true
+	// why: only the newest, or two on their way would take the move from each other in every frame.
+	for _, p := range slices.Backward(c.data.Pending) {
+		if onItsWay(p) {
+			c.rising = c.rising || p != c.rose
+			c.rose = p
+			break
 		}
 	}
 	if c.rising {

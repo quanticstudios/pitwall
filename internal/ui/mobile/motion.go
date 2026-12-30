@@ -74,6 +74,9 @@ func pressDepth(gtx C, c *widget.Clickable) float32 {
 // ringSize is stateRing's side. A 28dp icon leaves the ring a 4dp gap.
 const ringSize unit.Dp = 40
 
+// ringSpins is how many turns, of a second each, a working ring makes.
+const ringSpins = 20
+
 // ringShape is how stateRing tells t's state: the ring's color, its dashes
 // (0 for a full ring), how much of each dash is drawn, and whether it turns.
 func ringShape(th *theme.Theme, t remote.Tab, online bool) (col color.NRGBA, dashes int, fill float32, turns bool) {
@@ -96,8 +99,10 @@ func ringShape(th *theme.Theme, t remote.Tab, online bool) (col color.NRGBA, das
 }
 
 // stateRing draws w, a row's icon, in the middle of a 40dp ring that shows
-// t's state by shape as well as color. Only a working agent's ring turns.
-func stateRing(gtx C, th *theme.Theme, t remote.Tab, online bool, w layout.Widget) D {
+// t's state by shape as well as color. Only a working agent's ring turns, for
+// ringSpins turns from the time spin: a list left open must not redraw for as
+// long as an agent works.
+func stateRing(gtx C, th *theme.Theme, t remote.Tab, online bool, spin time.Time, w layout.Widget) D {
 	size := gtx.Dp(ringSize)
 	col, dashes, fill, turns := ringShape(th, t, online)
 	line := 2.2 * gtx.Metric.PxPerDp
@@ -108,8 +113,8 @@ func stateRing(gtx C, th *theme.Theme, t remote.Tab, online bool, w layout.Widge
 		return mid.Add(f32.Pt(r*float32(cos), r*float32(sin)))
 	}
 	var turn float64
-	if turns && !anim.Reduced() {
-		turn = float64(gtx.Now.UnixMilli()%1000) / 1000 * 2 * math.Pi
+	if at := gtx.Now.Sub(spin).Seconds(); turns && at >= 0 && at < ringSpins && !anim.Reduced() {
+		turn = at * 2 * math.Pi
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
 	}
 	var p clip.Path

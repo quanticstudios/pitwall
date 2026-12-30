@@ -18,7 +18,7 @@ func (c *chatView) terminalQuestion(gtx C, th *theme.Theme, env chatEnv, done fu
 		if k.busy || !env.Online {
 			return
 		}
-		k.busy = true
+		k.begin("")
 		env.Do(func(ctx context.Context, api chatAPI) error {
 			a, ok := api.(interface {
 				Question(context.Context, string, string, int, string) error
@@ -67,7 +67,7 @@ func (c *chatView) terminalQuestion(gtx C, th *theme.Theme, env chatEnv, done fu
 	})
 	live := !k.busy && env.Online
 	for i, o := range q.Options {
-		if k.questionBtns[i].Clicked(gtx) {
+		if c.hit(gtx, &k.questionBtns[i]) {
 			answer(i, "")
 		}
 		opt, idx := o, i
@@ -83,7 +83,7 @@ func (c *chatView) terminalQuestion(gtx C, th *theme.Theme, env chatEnv, done fu
 	if q.Other {
 		w = append(w, btnWrap(func(gtx C) D { return cardField(gtx, th, &k.other, &k.otherBox, typeHint(len(q.Options))) }))
 		canSendOther := live && strings.TrimSpace(k.other.Text()) != ""
-		if k.otherSend.Clicked(gtx) && canSendOther {
+		if c.hit(gtx, &k.otherSend) && canSendOther {
 			answer(-2, k.other.Text())
 		}
 		if len(q.Options) == 0 || strings.TrimSpace(k.other.Text()) != "" {
@@ -91,16 +91,16 @@ func (c *chatView) terminalQuestion(gtx C, th *theme.Theme, env chatEnv, done fu
 		}
 	}
 	if q.Submit {
-		if k.submit.Clicked(gtx) {
+		if c.hit(gtx, &k.submit) {
 			answer(-1, "")
 		}
 		w = append(w, btnWrap(func(gtx C) D { return cardButton(gtx, th, &k.submit, true, live, "Submit") }))
 	}
 	if q.CanBack || q.CanNext {
-		if k.qBack.Clicked(gtx) && q.CanBack {
+		if c.hit(gtx, &k.qBack) && q.CanBack {
 			answer(-3, "")
 		}
-		if k.qNext.Clicked(gtx) && q.CanNext {
+		if c.hit(gtx, &k.qNext) && q.CanNext {
 			answer(-4, "")
 		}
 		switch {

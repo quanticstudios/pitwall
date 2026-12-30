@@ -73,9 +73,11 @@ func TestDenyWithReason(t *testing.T) {
 		done(call(context.Background(), api))
 	}}
 	var c chatView
+	now := time.Unix(100, 0)
 	draw := func() C {
 		ops.Reset()
-		gtx := C{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(360, 700)}}
+		now = now.Add(tapGuard) // each tap comes once the buttons have settled
+		gtx := C{Ops: &ops, Source: r.Source(), Now: now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(360, 700)}}
 		c.askCard(gtx, Theme(), env)
 		r.Frame(&ops)
 		return gtx

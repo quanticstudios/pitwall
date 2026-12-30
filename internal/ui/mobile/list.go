@@ -485,13 +485,16 @@ func (a *App) tabsBody(gtx C, showPrompt bool, headPad int) (D, int) {
 			gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-headPad, 0)
 			gtx.Constraints.Min.Y = min(gtx.Constraints.Min.Y, gtx.Constraints.Max.Y)
 		}
+		if len(a.newLinks()) > 0 {
+			shown = nil // another machine can start one, and the dock leaves its button to this body
+		}
 		if shown != nil && !shown.online && shown.offline == "" {
 			return connecting(gtx, th, shown.m.Name), 0
 		}
 		switch {
-		case shown == nil:
+		case shown == nil && len(a.newLinks()) == 0:
 			return D{Size: gtx.Constraints.Max}, 0
-		case !shown.online:
+		case shown != nil && !shown.online:
 			// why: the offline bar above says why; a blank body read as a broken app
 			return emptyState(gtx, th, "wifi-off", shown.m.Name+" is offline", "Tabs show here once it connects.", nil, ""), 0
 		}
@@ -893,7 +896,7 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(44))
 			row := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
-					return stateRing(gtx, th, t, online, func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) })
+					return stateRing(gtx, th, t, online, a.spinFrom, func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) })
 				}),
 				layout.Rigid(layout.Spacer{Width: 12}.Layout),
 				layout.Flexed(1, func(gtx C) D {

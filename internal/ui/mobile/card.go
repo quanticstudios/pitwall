@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/io/key"
@@ -39,6 +40,7 @@ type cardState struct {
 	allow, deny, desktop, openScreen widget.Clickable
 	reqs                             []*reqState
 	busy                             bool
+	call                             *cardCall // the newest call, so an older one's end is not this card's
 	note                             string
 	bad                              bool
 	questionBtns                     []widget.Clickable
@@ -48,6 +50,36 @@ type cardState struct {
 	qBack, qNext                     widget.Clickable
 	draft                            string // the box's text when the terminal question came
 	no                               denial
+}
+
+// cardCall is one call the card made, for the request id, "" for none.
+type cardCall struct{ id string }
+
+// begin marks the card busy with a call for the request id.
+func (k *cardState) begin(id string) { k.busy, k.call = true, &cardCall{id} }
+
+// ends returns what reports, when the call just begun is over, whether the
+// card still waits for it.
+func (k *cardState) ends() func() bool {
+	call := k.call
+	return func() bool {
+		if k.call != call {
+			return false
+		}
+		k.busy = false
+		return true
+	}
+}
+
+// tapGuard is how long a button that has just come under the finger takes no
+// tap: one meant for what was there must not answer an agent.
+const tapGuard = 500 * time.Millisecond
+
+func (c *chatView) guard(now time.Time) { c.steady = now.Add(tapGuard) }
+
+// hit reports a tap on b, but for one within tapGuard of a move.
+func (c *chatView) hit(gtx C, b *widget.Clickable) bool {
+	return b.Clicked(gtx) && !gtx.Now.Before(c.steady)
 }
 
 // denial is a Deny that can carry a reason: a field that opens on demand.
@@ -91,17 +123,19 @@ func takesReason(t remote.Tab, kind string) bool {
 	return false
 }
 
-// rows are the card's buttons: no beside yes, then why, which opens the
+// denyRows are the card's buttons: no beside yes, then why, which opens the
 // field; with it open, the field over Cancel and no. why "" leaves the
 // reason out.
-func (d *denial) rows(gtx C, th *theme.Theme, no, yes *widget.Clickable, noText, yesText, why, hint string, live bool) []layout.Widget {
-	if d.why.Clicked(gtx) && live {
+func (c *chatView) denyRows(gtx C, th *theme.Theme, d *denial, no, yes *widget.Clickable, noText, yesText, why, hint string, live bool) []layout.Widget {
+	if c.hit(gtx, &d.why) && live {
 		d.open = true
+		c.guard(gtx.Now)
 		gtx.Execute(key.FocusCmd{Tag: &d.text})
 		gtx.Execute(key.SoftKeyboardCmd{Show: true})
 	}
-	if d.cancel.Clicked(gtx) {
+	if c.hit(gtx, &d.cancel) {
 		d.open = false
+		c.guard(gtx.Now)
 	}
 	if d.open && why != "" {
 		return []layout.Widget{
@@ -119,6 +153,7 @@ func (d *denial) rows(gtx C, th *theme.Theme, no, yes *widget.Clickable, noText,
 // reqState is one of a chat tab's requests: an approval, a plan or a
 // question, answered by its id.
 type reqState struct {
+	id                         string
 	allow, session, deny, send widget.Clickable
 	back, next                 widget.Clickable
 	chips                      []widget.Clickable // per question step pill
@@ -132,6 +167,11 @@ type reqState struct {
 	textBoxes                  []widget.Clickable
 	draft                      string // the box's text when the request came
 	sent                       string // the answers, once sent: the card shows them
+}
+
+// fits reports whether the state still has a place for each part of r.
+func (rs *reqState) fits(r remote.Request) bool {
+	return slices.EqualFunc(rs.opts, r.Questions, func(o []widget.Clickable, q session.Question) bool { return len(o) == len(q.Options) })
 }
 
 func cardKey(t remote.Tab) string {
@@ -153,12 +193,25 @@ func cardKey(t remote.Tab) string {
 func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 	k, t := &c.card, env.Tab
 	if key := cardKey(t); key != k.key {
+		old := *k
+		if old.key != "" {
+			c.guard(gtx.Now)
+		}
 		*k = cardState{key: key, detail: layout.List{Axis: layout.Vertical}, scroll: layout.List{Axis: layout.Vertical}, draft: c.cmp.ed.Text()}
 		if t.Question != nil {
 			k.questionBtns = make([]widget.Clickable, len(t.Question.Options))
 		}
 		for _, r := range t.Requests {
+			// why: another request coming or going must not lose a reason or a pick.
+			if at := slices.IndexFunc(old.reqs, func(rs *reqState) bool { return rs.id == r.ID && rs.fits(r) }); at >= 0 {
+				k.reqs = append(k.reqs, old.reqs[at])
+				if old.busy && old.call.id == r.ID {
+					k.busy, k.call = true, old.call
+				}
+				continue
+			}
 			rs := &reqState{
+				id:        r.ID,
 				tuiStep:   -1,
 				chips:     make([]widget.Clickable, len(r.Questions)),
 				picked:    make([][]string, len(r.Questions)),
@@ -179,8 +232,11 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 		}
 	}
 	done := func(msg string) func(error) {
+		mine := k.ends()
 		return func(err error) {
-			k.busy = false
+			if !mine() {
+				return
+			}
 			if err != nil {
 				k.note, k.bad = err.Error(), true
 				return
@@ -192,7 +248,7 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 		}
 	}
 	answer := func(allow bool) {
-		k.busy = true
+		k.begin("")
 		pane, at, why := t.Pane, t.At, k.no.reason()
 		env.Do(func(ctx context.Context, api chatAPI) error {
 			if !allow && why != "" {
@@ -203,15 +259,15 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 		},
 			done(map[bool]string{true: "Allowed.", false: "Denied."}[allow]))
 	}
-	if k.allow.Clicked(gtx) && !k.busy && env.Online && t.AllowBlocked == "" {
+	if c.hit(gtx, &k.allow) && !k.busy && env.Online && t.AllowBlocked == "" {
 		answer(true)
 	}
-	if k.deny.Clicked(gtx) && !k.busy && env.Online {
+	if c.hit(gtx, &k.deny) && !k.busy && env.Online {
 		answer(false)
 	}
 
-	if k.desktop.Clicked(gtx) && !k.busy && env.Online && env.OpenDesktop != nil {
-		k.busy = true
+	if c.hit(gtx, &k.desktop) && !k.busy && env.Online && env.OpenDesktop != nil {
+		k.begin("")
 		env.OpenDesktop(done("Opened on desktop."))
 	}
 	live := !k.busy && env.Online
@@ -254,9 +310,9 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 		switch {
 		case t.Answer && t.AllowBlocked != "":
 			w = append(w, gap(10), func(gtx C) D { return label(gtx, th, th.UIFont, 13.5, th.Muted, 0, t.AllowBlocked) })
-			w = append(w, k.no.rows(gtx, th, &k.deny, &k.desktop, "Deny", "Open on desktop", why, denyHint, live)...)
+			w = append(w, c.denyRows(gtx, th, &k.no, &k.deny, &k.desktop, "Deny", "Open on desktop", why, denyHint, live)...)
 		case t.Answer:
-			w = append(w, k.no.rows(gtx, th, &k.deny, &k.allow, "Deny", "Allow", why, denyHint, live)...)
+			w = append(w, c.denyRows(gtx, th, &k.no, &k.deny, &k.allow, "Deny", "Allow", why, denyHint, live)...)
 		case t.State == "awaiting-input" && t.Reply:
 			if k.note == "" {
 				k.note = "Type your answer below."
@@ -267,7 +323,7 @@ func (c *chatView) askCard(gtx C, th *theme.Theme, env chatEnv) D {
 			}
 		default:
 			if screenAction(env) {
-				if k.openScreen.Clicked(gtx) {
+				if c.hit(gtx, &k.openScreen) {
 					c.scr.show()
 				}
 				w = append(w, gap(12), func(gtx C) D { return cardButton(gtx, th, &k.openScreen, true, true, "Open screen") })
@@ -545,7 +601,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			})
 		}
 		approve := func(decision, msg string) {
-			k.busy = true
+			k.begin(r.ID)
 			reason := ""
 			if decision == "deny" {
 				reason = rs.no.reason()
@@ -553,13 +609,13 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			id := r.ID
 			env.Do(func(ctx context.Context, api chatAPI) error { return api.Approve(ctx, chat, id, decision, reason) }, done(msg))
 		}
-		if rs.allow.Clicked(gtx) && !k.busy && env.Online {
+		if c.hit(gtx, &rs.allow) && !k.busy && env.Online {
 			approve("allow", "Allowed.")
 		}
-		if rs.session.Clicked(gtx) && !k.busy && env.Online && sessionOffered(r) {
+		if c.hit(gtx, &rs.session) && !k.busy && env.Online && sessionOffered(r) {
 			approve("allow-session", "Allowed for this session.")
 		}
-		if rs.deny.Clicked(gtx) && !k.busy && env.Online {
+		if c.hit(gtx, &rs.deny) && !k.busy && env.Online {
 			approve("deny", "Denied.")
 		}
 		live := !k.busy && env.Online
@@ -570,7 +626,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 		if !takesReason(env.Tab, r.Kind) {
 			why = ""
 		}
-		w = append(w, rs.no.rows(gtx, th, &rs.deny, &rs.allow, deny, allow, why, hint, live)...)
+		w = append(w, c.denyRows(gtx, th, &rs.no, &rs.deny, &rs.allow, deny, allow, why, hint, live)...)
 		if sessionOffered(r) && !rs.no.open {
 			w = append(w, func(gtx C) D { return quietRow(gtx, th, &rs.session, live, "Allow for this session") })
 		}
@@ -599,7 +655,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 	if len(qs) > 1 {
 		var chips []layout.Widget
 		for si, sq := range qs {
-			if si < len(rs.chips) && rs.chips[si].Clicked(gtx) {
+			if si < len(rs.chips) && c.hit(gtx, &rs.chips[si]) {
 				rs.step = si
 				k.note, k.bad = "", false
 			}
@@ -646,7 +702,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 	if len(q.Options) > 0 {
 		preview := ""
 		for j, o := range q.Options {
-			if rs.opts[i][j].Clicked(gtx) && rs.sent == "" && live {
+			if c.hit(gtx, &rs.opts[i][j]) && rs.sent == "" && live {
 				rs.tap(i, q, o.Label)
 				k.note, k.bad = "", false
 				if !q.Multi {
@@ -684,11 +740,11 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			})
 		})
 	}
-	if rs.back.Clicked(gtx) && rs.step > 0 {
+	if c.hit(gtx, &rs.back) && rs.step > 0 {
 		rs.step--
 		k.note, k.bad = "", false
 	}
-	if rs.next.Clicked(gtx) {
+	if c.hit(gtx, &rs.next) {
 		if !rs.answeredAt(rs.step) {
 			k.note, k.bad = "Pick or type an answer.", true
 		} else {
@@ -696,7 +752,7 @@ func (c *chatView) request(gtx C, th *theme.Theme, env chatEnv, r remote.Request
 			rs.step = rs.nextStep(rs.step)
 		}
 	}
-	if rs.send.Clicked(gtx) && live {
+	if c.hit(gtx, &rs.send) && live {
 		c.sendInput(env, r, rs, done)
 	}
 	if rs.sent != "" { // sent this frame: no flash of the questions
@@ -899,7 +955,8 @@ func (c *chatView) sendInput(env chatEnv, r remote.Request, rs *reqState, done f
 	for _, q := range r.Questions {
 		shown = append(shown, answers[q.ID]...)
 	}
-	k.busy, rs.sent = true, strings.Join(shown, ", ")
+	rs.sent = strings.Join(shown, ", ")
+	k.begin(r.ID)
 	chat, id, finish := env.Tab.Pane, r.ID, done("")
 	env.Do(func(ctx context.Context, api chatAPI) error { return api.Input(ctx, chat, id, answers) }, func(err error) {
 		if err != nil {
@@ -935,8 +992,8 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 		if !q.Other || text == k.draft {
 			return false
 		}
-		k.busy = true
-		pane, id := t.Pane, q.ID
+		k.begin("")
+		pane, id, mine := t.Pane, q.ID, k.ends()
 		env.Do(func(ctx context.Context, api chatAPI) error {
 			a, ok := api.(interface {
 				Question(context.Context, string, string, int, string) error
@@ -946,8 +1003,7 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 			}
 			return a.Question(ctx, pane, id, -2, text)
 		}, func(err error) {
-			k.busy = false
-			if err != nil {
+			if mine() && err != nil {
 				k.note, k.bad = err.Error(), true
 			}
 		})
@@ -971,9 +1027,9 @@ func (c *chatView) answerFromBox(env chatEnv, text string, image bool) bool {
 	rs.texts[i].SetText(strings.TrimSpace(text))
 	if rs.complete() {
 		c.sendInput(env, r, rs, func(string) func(error) {
+			mine := k.ends()
 			return func(err error) {
-				k.busy = false
-				if err != nil {
+				if mine() && err != nil {
 					k.note, k.bad = err.Error(), true
 				}
 			}

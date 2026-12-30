@@ -14,15 +14,17 @@ import (
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
 
-// Each state has its own ring, and only a working agent's asks for frames.
+// Each state has its own ring, and only a working agent's asks for frames,
+// for a while.
 func TestStateRing(t *testing.T) {
 	defer anim.SetReduced(anim.Reduced())
 	th := Theme()
+	spin := time.Unix(100, 0)
 	draw := func(tab remote.Tab, online bool) bool {
 		var r input.Router
 		var ops op.Ops
 		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: time.Unix(100, 0), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
-		if d := stateRing(gtx, th, tab, online, func(C) D { return D{Size: image.Pt(28, 28)} }); d.Size != image.Pt(40, 40) {
+		if d := stateRing(gtx, th, tab, online, spin, func(C) D { return D{Size: image.Pt(28, 28)} }); d.Size != image.Pt(40, 40) {
 			t.Errorf("size %v, want 40x40", d.Size)
 		}
 		r.Frame(&ops)
@@ -48,6 +50,11 @@ func TestStateRing(t *testing.T) {
 		if draw(tab, true) {
 			t.Errorf("%s asks for frames with reduced motion", state)
 		}
+	}
+	anim.SetReduced(false)
+	spin = spin.Add(-ringSpins * time.Second)
+	if draw(remote.Tab{Item: remote.Item{Pane: "p", State: "working"}}, true) {
+		t.Error("a working ring turns for ever")
 	}
 	idle, _, _, _ := ringShape(th, remote.Tab{}, true)
 	off, _, _, _ := ringShape(th, remote.Tab{Item: remote.Item{State: "working"}}, false)
