@@ -59,9 +59,9 @@ func usageShot(t *testing.T, got []*phone.MachineUsage, notes []string, pick str
 	var r input.Router
 	var ops op.Ops
 	now := time.Date(2026, 12, 5, 9, 41, 0, 0, time.UTC)
-	for range 3 {
+	for i := range 3 {
 		ops.Reset()
-		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: now, Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}, Constraints: layout.Exact(size)}
+		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: now.Add(time.Duration(i) * time.Second), Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}, Constraints: layout.Exact(size)}
 		fillMax(gtx, a.th.Bg)
 		a.listLayout(gtx)
 		r.Frame(&ops)

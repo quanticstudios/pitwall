@@ -71,6 +71,7 @@ type App struct {
 	keyboardOpen bool      // soft keyboard is up (from FrameEvent.Insets.Bottom)
 	toast        string    // a short note over every screen, such as a link copied
 	toastUntil   time.Time // when the toast goes
+	toastMove    toastMotion
 	// dockH is how much of the window's bottom, in pixels, this frame's
 	// screen covers with docked controls, for the toast to clear. A chat
 	// sets its own.
