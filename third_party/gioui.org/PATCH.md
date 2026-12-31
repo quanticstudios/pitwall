@@ -57,6 +57,8 @@ Each change is marked `pitwall` in a comment:
   what the input method made it. Upstream put back the state before the
   edits, and the next letter landed there. `app/ime_typing_test.go` types
   through both.
+- `widget/editor.go`, `replace`: text added at the end of what the input method
+  sees is in it at once. Upstream showed it the text without the new line.
 - `widget/editor.go`, `TakeEdits`: applies the input method's waiting edits
   before a caller changes the text or takes a key, such as a menu that puts
   a pick in.

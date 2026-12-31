@@ -180,3 +180,42 @@ func TestBackspaceKeepsTheKeyboard(t *testing.T) {
 		}
 	}
 }
+
+// TestTheKeyboardSeesTheNewText: the frame after a change at the end of the
+// text shows the input method all of it.
+func TestTheKeyboardSeesTheNewText(t *testing.T) {
+	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(gofont.Regular()))
+	for _, c := range []struct {
+		text, want string
+		change     func(w *Window, ed *widget.Editor)
+	}{
+		{"abc", "abc\n", func(w *Window, _ *widget.Editor) {
+			w.processEvent(key.Event{Name: key.NameReturn, State: key.Press})
+		}},
+		{"/re", "/release ", func(_ *Window, ed *widget.Editor) {
+			ed.SetCaret(0, 3)
+			ed.Insert("/release ")
+		}},
+	} {
+		w := new(Window)
+		w.driver = &keyboardDriver{w: w}
+		ed := new(widget.Editor)
+		ed.SetText(c.text)
+		ed.SetCaret(ed.Len(), ed.Len())
+		w.queue.Source().Execute(key.FocusCmd{Tag: ed})
+		ops := new(op.Ops)
+		for i := range 4 {
+			if i == 3 {
+				c.change(w, ed)
+			}
+			ops.Reset()
+			gtx := layout.Context{Ops: ops, Source: w.queue.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(200, 130)}}
+			ed.Layout(gtx, shaper, gofont.Regular()[0].Font, 15, op.CallOp{}, op.CallOp{})
+			w.queue.Frame(ops)
+			w.updateState()
+		}
+		if got := w.imeState.Snippet.Text; got != c.want {
+			t.Errorf("%q: the keyboard sees %q, want %q", c.text, got, c.want)
+		}
+	}
+}

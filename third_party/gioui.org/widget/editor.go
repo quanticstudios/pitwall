@@ -1116,7 +1116,11 @@ func (e *Editor) replace(start, end int, s string, addHistory bool) int {
 		return pos
 	}
 	e.ime.start = adjust(e.ime.start)
-	e.ime.end = adjust(e.ime.end)
+	if start <= e.ime.end && e.ime.end <= end {
+		e.ime.end = newEnd // pitwall: text added at the end is the input method's to see too
+	} else {
+		e.ime.end = adjust(e.ime.end)
+	}
 	return sc
 }
 
