@@ -99,7 +99,7 @@ func TestControlWaitTimeoutBounds(t *testing.T) {
 func TestControlCommandSchema(t *testing.T) {
 	root := loadSchema(t)
 	defs := root["$defs"].(schema)
-	for _, command := range slices.Concat(controlCommands, fleetReads, fleetWrites) {
+	for _, command := range slices.Concat(controlCommands, fleetReads, fleetWrites, []string{"readFleetMessages", "fleetSignOff"}) {
 		matches := 0
 		for _, alternative := range defs["client"].(schema)["oneOf"].([]any) {
 			ref := alternative.(schema)["$ref"].(string)

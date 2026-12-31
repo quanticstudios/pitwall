@@ -431,7 +431,10 @@ const Version = 18
 // Level 164 added model.FleetTask.Landed: a planned task's work reached the
 // default branch without a tab. An older peer drops it and shows the task as
 // queued.
-const Level = 164
+//
+// Level 166 added model.Lane.CISent and CISentAt, model.StageSignOff.MoreImages
+// and model.StageAdvance.Note (ENG-4326). An older peer drops them.
+const Level = 166
 
 // SecretLevel added SecretSave and SecretSaved. A client never sends a
 // value to an older daemon.

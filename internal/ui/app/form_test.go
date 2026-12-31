@@ -185,7 +185,7 @@ func TestFormSignOffImageAndButtons(t *testing.T) {
   <text>Card ready.</text>
   <image src="design/card.png" label="design/card.png"/>
   <image src="design/missing.png" label="design/missing.png"/>
-  <input id="note" label="Note for designer" lines="3"/>
+  <input id="note" label="Note for the agent" lines="3"/>
   <button id="build">Build it</button>
   <button id="send-back">Send back</button>
 </form>`
@@ -264,7 +264,7 @@ func TestFormButtonsClickableAboveNotificationToast(t *testing.T) {
   <text>Line 1 of summary.</text>
   <image src="design/tall.png" label="design/tall.png"/>
   <image src="design/tall.png" label="design/tall-2.png"/>
-  <input id="note" label="Note for designer" lines="3"/>
+  <input id="note" label="Note for the agent" lines="3"/>
   <button id="build">Build it</button>
   <button id="send-back">Send back</button>
 </form>`

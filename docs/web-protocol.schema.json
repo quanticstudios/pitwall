@@ -241,6 +241,12 @@
           "$ref": "#/$defs/unsubscribeFleet"
         },
         {
+          "$ref": "#/$defs/readFleetMessages"
+        },
+        {
+          "$ref": "#/$defs/fleetSignOff"
+        },
+        {
           "$ref": "#/$defs/fleetSet"
         },
         {
@@ -1879,6 +1885,17 @@
             "reply": {
               "type": "string",
               "description": "promptPane with wait: the reply of the turn the prompt started."
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/fleetMessage"
+              },
+              "description": "readFleetMessages: the tab's newest messages, oldest first."
+            },
+            "more": {
+              "type": "boolean",
+              "description": "readFleetMessages: true when the tab has older messages than these."
             },
             "problems": {
               "type": "array",
@@ -6257,6 +6274,166 @@
         },
         "id": {
           "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "readFleetMessages": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab"
+      ],
+      "properties": {
+        "type": {
+          "const": "readFleetMessages"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker: a tab address, or @ and a tab id, whose tab may have closed. An orchestrator's tab gives its whole fleet's messages."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "50 when omitted."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetMessage": {
+      "description": "One message to or from a fleet tab. It keeps its id while state goes from queued to delivered or dropped.",
+      "type": "object",
+      "required": [
+        "id",
+        "at",
+        "from",
+        "to",
+        "kind",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Orders messages with the same at."
+        },
+        "from": {
+          "$ref": "#/$defs/fleetActor"
+        },
+        "to": {
+          "$ref": "#/$defs/fleetActor"
+        },
+        "kind": {
+          "enum": [
+            "send",
+            "prompt",
+            "answer",
+            "form",
+            "nudge",
+            "ci",
+            "escalation",
+            "broadcast"
+          ],
+          "description": "ci is a failed check pitwall sent back to the worker."
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "delivered",
+            "dropped"
+          ]
+        },
+        "excerpt": {
+          "type": "string",
+          "description": "The text, redacted, up to 240 characters. A longer one ends with an ellipsis."
+        },
+        "broadcast": {
+          "type": "string",
+          "description": "Shared by the copies of one broadcast."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetActor": {
+      "description": "Who sent or got a fleet message, as of when it was sent.",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "unknown",
+            "pane",
+            "orchestrator",
+            "you",
+            "pitwall"
+          ]
+        },
+        "workspace": {
+          "type": "string",
+          "description": "The tab's id, a lane's Workspace."
+        },
+        "pane": {
+          "type": "string"
+        },
+        "orchestrator": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetSignOff": {
+      "description": "Answers the design a lane's SignOff shows. Needs fleet.act.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab",
+        "openedAt",
+        "decision"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleetSignOff"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker: a tab address, or @ and the lane's Workspace."
+        },
+        "openedAt": {
+          "type": "string",
+          "description": "The SignOff's OpenedAt, as it came."
+        },
+        "decision": {
+          "enum": [
+            "build",
+            "send-back"
+          ],
+          "description": "build starts the next stage; send-back asks the designer for changes."
+        },
+        "note": {
+          "type": "string",
+          "description": "A comment for the agent that goes on, up to 8 KiB."
         }
       },
       "additionalProperties": false

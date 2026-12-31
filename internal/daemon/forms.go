@@ -105,10 +105,21 @@ func (d *Daemon) insertFormLocked(c *client, m proto.OpenForm, f *form.Form, cb 
 // owner (or daemon callback) and ends the form; later ones find it gone.
 func (d *Daemon) answerForm(ctx context.Context, m proto.FormAnswer) error {
 	d.mu.Lock()
+	cb, err := d.takeFormLocked(m)
+	d.mu.Unlock()
+	if err != nil || cb == nil {
+		return err
+	}
+	return cb(ctx, m)
+}
+
+// takeFormLocked ends the form m answers and gives m to the client that owns
+// it. For a daemon form it returns the callback to run without d.mu. Callers
+// hold d.mu.
+func (d *Daemon) takeFormLocked(m proto.FormAnswer) (func(context.Context, proto.FormAnswer) error, error) {
 	i := slices.IndexFunc(d.st.Forms, func(f model.Form) bool { return f.ID == m.ID })
 	if i < 0 {
-		d.mu.Unlock()
-		return fmt.Errorf("no form %s is open", m.ID)
+		return nil, fmt.Errorf("no form %s is open", m.ID)
 	}
 	f := d.st.Forms[i]
 	d.st.Forms = slices.Delete(d.st.Forms, i, i+1)
@@ -126,11 +137,7 @@ func (d *Daemon) answerForm(ctx context.Context, m proto.FormAnswer) error {
 		}
 	}
 	d.changed()
-	d.mu.Unlock()
-	if cb != nil {
-		return cb(ctx, m)
-	}
-	return nil
+	return cb, nil
 }
 
 // Form inputs have no secret marker, so retain only the declared button.

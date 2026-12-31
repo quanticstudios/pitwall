@@ -148,6 +148,11 @@ func (d *Daemon) sendAgent(ctx context.Context, a autoSend) {
 			d.prs.red = map[string]prRed{}
 		}
 		d.prs.red[a.key] = prRed{pr: a.pr.Number, pane: a.pane}
+		if w := d.workspace(d.fleetActor(a.pane).Workspace); w != nil {
+			w.Lane.CISent++
+			w.Lane.CISentAt = time.Now()
+			d.changed()
+		}
 	} else {
 		if d.prs.reviews == nil {
 			d.prs.reviews = map[string][]string{}

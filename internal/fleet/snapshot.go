@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/config"
+	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 )
 
@@ -24,6 +25,11 @@ type Snapshot struct {
 	Plans   map[string]model.FleetPlan `json:"plans"`
 	Graph   Graph                      `json:"graph"`
 }
+
+const (
+	maxLaneHistory = 50   // state changes of one lane in a snapshot
+	maxSignOffText = 1000 // characters of a sign-off's summary or error
+)
 
 // SnapshotOf projects the plans and lane facts for a session at the current
 // time. Clients use the start time to advance elapsed time for a running lane.
@@ -69,6 +75,13 @@ func SnapshotOfAtSettings(st model.State, session string, now time.Time, setting
 	out.Graph = Build(Input{State: view, Settings: settings})
 	for _, l := range out.Graph.Lanes() {
 		applySilence(l, now)
+		if w := view.Workspace(l.Workspace); w != nil {
+			l.CISent, l.CISentAt = w.Lane.CISent, w.Lane.CISentAt
+			l.SignOff = signOff(w.Lane)
+			h := view.WorkerHistory[w.ID]
+			l.HistoryCut = len(h) > maxLaneHistory
+			l.History = h[max(0, len(h)-maxLaneHistory):]
+		}
 	}
 	for owner, plan := range out.Plans {
 		plan.Stacks = slices.Clone(plan.Stacks)
@@ -93,6 +106,31 @@ func SnapshotOfAtSettings(st model.State, session string, now time.Time, setting
 		}
 	}
 	return out
+}
+
+// signOff is l's design that waits for the user, nil for none or once it was
+// given. The worker wrote its text and file names, so they are redacted.
+func signOff(l model.Lane) *SignOff {
+	so := l.SignOff
+	if so == nil || l.PendingAdvance != nil {
+		return nil
+	}
+	out := &SignOff{Next: so.NextAgent, Spec: logs.Redact(so.Spec), Files: []string{}, FilesCut: so.MoreImages, OpenedAt: so.OpenedAt}
+	out.Summary, out.SummaryCut = cutText(so.Summary)
+	out.Error, _ = cutText(so.Error)
+	for _, f := range so.Images {
+		out.Files = append(out.Files, logs.Redact(f))
+	}
+	return out
+}
+
+// cutText is s redacted, then cut to maxSignOffText characters.
+func cutText(s string) (text string, cut bool) {
+	r := []rune(logs.Redact(s))
+	if len(r) <= maxSignOffText {
+		return string(r), false
+	}
+	return string(r[:maxSignOffText]), true
 }
 
 // Forge bases can form a cycle. JSON needs a finite chain.

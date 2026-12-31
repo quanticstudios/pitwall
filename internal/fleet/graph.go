@@ -176,10 +176,35 @@ type Lane struct {
 	// FailedChecks names the lane's failed CI checks, newest run.
 	FailedChecks []string `json:",omitempty"`
 
+	// The rest up to Land is set in a Snapshot only.
+
+	// CISent is how often pitwall sent the worker its failed checks, and
+	// CISentAt when it last did.
+	CISent   int       `json:",omitempty"`
+	CISentAt time.Time `json:",omitzero"`
+	// History is the worker's newest state changes, oldest first; HistoryCut
+	// is set when it had more.
+	History    []model.WorkerEvent `json:",omitempty"`
+	HistoryCut bool                `json:",omitempty"`
+	// SignOff is the design that waits for the user, nil for none.
+	SignOff *SignOff `json:",omitempty"`
+
 	Land Land
 	// Ring is the lane's own pull request ring with LandOwn, or its group's
 	// with LandGroup.
 	Ring *Ring
+}
+
+// SignOff is a design that waits for the user, as a Snapshot shows it.
+type SignOff struct {
+	Next       string // the stage that builds it
+	Summary    string `json:",omitempty"` // the designer's words
+	SummaryCut bool   `json:",omitempty"`
+	Spec       string `json:",omitempty"` // relative to the worktree, as Files are
+	Files      []string
+	FilesCut   bool      `json:",omitempty"`
+	Error      string    `json:",omitempty"` // why the last hand-off failed
+	OpenedAt   time.Time // names this sign-off in an answer
 }
 
 // Ring is a pull request station: a group PR several lanes merge into, or

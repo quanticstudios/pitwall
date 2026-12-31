@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -18,7 +19,9 @@ import (
 	"github.com/quanticstudios/pitwall/internal/logs"
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/proto"
+	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/roster"
+	"github.com/quanticstudios/pitwall/internal/web"
 )
 
 const (
@@ -194,7 +197,7 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 		return func() {
 			report, file := d.keepReport(paneID, reply, held)
 			spec := fleet.ExtractDesignSpec(report, workDir, ticket)
-			images := fleet.ExtractDesignImages(report, workDir)
+			images, more := fleet.ExtractDesignImages(report, workDir)
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			delete(d.stageAdvancing, wsID)
@@ -203,12 +206,13 @@ func (d *Daemon) onStageReplyLocked(p model.Pane, reply string, status model.Rep
 				return
 			}
 			so := &model.StageSignOff{
-				NextAgent: nextAgent,
-				Spec:      spec,
-				Summary:   boundIn(summary, maxStageReport, file),
-				Report:    boundIn(report, maxStageReport, file),
-				Images:    images,
-				OpenedAt:  now,
+				NextAgent:  nextAgent,
+				Spec:       spec,
+				Summary:    boundIn(summary, maxStageReport, file),
+				Report:     boundIn(report, maxStageReport, file),
+				Images:     images,
+				MoreImages: more,
+				OpenedAt:   now,
 			}
 			w.Lane.SignOff = so
 			if err := d.openStageSignOffLocked(w, paneID, ticket, so); err != nil {
@@ -389,6 +393,45 @@ func (d *Daemon) resumeStageAdvances() {
 func (d *Daemon) reopenStageSignOff(wsID string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.reopenStageSignOffLocked(wsID)
+}
+
+// answerSignOff gives a web client's answer to the design it saw, through the
+// form the window shows.
+func (d *Daemon) answerSignOff(ctx context.Context, m web.FleetSignOff) error {
+	button := "send-back"
+	if m.Build {
+		button = "build"
+	}
+	answers, _ := json.Marshal(map[string]string{"button": button, "note": m.Note})
+	a := proto.FormAnswer{ID: stageSignOffFormID(m.Tab), Answers: string(answers)}
+	var cb func(context.Context, proto.FormAnswer) error
+	var err error
+	d.mu.Lock()
+	w := d.workspace(m.Tab)
+	switch {
+	case w == nil || w.Lane.SignOff == nil || w.Lane.PendingAdvance != nil || d.stageAdvancing[m.Tab]:
+		err = errors.New("no design waits for a sign-off in this tab: it was answered, or there was none")
+	case !w.Lane.SignOff.OpenedAt.Equal(m.OpenedAt):
+		err = errors.New("the design changed after the one this answers: look at the new one")
+	default:
+		// why: the user may have closed the form in the window.
+		if err = d.reopenStageSignOffLocked(m.Tab); err == nil {
+			cb, err = d.takeFormLocked(a)
+		}
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if cb == nil { // a pitwall form command took the sign-off's id
+		return errors.New("this sign-off's form is not pitwall's own: answer it in the window")
+	}
+	return cb(ctx, a)
+}
+
+// reopenStageSignOffLocked is reopenStageSignOff for callers that hold d.mu.
+func (d *Daemon) reopenStageSignOffLocked(wsID string) error {
 	w := d.workspace(wsID)
 	if w == nil || w.Lane.SignOff == nil {
 		return nil
@@ -481,6 +524,7 @@ func (d *Daemon) handleSignOffAnswer(ctx context.Context, wsID, paneID string, f
 			Spec:        signOff.Spec,
 			Report:      signOff.Report,
 			SignedOff:   true,
+			Note:        strings.TrimSpace(remote.Clean(ans.Note)),
 		}
 		d.queuesChanged() // why: as in onStageReplyLocked
 		d.changed()
@@ -681,7 +725,11 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		if isFix {
 			return fleet.StageFixBrief(fromAgent, nextAgent, effectiveSpec, report, stat)
 		}
-		return fleet.StageHandoffBrief(fromAgent, nextAgent, effectiveSpec, report, stat, signedOff)
+		text := fleet.StageHandoffBrief(fromAgent, nextAgent, effectiveSpec, report, stat, signedOff)
+		if lane.PendingAdvance != nil && lane.PendingAdvance.Note != "" {
+			text += "\n\nThe user's comment with the sign-off:\n" + lane.PendingAdvance.Note
+		}
+		return text
 	}
 	pa := &preparedAgent{
 		agent:        nextAg,
@@ -823,6 +871,8 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 			SignOff:        nil,
 			PendingAdvance: nil,
 			Local:          l.Local,
+			CISent:         l.CISent,
+			CISentAt:       l.CISentAt,
 		}
 		// Record a fresh attempt without incrementing CI respawn count.
 		d.fleetAttempt(w, nil, now)

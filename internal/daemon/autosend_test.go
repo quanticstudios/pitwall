@@ -77,6 +77,9 @@ func TestAutoSendFailures(t *testing.T) {
 		t.Fatalf("typed %q, want %q", got, want)
 	}
 	poll(1) // that head went
+	if l := laneOf(d, "w"); l.CISent != 1 || l.CISentAt.IsZero() {
+		t.Fatalf("after one send: sent %d at %v", l.CISent, l.CISentAt)
+	}
 	waitUntil(t, "first CI message journaled", func() bool {
 		history := d.RecentFleetMessages("w")
 		return len(history) == 1 && history[0].State == model.FleetDelivered
@@ -98,6 +101,9 @@ func TestAutoSendFailures(t *testing.T) {
 	local = "h2"
 	claudeHook(t, d, "a", `{"hook_event_name":"UserPromptSubmit","prompt":"fix"}`)
 	poll(2) // working: one message queued
+	if l := laneOf(d, "w"); l.CISent != 2 {
+		t.Fatalf("after two sends: sent %d", l.CISent)
+	}
 	poll(2) // repeated failure does not add another
 	d.mu.Lock()
 	queued := len(d.mail.queue["a"])
@@ -120,6 +126,11 @@ func TestAutoSendFailures(t *testing.T) {
 	answer.Head, local = "h1", "h1"
 	poll(3) // even an older head is remembered
 	waitNotice(t, d, "Sent CI failures to claude")
+}
+
+func laneOf(d *Daemon, ws string) model.Lane {
+	st := snapshot(d)
+	return st.Workspace(ws).Lane
 }
 
 // waitNotice waits for a queued delivery's success, which follows its Enter.
@@ -183,6 +194,9 @@ func TestAutoSendReviews(t *testing.T) {
 	history := d.RecentFleetMessages("w")
 	if len(history) != 1 {
 		t.Fatalf("review history = %+v", history)
+	}
+	if n := laneOf(d, "w").CISent; n != 0 {
+		t.Fatalf("review comments counted as %d CI send-backs", n)
 	}
 	expectFleetMessage(t, history[0], model.FleetSend, model.FleetDelivered, model.FleetPitwall, "a")
 	// The notice follows queuing input; the pane's writer runs separately.

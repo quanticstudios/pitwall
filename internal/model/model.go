@@ -296,6 +296,10 @@ type Lane struct {
 	// Local is set for work that stays on its branch: each stage, respawn
 	// and fix round is told to commit and not to push or open a pull request.
 	Local bool `json:",omitempty"`
+	// CISent is how often auto_send_failures sent this worker its failed
+	// checks, over all its attempts, and CISentAt when it last did.
+	CISent   int       `json:",omitempty"`
+	CISentAt time.Time `json:",omitzero"`
 }
 
 // PortBlock is the TCP ports First to Last; the zero value is none.

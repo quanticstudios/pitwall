@@ -28,10 +28,61 @@ type fleetControl interface {
 	FixFleet(ctx context.Context, m FleetFix) (tab, pane string, err error)
 }
 
+// fleetMessenger is a FleetReader that serves readFleetMessages.
+type fleetMessenger interface {
+	// FleetMessages is the newest limit messages from or to a tab, newest
+	// first.
+	FleetMessages(tab string, limit int) ([]model.FleetMessage, error)
+}
+
+// fleetSigner is a FleetReader that serves fleetSignOff.
+type fleetSigner interface {
+	SignOffFleet(ctx context.Context, m FleetSignOff) error
+}
+
+// FleetSignOff is the user's answer to the design tab Tab waits with.
+type FleetSignOff struct {
+	Tab      string    // a tab id
+	OpenedAt time.Time // the sign-off the user saw
+	Build    bool      // start the next stage; false sends the design back
+	Note     string
+}
+
 var fleetReads = []string{"readFleet", "subscribeFleet", "unsubscribeFleet"}
 var fleetWrites = []string{"fleetSet", "fleetChoose", "fleetCast", "fleetClear", "fleetFix"}
 
+const (
+	fleetMessageLimit    = 50 // messages readFleetMessages gives without a limit
+	maxFleetMessageLimit = 200
+	maxSignOffNote       = 8 << 10
+)
+
+// fleetCapabilities are the fleet commands c may send past fleetReads, and
+// the scope it has.
+func (s *Server) fleetCapabilities(c *conn) (out []string) {
+	if _, ok := s.Fleet.(fleetMessenger); ok {
+		out = append(out, "readFleetMessages")
+	}
+	if _, ok := s.Fleet.(fleetSigner); ok && c.fleetAct {
+		out = append(out, "fleetSignOff")
+	}
+	return out
+}
+
 func (s *Server) fleet(c *conn, typ, id string, msg []byte) bool {
+	if f, ok := s.Fleet.(fleetMessenger); ok && typ == "readFleetMessages" {
+		data, err := s.fleetMessages(f, msg)
+		c.reply(answer(id, data, err))
+		return true
+	}
+	if f, ok := s.Fleet.(fleetSigner); ok && typ == "fleetSignOff" {
+		if !c.fleetAct {
+			c.reply(result(id, "refused", typ+" needs the fleet.act scope: connect with the token pitwall web token --grant fleet.act adds to web.json"))
+			return true
+		}
+		c.reply(answer(id, nil, s.signOffFleet(s.ctlOf(c).ctx, f, msg)))
+		return true
+	}
 	if c.lines && slices.Contains(fleetWrites, typ) {
 		if f, ok := s.Control.(fleetControl); ok {
 			if typ == "fleetFix" {
@@ -76,6 +127,61 @@ func (s *Server) fleet(c *conn, typ, id string, msg []byte) bool {
 		s.subscribeFleet(c, id, sess.ID)
 	}
 	return true
+}
+
+// fleetMessages is readFleetMessages' data: one tab's newest messages,
+// oldest first.
+func (s *Server) fleetMessages(f fleetMessenger, msg []byte) (map[string]any, error) {
+	r := struct {
+		envelope
+		Session string `json:"session"`
+		Tab     string `json:"tab"`
+		Limit   int    `json:"limit"`
+	}{Limit: fleetMessageLimit}
+	if err := decode(msg, &r); err != nil {
+		return nil, ctlErr{"invalid", err.Error()}
+	}
+	if r.Limit < 1 || r.Limit > maxFleetMessageLimit {
+		return nil, ctlErr{"invalid", fmt.Sprintf("limit is 1 to %d", maxFleetMessageLimit)}
+	}
+	w, err := resolveFleetPlanTab(s.Fleet.FleetState(), r.Session, r.Tab)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := f.FleetMessages(w.ID, r.Limit+1)
+	if err != nil {
+		return nil, err
+	}
+	more := len(rows) > r.Limit
+	rows = append([]model.FleetMessage{}, rows[:min(len(rows), r.Limit)]...)
+	slices.Reverse(rows)
+	return map[string]any{"messages": rows, "more": more}, nil
+}
+
+// signOffFleet runs fleetSignOff.
+func (s *Server) signOffFleet(ctx context.Context, f fleetSigner, msg []byte) error {
+	var r struct {
+		envelope
+		Session  string    `json:"session"`
+		Tab      string    `json:"tab"`
+		OpenedAt time.Time `json:"openedAt"`
+		Decision string    `json:"decision"`
+		Note     string    `json:"note"`
+	}
+	if err := decode(msg, &r); err != nil {
+		return ctlErr{"invalid", err.Error()}
+	}
+	if r.Decision != "build" && r.Decision != "send-back" {
+		return ctlErr{"invalid", `fleetSignOff's decision is "build" or "send-back"`}
+	}
+	if len(r.Note) > maxSignOffNote {
+		return ctlErr{"invalid", fmt.Sprintf("the note is over %d bytes", maxSignOffNote)}
+	}
+	w, err := resolveTab(s.Fleet.FleetState(), r.Session, r.Tab)
+	if err != nil {
+		return err
+	}
+	return f.SignOffFleet(ctx, FleetSignOff{Tab: w.ID, OpenedAt: r.OpenedAt, Build: r.Decision == "build", Note: r.Note})
 }
 
 func (s *Server) changeFleet(f fleetControl, typ string, msg []byte) error {

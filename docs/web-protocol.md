@@ -1354,8 +1354,32 @@ these values:
 | `Ring` | `null` for a lane on the base rail, else the pull request it lands in: `PR` is 0 while planned, `State` is `open`, `merged`, `closed` or empty, `CI` rolls the checks up to `fail`, `pending`, `pass` or empty, and `Under` is the ring it is stacked on |
 
 Clients track a running lane's elapsed time from its `Start`. Empty
-lists encode as `null`. The graph has no messages; read the fleet message
-journal over the phone's [Fleet API](phone.md#fleet-api).
+lists encode as `null`. The graph has no messages; read a worker's with
+[`readFleetMessages`](#readfleetmessages).
+
+A worker's lane also has these, and leaves out the ones that are empty:
+
+| Field | Values |
+| --- | --- |
+| `CISent` | How often pitwall sent the worker its failed checks (`[git] auto_send_failures`), over all its attempts |
+| `CISentAt` | When it last did, RFC 3339 |
+| `History` | Its newest 50 state changes, oldest first, each `{"State", "At"}`. `State` has the values of the lane's `State` |
+| `HistoryCut` | `true` when it had more |
+| `SignOff` | The design that waits for the user, until it is answered |
+
+`SignOff` has:
+
+| Field | Values |
+| --- | --- |
+| `Next` | The stage that builds the design |
+| `Summary` | The designer's report, up to 1,000 characters; `SummaryCut` is `true` when it was longer |
+| `Spec` | The design document's path in the worktree |
+| `Files` | Up to 8 image paths in the worktree; `FilesCut` is `true` when there may be more |
+| `Error` | Why the last hand-off to `Next` failed |
+| `OpenedAt` | RFC 3339 time that names this design in [`fleetSignOff`](#fleetsignoff) |
+
+`Summary`, `Spec`, `Files` and `Error` are redacted as logs are. The files'
+contents are not sent.
 
 `subscribeFleet` acknowledges the request, then sends a `fleet` snapshot
 for that session. It sends a replacement when the data changes.
@@ -1383,7 +1407,52 @@ stays quiet. Unsubscribe and subscribe to another session.
 {"type": "unsubscribeFleet", "id": "f3"}
 ```
 
+### readFleetMessages
+
+`readFleetMessages` reads the newest messages from or to one worker's `tab`:
+those with its orchestrator and other workers, the user's, and pitwall's own,
+such as failed checks. `limit` is 1 to 200, or 50 when omitted. The messages
+come oldest first, and `more` is `true` when the tab has older ones. `tab` may
+have closed when it is `@` and an id. The `fleet` frame never has messages, so
+read them again when a view that shows them opens or the frame changes.
+
+```json
+{"type": "readFleetMessages", "id": "f8", "tab": "@w2", "limit": 20}
+```
+
+```json
+{"type": "result", "id": "f8", "ok": true, "data": {"messages": [{"id": "5f0c", "at": "2026-12-31T09:12:00Z", "seq": 41, "from": {"kind": "pitwall"}, "to": {"kind": "pane", "workspace": "w2", "pane": "p7", "orchestrator": "w1"}, "kind": "ci", "state": "delivered", "excerpt": "These checks failed on pull request #7: test"}], "more": false}}
+```
+
+`excerpt` is redacted and has up to 240 characters. pitwall keeps the
+messages in a log of limited size, so the oldest go.
+
 Reads and subscriptions are available on WebSocket and on the local socket.
+
+### fleetSignOff
+
+`fleetSignOff` answers the design a lane's `SignOff` shows, as the form over
+the worker's tab does. `decision` is `build`, which starts the next stage, or
+`send-back`, which asks the designer for changes. `note` is a comment of up
+to 8 KiB: the designer gets it as a message, and the next stage in its first
+prompt. Without one, a design sent back gets "Please revise the design."
+
+```json
+{"type": "fleetSignOff", "id": "f9", "tab": "@w2", "openedAt": "2026-12-31T09:30:00.123456789Z", "decision": "send-back", "note": "Use 24px padding in the header."}
+```
+
+`openedAt` is the `OpenedAt` of the design the user saw, sent back as it
+came. An answer to a design that changed since, was answered, or is gone gets
+`conflict`. `ok` means that pitwall took the answer. The next stage starts
+after that, and if it cannot, `SignOff` is back with `Error` and the same
+`OpenedAt`.
+
+The command needs the `fleet.act` scope, else `refused`. A connection with it
+finds `fleet.act` and `fleetSignOff` in `welcome`'s `capabilities`. The plain
+token, the `gitWriteToken`, a browser session and a paired phone never have
+it, and neither does the local socket, where an agent could answer for the
+user.
+
 The following commands are available on the local socket.
 
 ### fleetSet, fleetChoose and fleetClear
@@ -3358,7 +3427,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started; a `gitClone` passed its 10 minutes |
-| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies; a command of [Acting on the fleet](#fleet-act) without the `fleet.act` scope; a [`fleetFix`](#fleetfix) from a pane whose tab does not own the worker |
+| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies; a command of [Acting on the fleet](#fleet-act) without the `fleet.act` scope; a [`fleetFix`](#fleetfix) from a pane whose tab does not own the worker; a [`fleetSignOff`](#fleetsignoff) without the `fleet.act` scope |
 | `canceled` | reserved for `cancelWorktreeSetup`, which pitwall answers `unsupported` |
 | `jev` | deprecated: this server never sends it |
 
