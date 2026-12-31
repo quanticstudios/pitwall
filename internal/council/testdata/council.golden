@@ -1,0 +1,161 @@
+=== brief
+# Council
+
+An agent working in this folder asked a council a question. You are one
+seat on it, with Opus, Sol and Neon. Answer it yourself. pitwall shows your answer to the
+other seats, then the chair writes one verdict for that agent.
+
+Change nothing: no edits, no commits, no commands that change files or
+git state. Do this yourself; start no other agents. In plan mode, answer
+with your reply; do not leave plan mode.
+
+## The question
+
+Postgres or Redis?
+
+## Context
+
+The branch's changes against its base, uncommitted ones included:
+
+    git log --oneline origin/HEAD..HEAD
+    git diff --merge-base origin/HEAD
+    git status --short
+
+Files to read:
+
+- queue.go
+
+## Your answer
+
+Answer the question directly: what you would do, the reasons that decide
+it, and what you checked. End with one line "Position: <a few words naming your answer>". If
+you agree with another seat, reuse its Position words exactly.
+
+=== step after Opus
+wait, phase answers
+=== step after Neon
+wait, phase answers
+=== step after Sol
+rebut, phase rebuttals
+=== round 2
+# Council, round 2
+
+The question:
+
+Postgres or Redis?
+
+Every seat's answer from round 1, yours included:
+
+## Opus
+
+Row.
+Position: Postgres row
+
+## Sol
+
+Row, tested.
+Position: Postgres row
+
+## Neon
+
+Stream.
+Position: Redis stream
+
+## Your rebuttal
+
+Read the other seats' answers and reply to them once: where they are
+right, where they are wrong and why, and whether that moves your answer.
+
+Change nothing: no edits, no commits, no commands that change files or
+git state. Do this yourself; start no other agents. In plan mode, answer
+with your reply; do not leave plan mode.
+
+Start your reply with one line naming the seats you answer:
+
+    Replying to: <seats>
+
+End with one line "Position: <a few words naming your answer>". If
+you agree with another seat, reuse its Position words exactly.
+
+=== step after Sol
+wait, phase rebuttals
+=== step after Opus
+wait, phase rebuttals
+=== step after Neon
+chair, phase chairing
+=== chair
+# Council verdict
+
+You chair this council. Write one verdict from its rounds for the agent that
+asked. Seats: Opus, Sol and Neon.
+
+The question:
+
+Postgres or Redis?
+
+## Round 1, answers
+
+### Opus
+
+Row.
+Position: Postgres row
+
+### Sol
+
+Row, tested.
+Position: Postgres row
+
+### Neon
+
+Stream.
+Position: Redis stream
+
+## Round 2, rebuttals
+
+### Opus
+
+Replying to: Neon
+Same.
+Position: Postgres row
+
+### Sol
+
+Replying to: Neon
+No.
+Position: Postgres row
+
+### Neon
+
+Replying to: Opus, Sol
+Moved.
+Position: Postgres row
+
+## Your verdict
+
+Change nothing: no edits, no commits, no commands that change files or
+git state. Do this yourself; start no other agents. In plan mode, answer
+with your reply; do not leave plan mode.
+
+Write the verdict in exactly this form; pitwall and the asking agent read
+it. List the points every seat ends up agreeing on, then each point the
+seats still split on with every seat's vote and reason, then the next
+step. Leave out Split when there is none.
+
+    Agreed:
+    - <point>
+    Split: <point>
+    - <seat>: for. <reason>
+    - <seat>: against. <reason>
+    Next: <the next step, in one line>
+
+=== step after Opus
+verdict, phase done
+=== handoff
+The council (Opus, Sol and Neon) agreed on 1 point and split on 1. Check each point against the code before you change anything, and say which you drop and why.
+
+Agreed:
+- Keep the row.
+Split: Add a stream later
+- Neon: for. Fan-out.
+- Sol: against. No need yet.
+Next: write the worker.
