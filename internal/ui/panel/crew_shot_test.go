@@ -244,10 +244,24 @@ func shotFleetWorkers(now time.Time) []Worker {
 	}
 }
 
-func renderPanelShot(t *testing.T, win *headless.Window, size image.Point, now time.Time, th *theme.Theme, in Input, mode CrewMode, outPath string) {
+// shotClosedWorkers is a crew two of whose workers closed: one blocked, one done.
+func shotClosedWorkers(now time.Time, all []Worker) []Worker {
+	return []Worker{
+		all[1],
+		{Worker: model.Worker{ID: "c1"}, Title: "Rename the settings page", Ticket: "ENG-3750", Agent: "mechanic", Provider: model.ProviderCodex,
+			Model: "gpt-5-sol", Effort: "medium", StateSince: now.Add(-3 * time.Minute), QueuedTask: true, TabClosed: true, Ended: "blocked"},
+		{Worker: model.Worker{ID: "q1"}, Title: "Settings search", Ticket: "ENG-3751", Agent: "engineer", Provider: model.ProviderClaude,
+			Model: "claude-opus-4-6", Effort: "high", StateSince: now.Add(-3 * time.Minute), QueuedTask: true, WaitsFor: "ENG-3750"},
+		{Worker: model.Worker{ID: "c2"}, Title: "Draw the empty states", Provider: model.ProviderClaude, Model: "claude-opus-4-6", Effort: "high",
+			State: model.LaneDone, StateSince: now.Add(-20 * time.Minute), TabClosed: true},
+	}
+}
+
+func renderPanelShot(t *testing.T, win *headless.Window, size image.Point, now time.Time, th *theme.Theme, in Input, mode CrewMode, landedOpen bool, outPath string) {
 	t.Helper()
 	var p Panel
 	p.SetCrewMode(mode)
+	p.crewLandedOpen = landedOpen
 	var ops op.Ops
 	for range 3 {
 		ops.Reset()
@@ -314,10 +328,12 @@ func TestCrewShot(t *testing.T) {
 			{"crew-list-3-" + tn + ".png", all[:3], CrewList},
 			{"crew-triage-12-" + tn + ".png", all, CrewTriage},
 			{"crew-list-12-" + tn + ".png", all, CrewList},
+			{"crew-triage-closed-" + tn + ".png", shotClosedWorkers(now, all), CrewTriage},
 		} {
 			in := base
 			in.Workers = sc.workers
-			renderPanelShot(t, win, size, now, th, in, sc.mode, filepath.Join(dir, sc.name))
+			landedOpen := sc.name == "crew-triage-closed-"+tn+".png"
+			renderPanelShot(t, win, size, now, th, in, sc.mode, landedOpen, filepath.Join(dir, sc.name))
 		}
 	}
 }

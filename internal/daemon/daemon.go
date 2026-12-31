@@ -2313,6 +2313,10 @@ func (d *Daemon) newWorkspace(ctx context.Context, m proto.NewWorkspace) (result
 	d.rememberStart(w, m.ParentPane)
 	if m.Task != "" {
 		err = errors.Join(err, d.linkFleetTask(m.ParentTab, m.Task, w.ID))
+	} else if owner := cmp.Or(m.ParentTab, w.Parent); owner != "" && len(m.Cmd) > 0 {
+		if task := d.fleetTaskOnBranch(owner, w); task != "" {
+			err = errors.Join(err, d.linkFleetTask(owner, task, w.ID))
+		}
 	}
 	if len(m.Cmd) > 0 {
 		d.fleetAttempt(d.workspace(w.ID), nil, time.Now())

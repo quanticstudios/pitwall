@@ -1,0 +1,5 @@
+- Crew keeps a worker after its tab closes. One that finished stays in Landed today, and a planned one that closed too early goes back to Queued and says how it ended, such as `blocked, tab closed 3m`. Before, both vanished, even while other tasks waited for them. Workers closed before this update stay out.
+- In Crew, a worker that ended with DONE moves to Landed today, also when it wrote a report first. Before, it stayed in In flight as `reported`.
+- In Crew and the fleet view, a queued task no longer says it waits for a task whose pull request merged.
+- Crew folds planned tasks nobody has started into one line, such as `15 waiting to start`, that opens on a click. The number on the Crew tab counts only agents that work or need you.
+- A worker started again on a planned task's branch takes that task over, so Crew shows its ticket and title. Before, it had only its terminal's title, and tasks went on waiting for the closed tab.

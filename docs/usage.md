@@ -3704,11 +3704,16 @@ minutes without a report), and otherwise restores the tab's last choice.
   offered) and shows silent workers as `stopped 6m, no report` with **Ask for
   status** and **Open tab** (redrawing when a worker crosses two minutes). **In
   flight** takes two lines a worker: the title, then agent, model, state and a
-  small timebox bar. **Queued** shows the first five planned tasks, and **Show
-  N more** the rest. A task leaves the queue when a tab starts it, or when a
+  small timebox bar. **Queued** folds into one line, such as `15 waiting to start,
+  1 stopped early`, that you can click to open. The number on the Crew tab
+  counts only agents that work or need you. A task leaves the queue when a tab starts it, or when a
   commit whose subject starts with its ticket reaches the default branch, which
-  pitwall checks in the repos of the plan's tab and of its workers. **Landed today** counts only work that landed today in
-  local time and folds into one line you can click to open.
+  pitwall checks in the repos of the plan's tab and of its workers. A planned
+  worker whose tab closed before it finished goes back to Queued and says how it
+  ended, such as `blocked, tab closed 3m`. A worker you start again on that task's
+  branch takes the task over. **Landed today** counts only work
+  that landed today in local time, with the workers whose tabs closed since, and
+  folds into one line you can click to open.
 - **List** shows active and finished workers (excluding queued plan tasks) with
   each worker's title, ticket, six-stage segment bar (`Claimed`, `Working`,
   `Pushed`, `PR`, `CI`, `Merged`) with stage labels on hover and a readable

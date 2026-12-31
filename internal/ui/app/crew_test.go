@@ -975,3 +975,36 @@ func TestCrewWorkersIdleReasonsFromFleet(t *testing.T) {
 		t.Fatalf("w-shell = (Idle=%q, Silent=%v), want (shell, false)", w.Idle, w.Silent)
 	}
 }
+
+// TestCrewKeepsClosedWorkers: Crew lists closed workers beside open ones, and
+// goes away once only finished ones are left.
+func TestCrewKeepsClosedWorkers(t *testing.T) {
+	now := time.Now()
+	end := func(st model.LaneState) model.WorkerEvent { return model.WorkerEvent{State: st, At: now} }
+	st := model.State{
+		Workspaces: []model.Workspace{{ID: "lead"}, {ID: "live", Parent: "lead"}},
+		Closed: []model.ClosedTab{
+			{ID: "c1", ClosedAt: now, End: end(model.LaneDone), Tab: model.Workspace{ID: "done", Parent: "lead"}},
+			{ID: "c2", ClosedAt: now, End: end(model.LaneNeedsYou), Tab: model.Workspace{ID: "blocked", Parent: "lead"}},
+		},
+		Fleet: map[string]model.FleetPlan{"lead": {Tasks: []model.FleetTask{{ID: "t", Workspace: "blocked"}}}},
+	}
+	u := &ui{b: NewFakeBackend(), th: theme.Dark(), panes: map[string]*paneUI{}}
+	got := func() (ids []string) {
+		for _, w := range u.crewWorkersAt(&st, st.Workspaces[0], now) {
+			ids = append(ids, w.ID)
+		}
+		return ids
+	}
+	if ids := got(); !slices.Equal(ids, []string{"live", "blocked", "done"}) {
+		t.Errorf("workers %v", ids)
+	}
+	st.Workspaces = st.Workspaces[:1]
+	if ids := got(); !slices.Equal(ids, []string{"blocked", "done"}) {
+		t.Errorf("with no open worker %v, want the blocked one kept", ids)
+	}
+	st.Fleet = nil
+	if ids := got(); ids != nil {
+		t.Errorf("with nothing left to do %v, want no Crew", ids)
+	}
+}

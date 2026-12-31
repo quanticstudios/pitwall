@@ -594,7 +594,7 @@ func queued(in Input, plan model.FleetPlan, owner string, t model.FleetTask) *La
 	for _, w := range t.WaitsFor {
 		dep := Wait{Task: w.Task, Until: w.Until}
 		if d := plan.Task(w.Task); d != nil {
-			if !d.Landed.IsZero() {
+			if !d.Landed.IsZero() || merged(st, d.Workspace) {
 				continue
 			}
 			dep.Ticket = d.Ticket
@@ -605,6 +605,13 @@ func queued(in Input, plan model.FleetPlan, owner string, t model.FleetTask) *La
 		l.WaitsFor = append(l.WaitsFor, dep)
 	}
 	return l
+}
+
+// merged reports whether the pull request of tab id, open or closed, merged.
+func merged(st model.State, id string) bool {
+	return id != "" && (st.PRs[id].State == model.PRMerged || slices.ContainsFunc(st.Closed, func(c model.ClosedTab) bool {
+		return c.Tab.ID == id && c.End.State == model.LaneMerged
+	}))
 }
 
 func modelProvider(raw string) model.Provider {

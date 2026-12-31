@@ -46,6 +46,10 @@ func (d *Daemon) recordClosed(w model.Workspace, gone []model.Pane) {
 	}
 	p.History = nil
 	c := model.ClosedTab{ID: newID(), Pane: p, PR: d.st.PRs[w.ID].Number, ClosedAt: time.Now()}
+	// The history, not the state now: the panes in gone took their activity along.
+	if h := d.st.WorkerHistory[w.ID]; len(h) > 0 {
+		c.End = h[len(h)-1]
+	}
 	w.Tabs, w.ActiveTab = nil, ""
 	c.Tab = w
 	d.keepWorkerResult(&c, panes)

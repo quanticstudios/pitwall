@@ -71,7 +71,7 @@ type Panel struct {
 	crewSeg        [2]widget.Clickable // Triage | List segmented switch
 	crewLandedBtn  widget.Clickable    // Landed today fold toggle in Triage
 	crewQueuedBtn  widget.Clickable    // the rest of a long queue in Triage
-	crewQueuedOpen bool                // whether a long queue shows whole
+	crewQueuedOpen bool                // whether Queued is unfolded
 	crewLandedOpen bool                // whether Landed today is unfolded
 	crew           map[string]*laneUI
 	actions        []CrewAction
@@ -222,7 +222,7 @@ func (p *Panel) Layout(gtx layout.Context, th *theme.Theme, in Input) layout.Dim
 	crewItems := buildCrewItems(&in)
 	p.hasCrew = len(crewItems) > 0
 	p.hasWorkers = hasWorkerLane(crewItems)
-	tabs := append(tabsForCrew(crewItems), councilTabs(&in)...)
+	tabs := append(tabsForCrew(crewItems, in.Now), councilTabs(&in)...)
 	hasTimeline := in.agent() != ""
 	showOverflow := len(tabs) > 0 && hasTimeline
 	for _, t := range tabs {

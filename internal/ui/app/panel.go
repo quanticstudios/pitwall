@@ -492,7 +492,9 @@ func (u *ui) crewWorkersAt(st *model.State, ws model.Workspace, now time.Time) [
 			lanesByWS[l.Workspace] = l
 		}
 	}
-	if len(rows) == 0 && len(queuedLanes) == 0 {
+	closed := crew.ClosedWorkers(st, ws.ID, now)
+	// Finished workers alone don't keep Crew up once their tabs closed.
+	if len(rows) == 0 && len(queuedLanes) == 0 && !slices.ContainsFunc(closed, func(w crew.Worker) bool { return w.QueuedTask }) {
 		return nil
 	}
 	wantPeek := map[string]bool{}
@@ -508,6 +510,10 @@ func (u *ui) crewWorkersAt(st *model.State, ws model.Workspace, now time.Time) [
 		pw := u.crewWorker(st, w, row, wantPeek[w.ID])
 		applyFleetLane(&pw, st, lanesByWS[w.ID])
 		out = append(out, pw)
+	}
+	for _, w := range closed {
+		w.Face = sidebar.FaceFor(st, w.Agent, w.Face)
+		out = append(out, w)
 	}
 	for _, ql := range queuedLanes {
 		out = append(out, queuedCrewWorker(st, ql))

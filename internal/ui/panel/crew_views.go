@@ -71,20 +71,20 @@ func (d *drawer) crewTriage() []layout.Widget {
 				out = append(out, d.triageFlightItem(it, listIdx, now))
 			}
 		case crew.BucketQueued:
-			show, more := gr.Items, len(gr.Items)-crewQueuedMax
-			if more > 1 && !d.p.crewQueuedOpen {
-				show = show[:crewQueuedMax]
-			}
-			for _, it := range show {
-				out = append(out, d.triageQueuedRow(it))
-			}
-			if more > 1 {
-				out = append(out, d.triageQueuedFold(more))
+			out = append(out, d.triageQueuedFold(gr.Items))
+			if d.p.crewQueuedOpen {
+				for _, it := range gr.Items {
+					out = append(out, d.triageQueuedRow(it))
+				}
 			}
 		case crew.BucketLanded:
 			out = append(out, d.triageLandedFold(gr.Items))
 			if d.p.crewLandedOpen {
 				for _, it := range gr.Items {
+					if it.Worker != nil && it.Worker.TabClosed {
+						out = append(out, d.triageQueuedRow(it)) // nothing to open
+						continue
+					}
 					listIdx := 1 + len(out)
 					out = append(out, d.triageLandedItem(it, listIdx, now))
 				}
@@ -314,6 +314,8 @@ func (d *drawer) triageFlightRow(it crewItem, lu *laneUI, listIdx int, now time.
 	}
 }
 
+// triageQueuedRow is a row with no tab to open: a queued task, or a worker
+// that finished and whose tab closed.
 func (d *drawer) triageQueuedRow(it crewItem) layout.Widget {
 	w := it.Worker
 	face, roleModel := d.workerRoleModel(w)
@@ -346,60 +348,35 @@ func (d *drawer) triageQueuedRow(it crewItem) layout.Widget {
 	})
 }
 
-// crewQueuedMax is how many queued tasks Triage shows before it folds the rest.
-const crewQueuedMax = 5
-
-// triageQueuedFold is the row under a long queue that shows its other more
-// tasks, or folds them again.
-func (d *drawer) triageQueuedFold(more int) layout.Widget {
-	txt, chev := fmt.Sprintf("Show %d more", more), "chevron-down"
-	if d.p.crewQueuedOpen {
-		txt, chev = "Show fewer", "chevron-up"
-	}
-	return func(gtx layout.Context) layout.Dimensions {
-		return clickable(gtx, &d.p.crewQueuedBtn, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return boxed(gtx, layout.Inset{Top: 6, Bottom: 6, Left: 26, Right: 4}, func(gtx layout.Context) layout.Dimensions {
-				return rowMid(gtx,
-					part{flex: true, w: d.text(d.th.UIFont, unit.Sp(12), d.c.muted, txt, 1)},
-					part{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
-						return sidebar.Icon(gtx, chev, gtx.Dp(14), d.c.muted)
-					}},
-				)
-			}, func(sz image.Point) {
-				if d.p.crewQueuedBtn.Hovered() {
-					rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.Hover, theme.Transparent)
-				}
-			})
-		})
-	}
+// triageQueuedFold is the one line that stands for the queue until a click.
+func (d *drawer) triageQueuedFold(items []crewItem) layout.Widget {
+	return d.triageFold(&d.p.crewQueuedBtn, d.p.crewQueuedOpen, d.stateGlyph(items[0], d.c.bg, d.in.Now), crew.QueuedSummary(items))
 }
 
 func (d *drawer) triageLandedFold(items []crewItem) layout.Widget {
-	summary := crew.LandedSummary(items)
+	return d.triageFold(&d.p.crewLandedBtn, d.p.crewLandedOpen, d.mergedGlyph(d.c.bg), crew.LandedSummary(items))
+}
+
+// triageFold is a group's summary line, which btn opens and folds.
+func (d *drawer) triageFold(btn *widget.Clickable, open bool, glyph layout.Widget, summary string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return clickable(gtx, &d.p.crewLandedBtn, func(gtx layout.Context) layout.Dimensions {
+		return clickable(gtx, btn, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			rowBg := d.c.bg
-			filled := false
-			if d.p.crewLandedBtn.Hovered() {
-				rowBg, filled = d.th.Hover, true
-			}
 			return boxed(gtx, layout.Inset{Top: 6, Bottom: 6, Left: 4, Right: 4}, func(gtx layout.Context) layout.Dimensions {
 				chev := "chevron-right"
-				if d.p.crewLandedOpen {
+				if open {
 					chev = "chevron-down"
 				}
 				return rowMid(gtx,
-					part{w: d.mergedGlyph(rowBg)},
+					part{w: glyph},
 					part{gap: gtx.Dp(8), flex: true, w: d.text(d.th.UIFont, unit.Sp(12), d.c.muted, summary, 1)},
 					part{gap: gtx.Dp(6), w: func(gtx layout.Context) layout.Dimensions {
 						return sidebar.Icon(gtx, chev, gtx.Dp(14), d.c.muted)
 					}},
 				)
 			}, func(sz image.Point) {
-				if filled {
-					rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), rowBg, theme.Transparent)
+				if btn.Hovered() {
+					rrect(gtx, image.Rectangle{Max: sz}, gtx.Dp(6), d.th.Hover, theme.Transparent)
 				}
 			})
 		})
@@ -470,7 +447,7 @@ func (d *drawer) crewList() []layout.Widget {
 	now := d.in.Now
 	var out []layout.Widget
 	for _, it := range d.crewItems {
-		if it.Worker != nil && it.Worker.QueuedTask {
+		if it.Worker != nil && (it.Worker.QueuedTask || it.Worker.TabClosed) {
 			continue
 		}
 		listIdx := 1 + len(out)

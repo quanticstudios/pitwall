@@ -167,7 +167,7 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		live[it.Key] = true
 		lu := p.laneState(it.Key)
 
-		isWorker := it.Worker != nil && !it.Worker.QueuedTask
+		isWorker := it.Worker != nil && !it.Worker.QueuedTask && !it.Worker.TabClosed
 		isNeeds := isWorker && it.State == model.LaneNeedsYou
 		isSilent := isWorker && crew.WorkerSilent(it.Worker, in.Now)
 
@@ -188,7 +188,7 @@ func (p *Panel) crewUpdate(gtx layout.Context, in *Input, items []crewItem) {
 		}
 
 		for lu.btn.Clicked(gtx) {
-			if it.Worker != nil && it.Worker.QueuedTask {
+			if it.Worker != nil && !isWorker {
 				continue
 			}
 			lu.open = !lu.open
@@ -1470,5 +1470,5 @@ func (d *drawer) crewLegend(entries []crewLegendEntry) layout.Widget {
 // hasWorkerLane reports whether items hold a worker tab. The fleet view
 // draws only worker tabs, so a Crew of subagents alone has nothing to open.
 func hasWorkerLane(items []crew.Item) bool {
-	return slices.ContainsFunc(items, func(it crew.Item) bool { return it.Worker != nil && !it.Worker.QueuedTask })
+	return slices.ContainsFunc(items, func(it crew.Item) bool { return it.Worker != nil && !it.Worker.QueuedTask && !it.Worker.TabClosed })
 }

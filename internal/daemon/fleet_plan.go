@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/quanticstudios/pitwall/internal/control"
@@ -200,6 +201,23 @@ func (d *Daemon) linkFleetTask(owner, task, ws string) error {
 		return d.putFleetPlan(owner, p)
 	}
 	return nil
+}
+
+// fleetTaskOnBranch is the task in owner's plan that worker w takes up without
+// naming it: the one on w's branch that no tab has run, or whose tab closed
+// before it finished. "" for none. Callers hold d.mu.
+func (d *Daemon) fleetTaskOnBranch(owner string, w model.Workspace) string {
+	flat := func(s string) string { return strings.ReplaceAll(s, "/", "-") } // a worktree's branch can be its name flattened
+	for _, t := range d.st.Fleet[owner].Tasks {
+		if t.Branch == "" || w.Branch == "" || flat(t.Branch) != flat(w.Branch) || d.workspace(t.Workspace) != nil {
+			continue
+		}
+		if slices.ContainsFunc(d.st.Closed, func(c model.ClosedTab) bool { return c.Tab.ID == t.Workspace && c.End.Finished() }) {
+			continue // a review or a follow-up of finished work
+		}
+		return t.ID
+	}
+	return ""
 }
 
 // canLinkFleetTask reports why tab ws cannot run task in owner's plan.
