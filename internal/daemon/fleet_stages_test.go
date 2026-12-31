@@ -865,7 +865,7 @@ func TestStageReviewerFixVerdictHandsBackToAuthor(t *testing.T) {
 
 	// Case 1: engineer -> reviewer (reviewer is the last stage in the chain).
 	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
-		Root: repo, ParentPane: "po", Name: "eng-fix-loop", Agent: "engineer", LaneBrief: "Add cache.",
+		Root: repo, ParentPane: "po", Name: "eng-fix-loop", Agent: "engineer", LaneBrief: "Add cache. Don't open a pull request.",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -873,6 +873,15 @@ func TestStageReviewerFixVerdictHandsBackToAuthor(t *testing.T) {
 	engProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
 	sendStopHook(t, d, d.agentPane(w), engProv, "Added cache.\nDONE")
 	w = waitWorkspaceStage(t, d, "eng-fix-loop", 1)
+	// Every later stage reads the task the first one got, once.
+	const wantTask = "<task>\nAdd cache. Don't open a pull request.\n</task>"
+	lastPrompt := func() string {
+		cmd := f.panes[len(f.panes)-1].cfg.Cmd
+		return cmd[len(cmd)-1]
+	}
+	if got := lastPrompt(); strings.Count(got, wantTask) != 1 {
+		t.Fatalf("reviewer prompt lacks the original task:\n%s", got)
+	}
 	revProv := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[1].Model))
 
 	// Reviewer gives a FIX verdict -> must hand back to engineer (stage 0) with findings.
@@ -885,11 +894,17 @@ func TestStageReviewerFixVerdictHandsBackToAuthor(t *testing.T) {
 	if !strings.Contains(engPrompt, "cache.go:42: missing mutex around map write") {
 		t.Fatalf("author prompt missing reviewer findings:\n%s", engPrompt)
 	}
+	if strings.Count(engPrompt, wantTask) != 1 {
+		t.Fatalf("author prompt lacks the original task:\n%s", engPrompt)
+	}
 
 	// Engineer fixes and reports DONE -> back to reviewer (stage 1).
 	engProv2 := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[0].Model))
 	sendStopHook(t, d, d.agentPane(w), engProv2, "Added mutex in cache.go:42.\nDONE")
 	w = waitWorkspaceStage(t, d, "eng-fix-loop", 1)
+	if got := lastPrompt(); strings.Count(got, wantTask) != 1 {
+		t.Fatalf("second reviewer prompt lacks the original task:\n%s", got)
+	}
 	revProv2 := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Stages[1].Model))
 
 	// Reviewer gives SHIP (with prose mentioning FIX) -> must NOT loop, ends chain.

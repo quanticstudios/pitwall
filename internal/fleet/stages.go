@@ -482,16 +482,26 @@ func escapeXMLText(b *strings.Builder, s string) {
 	_ = xml.EscapeText(b, []byte(s))
 }
 
+// stageTask is the part of a stage's brief that quotes the task the chain
+// started with, "" when pitwall did not keep it.
+func stageTask(task string) string {
+	if task == "" {
+		return ""
+	}
+	return "\nOriginal task, given to the first stage. It says what the work must do. What it says about pushing and pull requests is for the chain's last stage:\n<task>\n" + task + "\n</task>\n"
+}
+
 // StageHandoffBrief builds the task brief for the next stage in a chain,
-// carrying the design spec path (when known), current branch diff stat, and
-// the previous stage's final report.
-func StageHandoffBrief(fromAgent, toAgent, specPath, lastReport, diffStat string, signedOff bool) string {
+// carrying the chain's original task (when kept), the design spec path (when
+// known), current branch diff stat, and the previous stage's final report.
+func StageHandoffBrief(fromAgent, toAgent, task, specPath, lastReport, diffStat string, signedOff bool) string {
 	var b strings.Builder
 	if signedOff {
 		fmt.Fprintf(&b, "Hand-off from %s (signed off by the user) to %s. Continue in this worktree and branch.\n", fromAgent, toAgent)
 	} else {
 		fmt.Fprintf(&b, "Hand-off from %s to %s. Continue in this worktree and branch.\n", fromAgent, toAgent)
 	}
+	b.WriteString(stageTask(task))
 	if specPath != "" {
 		fmt.Fprintf(&b, "\nDesign spec: %s\n", specPath)
 	}
@@ -506,9 +516,10 @@ func StageHandoffBrief(fromAgent, toAgent, specPath, lastReport, diffStat string
 
 // StageFixBrief builds the task brief when a reviewer returns a FIX verdict
 // and hands back to the authoring stage with its findings.
-func StageFixBrief(fromAgent, toAgent, specPath, findings, diffStat string) string {
+func StageFixBrief(fromAgent, toAgent, task, specPath, findings, diffStat string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Review findings from %s (FIX verdict) handed back to %s. Address the findings below in this worktree and branch, verify with tests, and end with DONE.\n", fromAgent, toAgent)
+	b.WriteString(stageTask(task))
 	if specPath != "" {
 		fmt.Fprintf(&b, "\nDesign spec: %s\n", specPath)
 	}

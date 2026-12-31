@@ -644,11 +644,13 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		return fail(fmt.Errorf("tab %s is no longer on stage %d", wsID, fromIdx))
 	}
 	var guarded, secrets bool
+	var was model.Pane
 	if i := slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == oldPane }); i >= 0 {
+		was = d.st.Panes[i]
 		guarded = slices.ContainsFunc(d.st.Panes[i].Env, guard.EnvOn)
 		secrets = slices.ContainsFunc(d.st.Panes[i].Env, guard.SecretsOn)
 	}
-	lane := w.Lane
+	lane, tab := w.Lane, *w
 	workDir := cmp.Or(w.Path, d.st.LivePath(*w))
 	repoRoot := cmp.Or(w.WorktreeRoot, w.RepoRoot)
 	profEnv := d.profileEnv(w)
@@ -703,6 +705,9 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 	if err != nil {
 		return fail(err)
 	}
+	d.mu.Lock()
+	origTask := d.originalTask(tab, was, contract)
+	d.mu.Unlock()
 	var stat string
 	if d.o.DiffStat != nil {
 		sctx, cancel := context.WithTimeout(ctx, stageStatWait)
@@ -728,10 +733,11 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 	}
 	brief := func(limit int) string {
 		report := boundIn(lastReport, limit, reportFile)
+		task := bound(origTask, min(limit, maxFixTask))
 		if isFix {
-			return fleet.StageFixBrief(fromAgent, nextAgent, effectiveSpec, report, stat)
+			return fleet.StageFixBrief(fromAgent, nextAgent, task, effectiveSpec, report, stat)
 		}
-		text := fleet.StageHandoffBrief(fromAgent, nextAgent, effectiveSpec, report, stat, signedOff)
+		text := fleet.StageHandoffBrief(fromAgent, nextAgent, task, effectiveSpec, report, stat, signedOff)
 		if lane.PendingAdvance != nil && lane.PendingAdvance.Note != "" {
 			text += "\n\nThe user's comment with the sign-off:\n" + lane.PendingAdvance.Note
 		}
@@ -816,7 +822,7 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 		prevModel = cmp.Or(prevModel, d.st.Panes[i].Model)
 		// A later fix round quotes the first agent's task.
 		if out := d.fleetOutcome(*w); out.Task == "" {
-			if out.Task = d.originalTask(*w, d.st.Panes[i], contract); out.Task != "" {
+			if out.Task = origTask; out.Task != "" {
 				d.storeFleetOutcome(w, out)
 			}
 		}

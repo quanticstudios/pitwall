@@ -3638,8 +3638,10 @@ a tab with one agent pane uses that one, and a tab with more stops the same way.
 Check the work, then use **Respawn as** in the fleet view to run the stage
 again, or `pitwall fleet fix` to send it back.
 
-The next stage's prompt has up to 32 KiB of the report, less on Windows. A
-longer one is cut with a line that names the file with all of it, in
+The next stage's prompt quotes the task you gave the first stage, up to 24 KiB
+of it, so a reviewer can check the work against it and the last stage sees a
+rule such as "don't open a pull request". It also has up to 32 KiB of the
+report. Both are cut shorter on Windows. A longer report is cut with a line that names the file with all of it, in
 `stage-reports` under pitwall's state folder. The diff stat is cut at 6 KiB. On
 Windows the hand-off fails with a notice when even a cut report does not fit. pitwall redacts secrets in those
 files and deletes them after 30 days.
