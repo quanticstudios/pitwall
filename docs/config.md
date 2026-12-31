@@ -353,6 +353,33 @@ sits a seat out. Bad values fall back to the defaults, 2 and 85, and
 `pitwall config check` names them. A seat runs its preset's agent, arguments and
 environment, plus the agent's read-only flags; see usage.md, Council.
 
+### Parliament
+
+`[parliament] enabled = true` offers a parliament beside the council, with
+the same `[council]` seats, `send_verdict` and `sit_out_at`. It is off by
+default. `depth` is what a run starts with: `auto`, `quick`, `standard` or
+`deep`. `min_depth` is a floor under every run, `quick` by default.
+`time_limit` is a run's minutes, 15 to 240. 0, the default, leaves it to the
+depth.
+
+```toml
+[parliament]
+enabled = true
+depth = "auto"
+min_depth = "standard"
+
+[parliament.pins]
+speaker = "Opus"
+```
+
+`[parliament.pins]` holds a seat to a role: `router`, `sponsor`,
+`alternative`, `opposition`, `examiner`, `researcher`, `pragmatist`, `clerk`,
+`verifier` or `speaker`. `router` is the Convenor and `examiner` the Failure
+analyst. pitwall picks the seat for the other roles. A name that is not in
+`[council] seats` is a config error, and pins that cannot hold together, such
+as one model in both sides of a debate, stop a run before it starts. See
+usage.md, Parliament.
+
 ## Automations
 
 Use `[automations]` for one worker or repeat `[[automations]]` for several.

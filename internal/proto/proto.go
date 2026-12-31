@@ -440,7 +440,14 @@ const Version = 18
 //
 // Level 168 added model.ClosedTab.End, a worker's last state. A window reads
 // an older daemon's as unknown and leaves the closed worker out of Crew.
-const Level = 168
+//
+// Level 169 added parliaments: CouncilStart.Mode and what goes with it,
+// Council.Mode and Council.Run.
+const Level = 169
+
+// ParliamentLevel added CouncilStart.Mode. An older daemon would drop the
+// field and convene a plain council.
+const ParliamentLevel = 169
 
 // AgentRequestLevel added OpenRequest and RequestAnswer.
 const AgentRequestLevel = 167
@@ -827,7 +834,12 @@ func Since(msg any) int {
 		return WorkspaceImageLevel
 	case ReadFile, ReadFileResult:
 		return ReadFileLevel
-	case CouncilStart, CouncilStop, CouncilSend:
+	case CouncilStart:
+		if m.Mode != "" {
+			return ParliamentLevel
+		}
+		return CouncilLevel
+	case CouncilStop, CouncilSend:
 		return CouncilLevel
 	case SyncRemoteDev:
 		return RemoteDevProxyLevel
@@ -1889,6 +1901,16 @@ type CouncilStart struct {
 	// absolute, by command name, as NewWorkspace.LanePrograms; a command
 	// missing here is looked up on the daemon's PATH.
 	Programs map[string]string
+	// Mode is model.ModeParliament for a parliament, "" for a council. The
+	// rest is a parliament's: Depth is auto, quick, standard or deep, ""
+	// for [parliament] depth; Pins are seats by role, over [parliament]'s;
+	// Roles are opening roles it must have; FollowUp goes on from the
+	// tab's last ruling.
+	Mode     string
+	Depth    string
+	Pins     map[string]string
+	Roles    []string
+	FollowUp bool
 }
 
 // CouncilStop stops the council on tab WorkspaceID, if it sits, and

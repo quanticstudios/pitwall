@@ -112,6 +112,9 @@ func TestCouncilCellStates(t *testing.T) {
 	if st := cellStateFor(c, working(16*time.Second), 0, "", flow.Call{Tool: "Bash", Arg: "rg attempts src/", Running: true}, now); st.label != "Searching" || st.word != "searching" {
 		t.Errorf("bash rg = %+v", st)
 	}
+	if st := cellStateFor(c, working(16*time.Second), 0, "", flow.Call{Tool: "Bash", Arg: "head -c 15000 db/schema.sql", Running: true}, now); st.label != "Reading schema.sql" {
+		t.Errorf("head = %+v", st)
+	}
 	// Thinking: no call after 5s, or finished call older than callFresh.
 	if st := cellStateFor(c, working(16*time.Second), 0, "", flow.Call{}, now); st.label != "Thinking" || st.word != "thinking" {
 		t.Errorf("thinking = %+v", st)

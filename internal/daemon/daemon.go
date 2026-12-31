@@ -441,6 +441,7 @@ type Daemon struct {
 	reviews       map[string]string            // second opinions: reviewer pane to the pane it reviews; see opinion.go
 	cacheTimers   map[string]*time.Timer       // by pane: a state push when its prompt cache runs out; see cache.go
 	convening     map[string]bool              // tabs a council is starting on; see council.go
+	parl          parliaments                  // the parliament runs; see parliament.go
 	chats         map[string]*chat             // live chats by id; see chats.go
 	suggests      suggestJobs                  // each chat's latest suggested-prompt run; see chatsuggest.go
 	away          awayState                    // when chats were last seen and their Since you left cards; see away.go
@@ -896,6 +897,7 @@ func (d *Daemon) Serve(ctx context.Context, ln net.Listener) error {
 	d.radar.ctx = ctx
 	d.radar.mu.Unlock()
 	d.recordHome() // the fs commands' guard; its error answers each one
+	d.loadParliaments()
 	var wg sync.WaitGroup
 	if len(settings.Automations) > 0 {
 		wg.Go(func() { d.automationLoop(ctx) })

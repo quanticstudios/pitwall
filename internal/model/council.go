@@ -28,6 +28,11 @@ type Council struct {
 	Hold   bool
 	SentAt time.Time // when the verdict was queued for Pane; zero until then
 	Errors []string  // what went wrong, oldest first: a seat's pane exiting, a brief that could not be written
+	// Mode is ModeParliament for a parliament, "" for a council. A
+	// parliament's Seats are its jobs' sessions and Run is the rest of it,
+	// which is replaced at each step and never edited in place.
+	Mode string
+	Run  *Parliament
 }
 
 // CouncilContext is what the seats get besides the question.

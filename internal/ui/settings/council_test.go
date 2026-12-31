@@ -68,6 +68,39 @@ func TestCouncilSettingsSave(t *testing.T) {
 	}
 }
 
+// A parliament setting saves, its default clears the key, and the rows past
+// the switch show only while it is on.
+func TestParliamentSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(fleetPresets), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Page{}
+	p.s.Path = path
+	loadFleetPage(t, p, path)
+	if n := len(p.parliamentRows()); n != 1 {
+		t.Errorf("%d rows while off", n)
+	}
+	pick := func(key, cur string, opts []parliamentOption, i int) {
+		t.Helper()
+		p.pickParliament(key, cur, opts, i)
+		if p.err != "" {
+			t.Fatal(p.err)
+		}
+		loadFleetPage(t, p, path)
+	}
+	onOff := []parliamentOption{{value: "false"}, {value: "true"}}
+	pick("enabled", "false", onOff, 1)
+	pick("depth", "auto", []parliamentOption{{value: "auto"}, {value: "deep"}}, 1)
+	if got := p.s.Parliament; !got.Enabled || got.Depth != "deep" || len(p.parliamentRows()) != 3 {
+		t.Errorf("saved %+v", got)
+	}
+	pick("enabled", "true", onOff, 0)
+	if b, _ := os.ReadFile(path); p.s.Parliament.Enabled || strings.Count(string(b), "enabled") != 1 { // [fleet]'s
+		t.Errorf("off keeps the key:\n%s", b)
+	}
+}
+
 // Reordering keeps the chair on the same seat, removing is blocked at two
 // seats, and seatSubtitle omits extra CLI flags.
 func TestCouncilSeatOpsAndSubtitle(t *testing.T) {
@@ -303,6 +336,7 @@ func TestCouncilSettingsShots(t *testing.T) {
 		{file: "settings-council-add-dark.png", theme: "aide-dark", limits: defaultLimits, openDD: "pick:council.seats.add", height: 1760},
 		{file: "settings-council-chair-dark.png", theme: "aide-dark", limits: defaultLimits, openDD: "pick:council.chair", height: 1760},
 		{file: "settings-council-warn-dark.png", theme: "aide-dark", limits: warnLimits, height: 1500},
+		{file: "settings-council-parliament-dark.png", theme: "aide-dark", extra: "\n[parliament]\nenabled = true\n", limits: defaultLimits, height: 2300},
 		{file: "settings-council-off-dark.png", theme: "aide-dark", extra: "rounds = 1\nsend_verdict = false\nsit_out_at = 0\n", limits: defaultLimits, height: 1760},
 	}
 

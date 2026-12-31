@@ -82,6 +82,8 @@ func (u *ui) councilInput(st *model.State, ws *model.Workspace, in *panel.Input)
 	cv := &in.Convene
 	cv.Blocked = u.councilBlocked(st, ws)
 	cv.Rounds = u.cfg.Council.Rounds
+	cv.Parliament = u.cfg.Parliament.Enabled && u.link().Level >= proto.ParliamentLevel
+	cv.Depth, cv.MinDepth = u.cfg.Parliament.Depth, u.cfg.Parliament.MinDepth
 	if p := sidebar.Reviewed(st, *ws); p != nil {
 		cv.Agent = sidebar.AgentName(p.Provider)
 	}
@@ -284,6 +286,9 @@ func (u *ui) councilAction(st *model.State, a panel.CouncilAction) {
 			return
 		}
 		msg := proto.CouncilStart{Pane: p.ID, Question: a.Question, Rounds: a.Rounds, Programs: u.seatPrograms()}
+		if a.Parliament {
+			msg.Mode, msg.Depth, msg.FollowUp = model.ModeParliament, a.Depth, a.FollowUp
+		}
 		for _, k := range a.Context {
 			switch {
 			case k == "chat":

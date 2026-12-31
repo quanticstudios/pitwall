@@ -27,30 +27,31 @@ import (
 type Config struct {
 	Automations []AutomationConfig `toml:"automations" doc:"Start workers on a schedule, webhook or daemon event. See docs/config.md."`
 
-	Keys      Keys        `toml:"keys" doc:"Keybindings: a preset, then single actions overriding it. A value is a chord (\"Ctrl+Shift+T\"), an array of chords, or [] to unbind."`
-	Theme     Theme       `toml:"theme" doc:"Colors."`
-	Appear    Appearance  `toml:"appearance" doc:"How the window moves."`
-	Font      Font        `toml:"font" doc:"Fonts: any installed family (see fc-list : family)."`
-	Layout    Layout      `toml:"layout" doc:"Spacing around panes, in dp."`
-	Term      Term        `toml:"terminal" doc:"How panes behave. Terminal colors are under [theme.terminal]."`
-	Updates   Updates     `toml:"updates" doc:"Release and screen-detection updates."`
-	Stats     Stats       `toml:"stats" doc:"Timing and agent error statistics in Settings."`
-	Usage     Usage       `toml:"usage" doc:"Each agent's token use, in the side panel and a tab's hover card."`
-	Agents    AgentLimits `toml:"agents" doc:"Agents started from the task queue, and agents a usage limit stopped."`
-	Models    Models      `toml:"models" doc:"Model families skipped by auto casting and per-model axis score overrides."`
-	Fleet     Fleet       `toml:"fleet" doc:"Fleet mode: lanes that start a preset by a task's size, a contract before every worker's brief, a timebox per lane, and what happens when a worker's CI keeps failing. See docs/usage.md."`
-	Council   Council     `toml:"council" doc:"Council: the presets that answer one question from an agent tab, rebut each other once, and the chair's verdict for that tab's agent. See docs/usage.md."`
-	Worktrees Worktrees   `toml:"worktrees" doc:"Worktree tabs: the ports each one gets, and files to bring over from the main checkout when one is made. A repo can set the same keys in .pitwall/worktree.toml, which win over these."`
-	Notify    Notify      `toml:"notifications" doc:"Desktop notifications: which states send one, a sound, agents to leave out and quiet hours."`
-	Sidebar   Sidebar     `toml:"sidebar" doc:"The sidebar's tree or inbox, and when the inbox settles a tab."`
-	Chat      Chat        `toml:"chat" doc:"Chats: whether starting Claude Code opens a desktop chat or its TUI, and how wide a chat tab's transcript column grows."`
-	Git       Git         `toml:"git" doc:"Branches and pull requests: how Merge PR merges, whether a merged worktree tab archives itself, and the conflict radar."`
-	Remote    Remote      `toml:"remote" doc:"Answer agents from your phone: a page served by pitwall's background service that a paired phone opens. Off until enabled; see docs/phone.md."`
-	Web       Web         `toml:"web" doc:"Local web clients such as aide: a WebSocket on 127.0.0.1 that pitwall's background service serves. Off until enabled; see docs/web-protocol.md."`
-	Browser   Browser     `toml:"browser" doc:"Browser profiles for local dev server captures."`
-	DevProxy  DevProxy    `toml:"dev_proxy" doc:"Named URLs for local worktree dev servers."`
-	Popups    []Popup     `toml:"popups" doc:"Commands that open in a popup over the tab, each a [[popups]] table with name, key and command, such as lazygit on a key. See docs/usage.md, Popups."`
-	Hosts     []Host      `toml:"hosts" doc:"Machines that pitwall --host <name> opens a window on over ssh, each a [[hosts]] table with name, ssh and window. A name not listed here goes to ssh as it is, except from a pitwall pane. The name local means this machine and is not allowed."`
+	Keys       Keys        `toml:"keys" doc:"Keybindings: a preset, then single actions overriding it. A value is a chord (\"Ctrl+Shift+T\"), an array of chords, or [] to unbind."`
+	Theme      Theme       `toml:"theme" doc:"Colors."`
+	Appear     Appearance  `toml:"appearance" doc:"How the window moves."`
+	Font       Font        `toml:"font" doc:"Fonts: any installed family (see fc-list : family)."`
+	Layout     Layout      `toml:"layout" doc:"Spacing around panes, in dp."`
+	Term       Term        `toml:"terminal" doc:"How panes behave. Terminal colors are under [theme.terminal]."`
+	Updates    Updates     `toml:"updates" doc:"Release and screen-detection updates."`
+	Stats      Stats       `toml:"stats" doc:"Timing and agent error statistics in Settings."`
+	Usage      Usage       `toml:"usage" doc:"Each agent's token use, in the side panel and a tab's hover card."`
+	Agents     AgentLimits `toml:"agents" doc:"Agents started from the task queue, and agents a usage limit stopped."`
+	Models     Models      `toml:"models" doc:"Model families skipped by auto casting and per-model axis score overrides."`
+	Fleet      Fleet       `toml:"fleet" doc:"Fleet mode: lanes that start a preset by a task's size, a contract before every worker's brief, a timebox per lane, and what happens when a worker's CI keeps failing. See docs/usage.md."`
+	Council    Council     `toml:"council" doc:"Council: the presets that answer one question from an agent tab, rebut each other once, and the chair's verdict for that tab's agent. See docs/usage.md."`
+	Parliament Parliament  `toml:"parliament" doc:"Parliament: the council's second mode, where the seats take roles, one argues against, disputes are checked and a Speaker rules. See docs/usage.md."`
+	Worktrees  Worktrees   `toml:"worktrees" doc:"Worktree tabs: the ports each one gets, and files to bring over from the main checkout when one is made. A repo can set the same keys in .pitwall/worktree.toml, which win over these."`
+	Notify     Notify      `toml:"notifications" doc:"Desktop notifications: which states send one, a sound, agents to leave out and quiet hours."`
+	Sidebar    Sidebar     `toml:"sidebar" doc:"The sidebar's tree or inbox, and when the inbox settles a tab."`
+	Chat       Chat        `toml:"chat" doc:"Chats: whether starting Claude Code opens a desktop chat or its TUI, and how wide a chat tab's transcript column grows."`
+	Git        Git         `toml:"git" doc:"Branches and pull requests: how Merge PR merges, whether a merged worktree tab archives itself, and the conflict radar."`
+	Remote     Remote      `toml:"remote" doc:"Answer agents from your phone: a page served by pitwall's background service that a paired phone opens. Off until enabled; see docs/phone.md."`
+	Web        Web         `toml:"web" doc:"Local web clients such as aide: a WebSocket on 127.0.0.1 that pitwall's background service serves. Off until enabled; see docs/web-protocol.md."`
+	Browser    Browser     `toml:"browser" doc:"Browser profiles for local dev server captures."`
+	DevProxy   DevProxy    `toml:"dev_proxy" doc:"Named URLs for local worktree dev servers."`
+	Popups     []Popup     `toml:"popups" doc:"Commands that open in a popup over the tab, each a [[popups]] table with name, key and command, such as lazygit on a key. See docs/usage.md, Popups."`
+	Hosts      []Host      `toml:"hosts" doc:"Machines that pitwall --host <name> opens a window on over ssh, each a [[hosts]] table with name, ssh and window. A name not listed here goes to ssh as it is, except from a pitwall pane. The name local means this machine and is not allowed."`
 	// HostColors is each host's color in a shared session, by [[hosts]] name.
 	HostColors map[string]string `toml:"host_colors" doc:"Each host's color in a shared session, a tab color such as \"teal\", keyed by its [[hosts]] name. A host with none takes one in turn. See docs/remote.md."`
 	// HostClipboard is whether each host's programs may set the clipboard.
@@ -434,6 +435,8 @@ type Settings struct {
 	Fleet FleetSettings
 	// Council is [council] resolved.
 	Council CouncilSettings
+	// Parliament is [parliament] resolved.
+	Parliament ParliamentSettings
 	// Worktrees is [worktrees] resolved.
 	Worktrees WorktreeSettings
 	// Remote is [remote] resolved.
@@ -839,6 +842,8 @@ func load(path string, data []byte, err error) (Settings, []Problem, []string) {
 	s.Fleet, ai = resolveFleet(c.Fleet, s.Presets)
 	fi = append(fi, ai...)
 	s.Council, ai = resolveCouncil(c.Council, s.Presets)
+	fi = append(fi, ai...)
+	s.Parliament, ai = resolveParliament(c.Parliament, s.Council.Seats)
 	fi = append(fi, ai...)
 	var wi []issue
 	s.Worktrees, wi = resolveWorktrees(c.Worktrees, WorktreeSettings{PortBase: DefaultPortBase, PortStep: DefaultPortStep}, "worktrees.")
