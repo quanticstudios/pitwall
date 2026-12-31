@@ -7,8 +7,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +30,15 @@ type workerAsk struct {
 	at     int64           // its activity's time, as the window's answers carry
 	screen *agent.Question // read off the pane, nil for another kind
 	opts   []crew.Option   // the window's buttons, nil with screen
+	// key is all the user would answer; answered, that ID had its answer.
+	key      string
+	answered bool
+}
+
+// askSeen is the question last read off a worker's tab.
+type askSeen struct {
+	key, id  string
+	answered bool
 }
 
 func (h ctlHub) WorkerQuestion(tab string) (*web.WorkerQuestion, error) {
@@ -40,7 +47,7 @@ func (h ctlHub) WorkerQuestion(tab string) (*web.WorkerQuestion, error) {
 		return nil, actFail(err)
 	}
 	q := &ask.WorkerQuestion
-	if h.d.answeredAsk(tab) == q.ID {
+	if ask.answered {
 		for i := range q.Options {
 			q.Options[i].Disabled = true
 		}
@@ -90,9 +97,44 @@ func (d *Daemon) workerTab(id string) (*model.Workspace, error) {
 	return w, nil
 }
 
-// workerAsk is what the worker in tab id asks now, nil for nothing. A turn
-// that ended is no question, though the agent would take a prompt.
+// workerAsk is what the worker in tab id asks now, nil for nothing. Its ID
+// stays while the question does, and is new after each change seen: a box
+// ticked and cleared again looks as it did before, and an answer to the
+// question it was must not reach it.
 func (d *Daemon) workerAsk(id string) (*workerAsk, error) {
+	// why: held over the read, so an older screen is never recorded last.
+	d.workerAsks.Lock()
+	defer d.workerAsks.Unlock()
+	ask, err := d.readWorkerAsk(id)
+	if ask == nil || err != nil {
+		delete(d.workerAsks.seen, id)
+		return nil, err
+	}
+	seen := d.workerAsks.seen[id]
+	if seen.key != ask.key {
+		seen = askSeen{key: ask.key, id: newID()}
+		if d.workerAsks.seen == nil {
+			d.workerAsks.seen = map[string]askSeen{}
+		}
+		d.workerAsks.seen[id] = seen
+	}
+	ask.ID, ask.answered = seen.id, seen.answered
+	return ask, nil
+}
+
+// markAnswered keeps question id of tab from a second answer.
+func (d *Daemon) markAnswered(tab, id string) {
+	d.workerAsks.Lock()
+	defer d.workerAsks.Unlock()
+	if seen := d.workerAsks.seen[tab]; seen.id == id {
+		seen.answered = true
+		d.workerAsks.seen[tab] = seen
+	}
+}
+
+// readWorkerAsk is workerAsk without the ID. A turn that ended is no
+// question, though the agent would take a prompt.
+func (d *Daemon) readWorkerAsk(id string) (*workerAsk, error) {
 	settings := ctlHub{d}.Settings()
 	d.mu.Lock()
 	w, err := d.workerTab(id)
@@ -124,7 +166,12 @@ func (d *Daemon) workerAsk(id string) (*workerAsk, error) {
 	case rw.Question != nil:
 		q := rw.Question
 		ask.screen, ask.Prompt = q, q.Prompt
-		ask.Multi, ask.Text, ask.Submit, ask.Back, ask.Next, ask.Index, ask.Total = q.Multi, q.Other, q.Submit, q.CanBack, q.CanNext, q.Index, q.Total
+		ask.Multi, ask.Text, ask.Submit, ask.Back, ask.Next, ask.Total = q.Multi, q.Other, q.Submit, q.CanBack, q.CanNext, q.Total
+		// why: Claude Code's tabs give the count, but its text does not say
+		// which one is open.
+		if q.Total > 0 && !q.Review && len(q.Tabs) <= 1 {
+			ask.Index = q.Index + 1
+		}
 		for _, o := range q.Options {
 			ask.Options = append(ask.Options, web.WorkerOption{Label: o.Label, Description: logs.Redact(o.Description), Selected: o.Selected})
 		}
@@ -152,27 +199,19 @@ func (d *Daemon) workerAsk(id string) (*workerAsk, error) {
 	if err != nil {
 		return nil, err
 	}
-	sum := sha256.Sum256(key)
-	ask.ID = hex.EncodeToString(sum[:16])
+	ask.key = string(key)
 	return ask, nil
-}
-
-// answeredAsk is the id of the question last answered in tab.
-func (d *Daemon) answeredAsk(tab string) string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.workerAnswers.last[tab]
 }
 
 // answerWorker answers the question a names, once.
 func (d *Daemon) answerWorker(a web.WorkerAnswer) error {
-	d.workerAnswers.Lock()
-	defer d.workerAnswers.Unlock()
+	d.workerAnswerMu.Lock()
+	defer d.workerAnswerMu.Unlock()
 	ask, err := d.workerAsk(a.Tab)
 	if err != nil {
 		return err
 	}
-	if ask == nil || ask.ID != a.Question || d.answeredAsk(a.Tab) == a.Question {
+	if ask == nil || ask.ID != a.Question || ask.answered {
 		return chatError{"stale", "the worker no longer asks that: the question changed, was answered or is gone; read it again"}
 	}
 	keys, _ := d.inputMark(ask.Pane)
@@ -180,12 +219,7 @@ func (d *Daemon) answerWorker(a web.WorkerAnswer) error {
 	// why: once keys went out, the same ones again could answer the next
 	// question of an agent that is slow to draw it, whatever came of these.
 	if now, _ := d.inputMark(ask.Pane); err == nil || now != keys {
-		d.mu.Lock()
-		if d.workerAnswers.last == nil {
-			d.workerAnswers.last = map[string]string{}
-		}
-		d.workerAnswers.last[a.Tab] = a.Question
-		d.mu.Unlock()
+		d.markAnswered(a.Tab, a.Question)
 	}
 	// A typed reply shows once the agent's hook reports its turn, which has
 	// no time limit; every other answer changes the screen or the form.
@@ -211,12 +245,12 @@ func (d *Daemon) sendWorkerAnswer(ask *workerAsk, a web.WorkerAnswer) error {
 	}
 	switch {
 	case a.Action != "":
-		takes, option := ask.Submit, -1
+		takes, option := ask.Submit, questionSubmit
 		switch a.Action {
 		case "back":
-			takes, option = ask.Back, -3
+			takes, option = ask.Back, questionBack
 		case "next":
-			takes, option = ask.Next, -4
+			takes, option = ask.Next, questionNext
 		}
 		if !takes || ask.screen == nil {
 			return lacks(a.Action)
@@ -227,7 +261,7 @@ func (d *Daemon) sendWorkerAnswer(ask *workerAsk, a web.WorkerAnswer) error {
 			return lacks("typed answer")
 		}
 		if ask.screen != nil {
-			return d.phoneQuestion(ask.Pane, ask.screen.ID, -2, a.Text)
+			return d.phoneQuestion(ask.Pane, ask.screen.ID, questionOther, a.Text)
 		}
 		return d.remoteReply(ask.Pane, ask.at, a.Text)
 	}

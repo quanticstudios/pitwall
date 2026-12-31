@@ -90,20 +90,20 @@ func Rotate(path string) (File, error) {
 // Grant gives web.json a new git.write token; on, false, takes it away.
 // The daemon reads it on every hello, as it does Token.
 func Grant(path string, on bool) (File, error) {
-	f, _ := Read(path)
-	f.GitWrite = ""
-	if on {
-		f.GitWrite = newToken()
-	}
-	return f, write(path, f)
+	return grant(path, on, func(f *File) *string { return &f.GitWrite })
 }
 
 // GrantFleet is Grant for the fleet.act token.
 func GrantFleet(path string, on bool) (File, error) {
+	return grant(path, on, func(f *File) *string { return &f.FleetAct })
+}
+
+// grant replaces the token that token points at.
+func grant(path string, on bool, token func(*File) *string) (File, error) {
 	f, _ := Read(path)
-	f.FleetAct = ""
+	*token(&f) = ""
 	if on {
-		f.FleetAct = newToken()
+		*token(&f) = newToken()
 	}
 	return f, write(path, f)
 }
