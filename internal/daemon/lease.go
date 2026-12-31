@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"time"
@@ -19,13 +20,9 @@ type checkoutLease struct {
 
 var leases checkoutLease
 
-// paneAdmit is the longest a prompt typed into an agent's pane keeps its
-// checkout from git writes when the agent's hook never says it works:
-// sendStart, past which send takes the prompt as dropped too.
-var paneAdmit = sendStart
-
 // holdCheckout keeps the checkout lease a prompt typed into pane took
-// until the agent's hook says it works (admitted) or paneAdmit passes.
+// until the agent's hook says it works (admitted) or sendStart passes,
+// after which send takes the prompt as dropped too.
 // Callers hold d.mu.
 func (d *Daemon) holdCheckout(pane string, release func()) {
 	d.admitted(pane) // an earlier prompt's hold the agent never reported
@@ -34,7 +31,7 @@ func (d *Daemon) holdCheckout(pane string, release func()) {
 		d.mail.admit = map[string]func(){}
 	}
 	d.mail.admit[pane] = once
-	time.AfterFunc(paneAdmit, once)
+	time.AfterFunc(cmp.Or(d.mail.admitWait, sendStart), once)
 }
 
 // admitted ends pane's holdCheckout: its agent works, or it is gone.

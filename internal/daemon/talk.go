@@ -248,6 +248,8 @@ type mail struct {
 	// admit is, per pane, the release of the checkout lease the last
 	// prompt typed there holds until its agent works (holdCheckout).
 	admit map[string]func()
+	// admitWait, when set, is how long such a hold lasts instead of sendStart.
+	admitWait time.Duration
 	// handed is what replacePane took from a pane it removed, for the queue
 	// file until the state with the prompt that has it is saved.
 	handed map[string]savedQueue

@@ -498,7 +498,7 @@ func TestGitTurnLease(t *testing.T) {
 // TestPaneSendGitLease: a prompt for an agent's pane waits in its queue
 // while a git write holds its checkout, is typed once the write ends, and
 // then keeps writes out until the agent's hook says it works, or past
-// paneAdmit when it never does.
+// admitWait when it never does.
 func TestPaneSendGitLease(t *testing.T) {
 	d, p := agyPaneDaemon(t, model.StateCompleted, agyScreenFixture(t, "antigravity-idle.txt"))
 	cwd := t.TempDir()
@@ -534,11 +534,9 @@ func TestPaneSendGitLease(t *testing.T) {
 	}
 	release()
 
-	// An agent that never says it works holds writes off paneAdmit only.
-	d.mu.Lock() // holdCheckout reads paneAdmit under it
-	old := paneAdmit
-	paneAdmit = 300 * time.Millisecond
-	t.Cleanup(func() { d.mu.Lock(); paneAdmit = old; d.mu.Unlock() })
+	// An agent that never says it works holds writes off admitWait only.
+	d.mu.Lock()
+	d.mail.admitWait = 300 * time.Millisecond
 	a := &d.st.Activities[d.activityIndex("a")]
 	a.State, a.UpdatedAt = model.StateCompleted, time.Now()
 	d.mu.Unlock()
@@ -551,7 +549,7 @@ func TestPaneSendGitLease(t *testing.T) {
 	if _, ok := leases.write(checkout); ok {
 		t.Fatal("a git write started right after the second prompt")
 	}
-	waitUntil(t, "paneAdmit to pass", func() bool {
+	waitUntil(t, "admitWait to pass", func() bool {
 		release, ok := leases.write(checkout)
 		if ok {
 			release()
