@@ -1,0 +1,1 @@
+- On the phone, only agents that need you or have stopped have a ring around their icon, and it is thinner. A working agent has a small pulsing dot next to Working instead of a spinning ring, as in the desktop sidebar.

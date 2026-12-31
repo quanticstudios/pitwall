@@ -783,7 +783,7 @@ func (a *App) workersPill(gtx C, m phone.Machine, c *widget.Clickable, kids []mo
 	return clickableIconPill(gtx, th, c, bg, fg, text, icon, description)
 }
 
-// tabsWorkspaceRow draws one tab row at depth: repo icon in its state ring,
+// tabsWorkspaceRow draws one tab row at depth: repo icon, ringed if it waits on you,
 // title and age over the state in words and the branch or command, and
 // inline Allow/Deny or Restart. A root with kids, its workers, has a toggle that folds them.
 func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth int, kids []model.Workspace, workersTap bool) D {
@@ -824,6 +824,10 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 		sub = t.Repo
 	}
 	state, stateCol := tabState(th, t)
+	var dot layout.Widget
+	if online && groupOf(t) == working && state != "" {
+		dot = func(gtx C) D { return workingDot(gtx, th.Blue, a.pulseFrom) }
+	}
 	sep := " · "
 	if cmd := approvalCommand(t); cmd != "" && !t.Exited && !t.Seen && t.State == string(model.StatePendingApproval) {
 		state, sep, sub = "Wants to run", " ", cmd
@@ -896,14 +900,14 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 			gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, gtx.Dp(44))
 			row := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
-					return stateRing(gtx, th, t, online, a.spinFrom, func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) })
+					return stateRing(gtx, th, t, online, func(gtx C) D { return a.tabRepoTile(gtx, m, w, t) })
 				}),
 				layout.Rigid(layout.Spacer{Width: 12}.Layout),
 				layout.Flexed(1, func(gtx C) D {
 					col := []layout.FlexChild{
 						layout.Rigid(titleLine),
 						layout.Rigid(layout.Spacer{Height: 2}.Layout),
-						layout.Rigid(func(gtx C) D { return stateLine(gtx, th, state, stateCol, sep, sub) }),
+						layout.Rigid(func(gtx C) D { return stateLine(gtx, th, dot, state, stateCol, sep, sub) }),
 					}
 					if under && actions != nil {
 						col = append(col, layout.Rigid(func(gtx C) D {
@@ -930,10 +934,16 @@ func (a *App) tabsWorkspaceRow(gtx C, m phone.Machine, w model.Workspace, depth 
 	})
 }
 
-// stateLine is a row's second line: its state in words, then rest in mono,
-// each on its own line at a large text size.
-func stateLine(gtx C, th *theme.Theme, state string, col color.NRGBA, sep, rest string) D {
-	word := layout.Rigid(func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, col, 1, state) })
+// stateLine is a row's second line: dot if any, its state in words, then rest
+// in mono, on its own line at a large text size.
+func stateLine(gtx C, th *theme.Theme, dot layout.Widget, state string, col color.NRGBA, sep, rest string) D {
+	word := layout.Rigid(func(gtx C) D {
+		text := func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 13.5, col, 1, state) }
+		if dot == nil {
+			return text(gtx)
+		}
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Rigid(dot), layout.Rigid(layout.Spacer{Width: 5}.Layout), layout.Rigid(text))
+	})
 	mono := func(gtx C) D { return label(gtx, th, th.MonoFont, 12.5, th.Muted, 1, rest) }
 	switch {
 	case state == "":

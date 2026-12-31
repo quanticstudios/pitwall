@@ -799,7 +799,7 @@ func cardAsk(r dockRow) (state, text string, mono bool) {
 	return "Asks", strings.TrimPrefix(line, "Asks you something"), false
 }
 
-// agentIcon is the repo's icon in the agent's state ring, with the agent's
+// agentIcon is the repo's icon, in a ring if the agent waits on you, with the agent's
 // mark on a disc of base, the color behind it. No repo leaves the mark alone.
 func (a *App) agentIcon(gtx C, it triageItem, base color.NRGBA) D {
 	th, prov := a.th, model.Provider(it.Tab.Agent)
@@ -809,7 +809,7 @@ func (a *App) agentIcon(gtx C, it triageItem, base color.NRGBA) D {
 		defer op.Offset(image.Pt(x+(disc-size)/2, y+(disc-size)/2)).Push(gtx.Ops).Pop()
 		sidebar.AgentMark(gtx, prov, size, th.Fg)
 	}
-	return stateRing(gtx, th, it.Tab, l != nil && l.online, a.spinFrom, func(gtx C) D {
+	return stateRing(gtx, th, it.Tab, l != nil && l.online, func(gtx C) D {
 		s := gtx.Dp(28)
 		if d := a.drawAgentRepoIcon(gtx, it.Machine.ID, it.Tab, s); d.Size.X == 0 {
 			mark(gtx, 0, 0, gtx.Dp(16), s, th.SurfaceElevated)
@@ -1121,7 +1121,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 }
 
 // triageRow draws an agent that does not wait on you as a flat row: its icon
-// in its state ring, the name over a line, and its age. A stopped agent's
+// ringed if it stopped, the name over a line, and its age. A stopped agent's
 // row ends in Reply, which opens its chat.
 func (a *App) triageRow(gtx C, it triageItem) D {
 	th, t := a.th, it.Tab

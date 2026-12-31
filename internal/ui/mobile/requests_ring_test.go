@@ -1,64 +1,57 @@
 package mobile
 
 import (
-	"image"
+	"image/color"
 	"testing"
 	"time"
 
 	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/unit"
 
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
 
-// Each state has its own ring, and only a working agent's asks for frames,
-// for a while.
+// Only an agent that waits on you has a ring, and asking and stopped differ.
 func TestStateRing(t *testing.T) {
-	defer anim.SetReduced(anim.Reduced())
 	th := Theme()
-	spin := time.Unix(100, 0)
-	draw := func(tab remote.Tab, online bool) bool {
+	dashes := func(state string, online bool) int {
+		_, n, _ := ringShape(th, remote.Tab{Item: remote.Item{Pane: "p", State: state}}, online)
+		return n
+	}
+	for _, state := range []string{"working", "completed", "parked", ""} {
+		if n := dashes(state, true); n != 0 {
+			t.Errorf("%q has a ring of %d dashes", state, n)
+		}
+	}
+	asks, stopped := dashes("awaiting-input", true), dashes("error", true)
+	if asks == 0 || stopped == 0 || asks == stopped {
+		t.Errorf("asking has %d dashes and stopped %d, want two rings that differ", asks, stopped)
+	}
+	if dashes("error", false) != 0 {
+		t.Error("an offline machine's agent has a ring")
+	}
+}
+
+// The dot pulses for a while, then rests, and rests with reduced motion.
+func TestWorkingDot(t *testing.T) {
+	defer anim.SetReduced(anim.Reduced())
+	from := time.Unix(100, 0)
+	wakes := func(after time.Duration) bool {
 		var r input.Router
 		var ops op.Ops
-		gtx := layout.Context{Ops: &ops, Source: r.Source(), Now: time.Unix(100, 0), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
-		if d := stateRing(gtx, th, tab, online, spin, func(C) D { return D{Size: image.Pt(28, 28)} }); d.Size != image.Pt(40, 40) {
-			t.Errorf("size %v, want 40x40", d.Size)
-		}
+		workingDot(layout.Context{Ops: &ops, Source: r.Source(), Now: from.Add(after)}, color.NRGBA{A: 255}, from)
 		r.Frame(&ops)
 		_, wakes := r.WakeupTime()
 		return wakes
 	}
-	seen := map[int]string{}
-	for _, state := range []string{"working", "awaiting-input", "error", "completed"} {
-		tab := remote.Tab{Item: remote.Item{Pane: "p", State: state}}
-		_, dashes, _, _ := ringShape(th, tab, true)
-		if other, ok := seen[dashes]; ok {
-			t.Errorf("%s and %s share a shape", state, other)
-		}
-		seen[dashes] = state
-		anim.SetReduced(false)
-		if got := draw(tab, true); got != (state == "working") {
-			t.Errorf("%s asks for frames: %v", state, got)
-		}
-		if draw(tab, false) {
-			t.Errorf("%s offline asks for frames", state)
-		}
-		anim.SetReduced(true)
-		if draw(tab, true) {
-			t.Errorf("%s asks for frames with reduced motion", state)
-		}
-	}
 	anim.SetReduced(false)
-	spin = spin.Add(-ringSpins * time.Second)
-	if draw(remote.Tab{Item: remote.Item{Pane: "p", State: "working"}}, true) {
-		t.Error("a working ring turns for ever")
+	if !wakes(0) || !wakes(pulseFor-1) || wakes(pulseFor) {
+		t.Error("want frames until pulseFor and none after")
 	}
-	idle, _, _, _ := ringShape(th, remote.Tab{}, true)
-	off, _, _, _ := ringShape(th, remote.Tab{Item: remote.Item{State: "working"}}, false)
-	if idle != off || idle == th.Green {
-		t.Errorf("idle ring %v, offline ring %v, want one faint color", idle, off)
+	anim.SetReduced(true)
+	if wakes(0) {
+		t.Error("the dot pulses with reduced motion")
 	}
 }
