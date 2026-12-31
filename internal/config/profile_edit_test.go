@@ -10,7 +10,8 @@ import (
 // own table, and the last folder takes the profile with it.
 func TestProfileDirs(t *testing.T) {
 	const src = "# mine\n[profiles.home]\nlabel = \"Home\" # keep\nclaude_config_dir = \"~/.claude-home\"\n\n[theme]\nname = \"aide-dark\"\n"
-	path := filepath.Join(t.TempDir(), "config.toml")
+	dir := t.TempDir()
+	path, codex, claude := filepath.Join(dir, "config.toml"), filepath.Join(dir, "codex"), filepath.Join(dir, "claude")
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -20,10 +21,10 @@ func TestProfileDirs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	do(AddProfileDir(path, "work", "codex_home", "/s/work/codex", `W "1"`, "#60a5fa"))
-	do(AddProfileDir(path, "work", "claude_config_dir", "/s/work/claude", "", ""))
+	do(AddProfileDir(path, "work", "codex_home", codex, `W "1"`, "#60a5fa"))
+	do(AddProfileDir(path, "work", "claude_config_dir", claude, "", ""))
 	s, probs := LoadFile(path)
-	if want := (Profile{Label: `W "1"`, Color: "#60a5fa", ClaudeConfigDir: "/s/work/claude", CodexHome: "/s/work/codex"}); s.Profiles["work"] != want || len(probs) > 0 {
+	if want := (Profile{Label: `W "1"`, Color: "#60a5fa", ClaudeConfigDir: claude, CodexHome: codex}); s.Profiles["work"] != want || len(probs) > 0 {
 		t.Fatalf("added %+v %v", s.Profiles["work"], probs)
 	}
 	do(RemoveProfileDir(path, "work", "codex_home"))

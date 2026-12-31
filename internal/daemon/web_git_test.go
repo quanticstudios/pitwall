@@ -535,10 +535,10 @@ func TestPaneSendGitLease(t *testing.T) {
 	release()
 
 	// An agent that never says it works holds writes off paneAdmit only.
+	d.mu.Lock() // holdCheckout reads paneAdmit under it
 	old := paneAdmit
 	paneAdmit = 300 * time.Millisecond
-	t.Cleanup(func() { paneAdmit = old })
-	d.mu.Lock()
+	t.Cleanup(func() { d.mu.Lock(); paneAdmit = old; d.mu.Unlock() })
 	a := &d.st.Activities[d.activityIndex("a")]
 	a.State, a.UpdatedAt = model.StateCompleted, time.Now()
 	d.mu.Unlock()
