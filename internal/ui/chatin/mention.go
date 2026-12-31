@@ -18,6 +18,8 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
@@ -220,7 +222,7 @@ func (c *Composer) mentionChips(gtx layout.Context, th *theme.Theme) {
 		return
 	}
 	for tok := range c.mention.picked {
-		mentionSpans(txt, tok, func(s, e int) { c.textChip(gtx, th, th.Blue, s, e, tok) })
+		mentionSpans(txt, tok, func(s, e int) { textChip(gtx, th, &c.ed, th.Blue, th.Surface, th.Sp(theme.Large), s, e, tok) })
 	}
 }
 
@@ -312,12 +314,10 @@ type chipSpan struct {
 // chipSpans returns the rune spans in txt that slashChip paints purple:
 // leading /commands, Codex $skills anywhere, and mid-text /skills
 // explicitly picked from the / menu (at most one for Claude -p).
-func (c *Composer) chipSpans(env Env, txt string) []chipSpan {
-	if env.Snap == nil || len(env.Snap.Commands) == 0 {
+func (s *SlashMenu) chipSpans(p model.Provider, cmds []session.Command, single bool, txt string) []chipSpan {
+	if len(cmds) == 0 {
 		return nil
 	}
-	cmds := env.Snap.Commands
-	p := env.Snap.Provider
 	var out []chipSpan
 
 	if p == model.ProviderCodex {
@@ -336,7 +336,6 @@ func (c *Composer) chipSpans(env Env, txt string) []chipSpan {
 		return out
 	}
 
-	single := singleLeadingSkill(env.Snap)
 	hasSpan := func(s, e int) bool {
 		return slices.ContainsFunc(out, func(sp chipSpan) bool { return sp.start == s && sp.end == e })
 	}
@@ -371,7 +370,7 @@ func (c *Composer) chipSpans(env Env, txt string) []chipSpan {
 		}
 	}
 
-	for _, name := range c.slash.ActivePicks(p, cmds, single, txt) {
+	for _, name := range s.ActivePicks(p, cmds, single, txt) {
 		tok := "/" + name
 		skillSpans(txt, tok, func(s, e int) {
 			if !hasSpan(s, e) {
@@ -387,8 +386,17 @@ func (c *Composer) chipSpans(env Env, txt string) []chipSpan {
 // mid-text /skills explicitly picked from the / menu. Free-text /words
 // are never chipped, so display and send never disagree.
 func (c *Composer) slashChip(gtx layout.Context, th *theme.Theme, env Env) {
-	for _, sp := range c.chipSpans(env, c.Text()) {
-		c.textChip(gtx, th, th.Purple, sp.start, sp.end, sp.tok)
+	if env.Snap != nil {
+		c.slash.Chips(gtx, th, &c.ed, th.Surface, th.Sp(theme.Large), env.Snap.Provider, env.Snap.Commands, singleLeadingSkill(env.Snap))
+	}
+}
+
+// Chips draws slashChip's chips over ed, just laid out here at size on
+// surface, for an agent of provider p with cmds; single is whether it
+// expands only the first leading /skill.
+func (s *SlashMenu) Chips(gtx layout.Context, th *theme.Theme, ed *widget.Editor, surface color.NRGBA, size unit.Sp, p model.Provider, cmds []session.Command, single bool) {
+	for _, sp := range s.chipSpans(p, cmds, single, ed.Text()) {
+		textChip(gtx, th, ed, th.Purple, surface, size, sp.start, sp.end, sp.tok)
 	}
 }
 
@@ -407,24 +415,36 @@ func KnownSlash(word string, cmds []session.Command) bool {
 	return false
 }
 
-// textChip covers the editor's runes [s, e) with a chip in col, its label
-// tok in the chip's color on the line's baseline. A span that wraps stays
-// plain text.
-func (c *Composer) textChip(gtx layout.Context, th *theme.Theme, col color.NRGBA, s, e int, tok string) {
-	regions := c.ed.Regions(s, e, nil)
+// textChip covers ed's runes [s, e) with a chip in col over surface, its
+// label tok in the chip's color on the line's baseline. A span that wraps
+// stays plain text, and so does one with the caret or selection inside,
+// which the chip would hide.
+func textChip(gtx layout.Context, th *theme.Theme, ed *widget.Editor, col, surface color.NRGBA, size unit.Sp, s, e int, tok string) {
+	from, to := ed.Selection()
+	if from, to = min(from, to), max(from, to); gtx.Focused(ed) && from < e && to > s {
+		return
+	}
+	regions := ed.Regions(s, e, nil)
 	if len(regions) != 1 {
 		return
 	}
-	bg, fg := th.Chip(col, th.Surface)
+	bg, fg := th.Chip(col, surface)
 	rg := regions[0]
 	lm := op.Record(gtx.Ops)
-	ld := text(gtx, th, th.UIFont, th.Sp(theme.Large), fg, tok)
+	ld := text(gtx, th, th.UIFont, size, fg, tok)
 	label := lm.Stop()
 	base := rg.Bounds.Max.Y - rg.Baseline
 	ly := base - (ld.Size.Y - ld.Baseline)
 	// why: 2 dp, not the image chip's 6: the label is the text itself, so wider padding would cover the spaces around it.
 	padX, padY := gtx.Dp(theme.Space2XS), gtx.Dp(theme.Space2XS)
 	box := image.Rect(rg.Bounds.Min.X-padX, ly-padY, rg.Bounds.Min.X+ld.Size.X+padX, ly+ld.Size.Y+padY)
+	// The caret right before or after it shows.
+	if from == s && to == s {
+		box.Min.X = rg.Bounds.Min.X + gtx.Dp(1)
+	}
+	if from == e && to == e {
+		box.Max.X = rg.Bounds.Max.X - gtx.Dp(1)
+	}
 	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(box, gtx.Dp(5)).Op(gtx.Ops))
 	o := op.Offset(image.Pt(rg.Bounds.Min.X, ly)).Push(gtx.Ops)
 	label.Add(gtx.Ops)

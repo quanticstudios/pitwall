@@ -690,12 +690,12 @@ func (c *chatView) logItem(gtx C, th *theme.Theme, env chatEnv, i int, working s
 		return c.logRow(gtx, th, row, cont, live)
 	}
 	i -= len(c.rows)
-	for _, p := range c.data.Pending {
+	for n, p := range c.data.Pending {
 		if !onItsWay(p) {
 			continue
 		}
 		if i == 0 {
-			return prompt(gtx, th, p.Message(), 0.6)
+			return c.userEntry(gtx, th, c.row(pendingSeq-int64(n)), p.Message(), 0.6)
 		}
 		i--
 	}
@@ -758,7 +758,7 @@ func (c *chatView) entry(gtx C, th *theme.Theme, e flow.Entry) D {
 func (c *chatView) entryAt(gtx C, th *theme.Theme, e flow.Entry, live bool) D {
 	switch e.Kind {
 	case flow.EntryUser:
-		return c.userEntry(gtx, th, c.row(e.Seq), e.Text)
+		return c.userEntry(gtx, th, c.row(e.Seq), e.Text, 1)
 	case flow.EntryAssistant:
 		r := c.row(e.Seq)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -782,21 +782,28 @@ func (c *chatView) entryAt(gtx C, th *theme.Theme, e flow.Entry, live bool) D {
 	return D{}
 }
 
+// pendingSeq, and those below, are the rows of messages on their way,
+// far from an entry's seq.
+const pendingSeq = -1 << 40
+
 // userEntry is a message of the user's, on the right: as markdown, as a
-// reply draws it, unless it has none, then as typed.
-func (c *chatView) userEntry(gtx C, th *theme.Theme, r *entryRow, src string) D {
+// reply draws it, with its /skills as chips, unless it has neither, then
+// as typed.
+func (c *chatView) userEntry(gtx C, th *theme.Theme, r *entryRow, src string, opacity float32) D {
 	if !r.parsed || r.text != src {
 		blocks := mdview.ParseChat([]byte(src))
-		r.flat = mdview.Plain(src, blocks)
+		plain := mdview.Plain(src, blocks)
+		r.flat, r.doc.Hug = !mdview.MarkSkills(blocks) && plain, plain
 		r.doc.Set(blocks)
 		r.text, r.parsed = src, true
 		r.doc.Size, r.doc.NoteSize, r.doc.Leading = promptSize, promptSize*0.875, readLeading
 	}
 	r.doc.Follow = c.tap // the row can be from this chat as it was open before
 	if r.flat {
-		return prompt(gtx, th, src, 1)
+		return prompt(gtx, th, src, opacity)
 	}
-	return bubble(gtx, th, 1, func(gtx C) D { return r.doc.Layout(gtx, th) })
+	r.doc.Surface = bubbleFill(th)
+	return bubble(gtx, th, opacity, func(gtx C) D { return r.doc.Layout(gtx, th) })
 }
 
 // The chat's type, in real sp: replies and prompts at reading size, 1.45
@@ -816,6 +823,8 @@ func prompt(gtx C, th *theme.Theme, s string, opacity float32) D {
 	})
 }
 
+func bubbleFill(th *theme.Theme) color.NRGBA { return theme.Mix(th.Surface, th.Primary, 0.16) }
+
 // bubble is a message of the user's drawn by w, on the right.
 func bubble(gtx C, th *theme.Theme, opacity float32, w layout.Widget) D {
 	maxW := gtx.Constraints.Max.X * 84 / 100
@@ -829,7 +838,7 @@ func bubble(gtx C, th *theme.Theme, opacity float32, w layout.Widget) D {
 		d := layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 10}.Layout(gtx, w)
 		call := m.Stop()
 		r := min(gtx.Dp(20), d.Size.Y/2)
-		paint.FillShape(gtx.Ops, theme.Mix(th.Surface, th.Primary, 0.16), clip.RRect{Rect: image.Rectangle{Max: d.Size}, NW: r, NE: r, SW: r, SE: gtx.Dp(6)}.Op(gtx.Ops))
+		paint.FillShape(gtx.Ops, bubbleFill(th), clip.RRect{Rect: image.Rectangle{Max: d.Size}, NW: r, NE: r, SW: r, SE: gtx.Dp(6)}.Op(gtx.Ops))
 		call.Add(gtx.Ops)
 		return d
 	})

@@ -9,6 +9,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/model"
 	"github.com/quanticstudios/pitwall/internal/session"
 	"github.com/quanticstudios/pitwall/internal/ui/chatin"
+	"github.com/quanticstudios/pitwall/internal/ui/mdview"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 )
 
@@ -142,15 +143,13 @@ func promptSender(shown string) (sender, string) {
 	return s, shown[m[1]:]
 }
 
-var slashToken = regexp.MustCompile(`^/[A-Za-z][\w:.-]*`)
-
 // slashParts splits a leading /command or /skill from text: the token
 // (such as "/fleet"), the trimmed arguments after it, and whether text
 // starts with one. A path such as "/tmp/x" does not match because a
 // slash follows the first segment instead of whitespace or the end.
 func slashParts(text string) (cmd, args string, ok bool) {
 	t := strings.TrimSpace(text)
-	cmd = slashToken.FindString(t)
+	cmd = mdview.SlashToken.FindString(t)
 	if cmd == "" {
 		return "", "", false
 	}

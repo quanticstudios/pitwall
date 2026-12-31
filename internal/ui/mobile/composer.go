@@ -856,7 +856,7 @@ func (c *chatView) fieldRow(gtx C, th *theme.Theme, env chatEnv, st sendState, l
 	g := gtx
 	g.Constraints = layout.Constraints{Min: image.Pt(mixPx(restEnd, full, grow)-fx, 0), Max: image.Pt(mixPx(restEnd, full, grow)-fx, gtx.Constraints.Max.Y)}
 	o := op.Offset(image.Pt(fx, mixPx(edge, 0, grow))).Push(gtx.Ops)
-	fh := k.drawField(g, th, hint, grow).Size.Y
+	fh := c.drawField(g, th, t, hint, grow).Size.Y
 	o.Pop()
 
 	restH, openH := fh+2*edge, fh+tap+edge
@@ -1125,11 +1125,19 @@ func alpha(c color.NRGBA, a float32) color.NRGBA {
 	return c
 }
 
+// fieldSize is the draft's type.
+const fieldSize unit.Sp = 15.5
+
+// oneSkill reports whether t's agent expands only a message's first
+// /skill, as Claude Code does in a chat pitwall runs.
+func oneSkill(t remote.Tab) bool { return t.Chat && t.Agent == string(model.ProviderClaude) }
+
 // drawField is the editor: one line at rest, growing to six, then
 // scrolling inside with its top edge faded. A tap anywhere in it focuses
 // the editor, which brings up the soft keyboard. Its padding goes from
 // the one-row box's at grow 0 to the open box's at 1.
-func (k *composer) drawField(gtx C, th *theme.Theme, hint string, grow float32) D {
+func (c *chatView) drawField(gtx C, th *theme.Theme, t remote.Tab, hint string, grow float32) D {
+	k := &c.cmp
 	mix := func(rest, open unit.Dp) unit.Dp { return rest + (open-rest)*unit.Dp(grow) }
 	return k.field.Layout(gtx, func(gtx C) D {
 		return layout.Inset{Left: mix(8, 18), Right: mix(4, 18), Top: mix(10, 14), Bottom: mix(10, 8)}.Layout(gtx, func(gtx C) D {
@@ -1145,11 +1153,15 @@ func (k *composer) drawField(gtx C, th *theme.Theme, hint string, grow float32) 
 					if k.ed.Len() > 0 {
 						return D{}
 					}
-					return label(gtx, th, th.UIFont, 15.5, th.Muted, 1, hint)
+					return label(gtx, th, th.UIFont, fieldSize, th.Muted, 1, hint)
 				}),
 				layout.Stacked(func(gtx C) D {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return k.ed.Layout(gtx, th.Shaper, th.UIFont, 15.5, colorOp(gtx, col), colorOp(gtx, theme.Mix(th.SurfaceSecondary, th.Primary, 0.35)))
+					d := k.ed.Layout(gtx, th.Shaper, th.UIFont, fieldSize, colorOp(gtx, col), colorOp(gtx, theme.Mix(th.SurfaceSecondary, th.Primary, 0.35)))
+					edge := gtx.Dp(theme.Space2XS) // a chip reaches past its word, but not past a field scrolled
+					defer clip.Rect{Min: image.Pt(-edge, -edge), Max: d.Size.Add(image.Pt(edge, edge))}.Push(gtx.Ops).Pop()
+					c.slashes.Chips(gtx, th, &k.ed, th.SurfaceSecondary, fieldSize, model.Provider(t.Agent), c.slashes.cmds, oneSkill(t))
+					return d
 				}),
 			)
 			if d.Size.Y >= gtx.Constraints.Max.Y {
@@ -1277,8 +1289,7 @@ func (c *chatView) sendDraft(env chatEnv) {
 	raw := k.ed.Text()
 	expanded := k.draft.Expand(raw)
 	p := model.Provider(env.Tab.Agent)
-	single := env.Tab.Chat && p == model.ProviderClaude
-	text := c.slashes.Apply(p, c.slashes.cmds, single, expanded)
+	text := c.slashes.Apply(p, c.slashes.cmds, oneSkill(env.Tab), expanded)
 	attachment := k.attachment
 	k.sending, k.notSent = true, ""
 	pane := c.pane

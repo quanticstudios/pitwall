@@ -294,87 +294,6 @@ func spansChips(spans []mdview.Span, href func(link string, code bool) string, p
 	return spansChipsAt(spans, href, pad, false)
 }
 
-// skillRef is a /skill or /command token inside a plain span.
-type skillRef struct {
-	start, end int // byte offsets in the span
-	name       string
-}
-
-// isSkillTrail reports whether r is a valid right boundary for a /skill token:
-// whitespace or trailing sentence/closing punctuation.
-func isSkillTrail(r rune) bool {
-	return unicode.IsSpace(r) || strings.ContainsRune(".,;:!?)]}", r)
-}
-
-// skillRefs returns every /skill or /command token in plain span t.
-// A token matches slashToken (/[A-Za-z][\w:.-]*), begins at the start of the
-// paragraph (when prevOK) or after whitespace, and ends at the end of the
-// paragraph, whitespace, or trailing sentence punctuation (checked against
-// nextText when the token reaches the end of t). Slashes inside words, paths
-// (a/b, docs/usage.md, /tmp/x) and URLs (https://x/y) do not match.
-func skillRefs(t string, prevOK bool, nextText string) []skillRef {
-	var out []skillRef
-	for pos := 0; pos < len(t); {
-		idx := strings.IndexByte(t[pos:], '/')
-		if idx < 0 {
-			break
-		}
-		at := pos + idx
-		leftOK := prevOK
-		if at > 0 {
-			prev, _ := utf8.DecodeLastRuneInString(t[:at])
-			leftOK = unicode.IsSpace(prev)
-		}
-		if !leftOK {
-			pos = at + 1
-			continue
-		}
-		raw := slashToken.FindString(t[at:])
-		if raw == "" {
-			pos = at + 1
-			continue
-		}
-		rawEnd := at + len(raw)
-		rightOK := true
-		if rawEnd < len(t) {
-			next, _ := utf8.DecodeRuneInString(t[rawEnd:])
-			rightOK = isSkillTrail(next)
-		} else if nextText != "" {
-			next, _ := utf8.DecodeRuneInString(nextText)
-			rightOK = isSkillTrail(next)
-		}
-		if !rightOK {
-			pos = at + 1
-			continue
-		}
-		cmd := strings.TrimRight(raw, ".:")
-		if len(cmd) < 2 {
-			pos = at + 1
-			continue
-		}
-		out = append(out, skillRef{start: at, end: at + len(cmd), name: cmd})
-		pos = at + len(cmd)
-	}
-	return out
-}
-
-// noBreak prevents UAX #14 line breaking inside a chip label (such as after /
-// or - in "/ux-ui:ux-ui" or "/generate-html") by inserting a Word Joiner
-// (U+2060) after characters that allow a break. The chip draws c.name cleanly
-// over the slot, and ctext maps the whole slot back to the original token.
-func noBreak(s string) string {
-	const wj = "\u2060"
-	var b strings.Builder
-	b.Grow(len(s) + 8)
-	for i, r := range s {
-		b.WriteRune(r)
-		if i+utf8.RuneLen(r) < len(s) && (r == '/' || r == '-' || r == ':' || r == '.') {
-			b.WriteString(wj)
-		}
-	}
-	return b.String()
-}
-
 // inlineTok is a chip token inside a span: either a /skill or an [Image #N].
 type inlineTok struct {
 	start, end int
@@ -420,8 +339,8 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 					break
 				}
 			}
-			for _, sr := range skillRefs(t, prevOK, nextText) {
-				toks = append(toks, inlineTok{start: sr.start, end: sr.end, skill: true, name: sr.name})
+			for _, sr := range mdview.SkillRefs(t, prevOK, nextText) {
+				toks = append(toks, inlineTok{start: sr.Start, end: sr.End, skill: true, name: sr.Name})
 			}
 		}
 		if pad != noChips && !s.Mono {
@@ -450,7 +369,7 @@ func spansChipsAt(spans []mdview.Span, href func(link string, code bool) string,
 			put(strings.Repeat(nbsp, pad[0]), at, at+tok)
 			start := n
 			if tk.skill {
-				put(noBreak(tk.name), at, at+tok)
+				put(mdview.NoBreak(tk.name), at, at+tok)
 				label := [2]int{start, n}
 				put(strings.Repeat(nbsp, pad[1]), at, at+tok)
 				p.ct.chips = append(p.ct.chips, chip{label: label, slot: [2]int{slot, n}, name: tk.name, skill: true})

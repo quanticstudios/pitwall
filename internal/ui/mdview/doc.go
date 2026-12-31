@@ -34,6 +34,7 @@ const (
 type Span struct {
 	Text                       string
 	Bold, Italic, Mono, Strike bool
+	Skill                      bool   // a /skill, which MarkSkills finds, drawn as a chip
 	Link                       string // the destination as written, "" for none
 }
 
