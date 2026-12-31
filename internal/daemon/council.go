@@ -344,11 +344,11 @@ func (d *Daemon) relayVerdict(c *model.Council, now time.Time) {
 	if i := slices.IndexFunc(c.Seats, func(s model.CouncilSeat) bool { return s.Name == c.Chair }); i >= 0 {
 		from = cmp.Or(c.Seats[i].Pane, from)
 	}
-	text := c.Handoff()
-	if c.Run != nil {
-		text = parliament.Handoff(c.Run)
+	l := letter{from: from, text: c.Handoff()}
+	if c.Run != nil { // its sessions have ended: nobody is there to answer
+		l.text, l.plain = "[pitwall: message from pitwall]\n"+parliament.Handoff(c.Run), true
 	}
-	d.mail.queue[c.Pane] = append(d.mail.queue[c.Pane], letter{from: from, text: text})
+	d.mail.queue[c.Pane] = append(d.mail.queue[c.Pane], l)
 	c.SentAt = now
 	d.queuesChanged()
 	d.wake(c.Pane, 0)

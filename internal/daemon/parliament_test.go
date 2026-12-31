@@ -198,7 +198,7 @@ func TestParliament(t *testing.T) {
 	if left != 2 {
 		t.Errorf("%d panes are left, want the tab's 2", left)
 	}
-	if got := gotAfter(t, f.pane(0), 0, 80); !strings.Contains(got, "A parliament of 4 roles on 2 models") || !strings.Contains(got, "Keep Postgres.") {
+	if got := gotAfter(t, f.pane(0), 0, 80); !strings.Contains(got, "A parliament of 4 roles on 2 models") || !strings.Contains(got, "Keep Postgres.") || !strings.Contains(got, "message from pitwall]") || strings.Contains(got, "reply with") {
 		t.Errorf("a got %q", got)
 	}
 	for dir := range dirs {
