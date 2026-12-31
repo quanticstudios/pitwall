@@ -295,6 +295,11 @@ func TestRegistryAndSchemas(t *testing.T) {
 	if text := instructions("sponsor", "Submission", []string{"pricing"}); !strings.Contains(text, prompts["base"]) || !strings.Contains(text, prompts["lens.pricing"]) || !strings.Contains(text, `"additionalProperties":false`) {
 		t.Error("the instructions lack a part")
 	}
+	for _, role := range []string{"speaker", "clerk"} {
+		if got := strings.Contains(instructions(role, schemaOf(role), nil), "blocking dispute that names a chosen"); got != (role == "speaker") {
+			t.Errorf("%s is told what refuses a ruling: %v", role, got)
+		}
+	}
 }
 
 // P02, P03: the domain picks the specialist, evidence and the second domain

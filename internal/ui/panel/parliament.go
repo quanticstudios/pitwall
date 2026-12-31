@@ -182,6 +182,9 @@ func (d *drawer) roleLine(run *model.Parliament, j model.ParliamentJob) layout.W
 	if j.State == model.JobDone && j.Why != "" { // a ruling that broke a rule
 		word, icon, col = "Refused", "circle-alert", d.c.yellow
 	}
+	if run.First != nil && j.Role == "speaker" && j.State == model.JobDone && j.ID == run.Jobs[len(run.Jobs)-1].ID {
+		word = "Close call, read again"
+	}
 	if j.For != "" {
 		role = run.Job(j.For).Role
 		switch j.State {

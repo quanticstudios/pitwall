@@ -56,6 +56,14 @@ assumed.
 
 Your whole final reply is the JSON object.`
 
+// speakerRules are what validate refuses a ruling for that the role's prompt
+// leaves out.
+const speakerRules = `pitwall refuses select or combine while a blocking dispute that names a chosen
+option is upheld or open. Mark one dismissed or mitigated only when evidence or
+a condition in your answer really clears it, say which, and put the evidence
+IDs in that dispute's evidenceIds. If nothing clears it, choose another
+verdict. In every text field, say what an option proposes instead of its ID.`
+
 // instructions is a job's instruction file: the base, the role, the lenses,
 // the output rule, the schema and what a seat may do. target is the schema's
 // name. No text of the user's or of another role goes in here.
@@ -66,5 +74,8 @@ func instructions(role, target string, lenses []string) string {
 	}
 	b, _ := json.Marshal(schemas[target])
 	parts = append(parts, prompts["output"], "The schema:\n\n"+string(b), seatRules)
+	if role == "speaker" {
+		parts = append(parts, speakerRules)
+	}
 	return strings.Join(parts, "\n\n") + "\n"
 }
