@@ -1,5 +1,0 @@
-- The phone app draws each frame with a half to a quarter of the graphics work, so opening chats, scrolling, menus and typing run smoother.
-- Opening a chat on the phone no longer stutters: its text comes in once the slide has ended, and a chat you opened before shows its text at once.
-- On the phone, a letter typed right after Enter no longer lands on the line above, and quick taps on Backspace all count.
-- Picking a skill from the / menu on the phone while the keyboard is still on the word now picks it, with no new line or leftover letters.
-- Typing on the phone no longer loses the word you are on or puts letters in the wrong place, when you edit a long message or touch the screen while typing.
