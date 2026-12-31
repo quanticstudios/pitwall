@@ -727,7 +727,8 @@ can return between stages, so read `stage` and `stage_chain` in
 Pitwall tells any stage with a later stage to commit on the branch without
 pushing or opening a pull request, and tells the last stage (or a standalone
 named agent) to push and open the pull request unless your brief says
-otherwise. With `--local` no stage or fix round is told to push. When a stage hands off,
+otherwise. Every later stage's prompt quotes your brief, so a rule such as
+"don't open a pull request" reaches the last stage too. With `--local` no stage or fix round is told to push. When a stage hands off,
 its last reply stays readable with `pitwall read @<pane-id>` until daemon restart or closed-tab history
 eviction, and `pitwall wait --children` lists each finished stage's pane id
 on the worker's line (for example `#2 feat-12 done (engineer @<id>, reviewer @<id>)`).
