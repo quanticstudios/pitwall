@@ -835,13 +835,18 @@ The chat's snapshot then has the card in `agentRequests`, set and unset by
 `session.patch`, and a running turn shows as `awaiting-input`:
 
 ```json
-{"type": "deltas", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "deltas": [{"version": 1, "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "seq": 42, "revision": 40, "updatedAt": "2026-12-31T10:00:00.000Z", "type": "session.patch", "set": {"agentRequests": [{"id": "request-1a2b3c4d", "kind": "secret", "title": "The staging deploy key", "text": "The deploy script needs it.", "name": "DEPLOY_KEY", "delivery": "env", "command": "./deploy.sh staging", "createdAt": "2026-12-31T10:00:00.000Z"}]}}]}
+{"type": "deltas", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "deltas": [{"version": 1, "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "seq": 42, "revision": 40, "updatedAt": "2026-12-31T10:00:00.000Z", "type": "session.patch", "set": {"agentRequests": [{"id": "5f0c1e7a9b3d2468", "kind": "secret", "title": "The staging deploy key", "text": "The deploy script needs it.", "name": "DEPLOY_KEY", "delivery": "env", "command": "./deploy.sh staging", "createdAt": "2026-12-31T10:00:00.000Z"}]}}]}
 ```
+
+The card's `id` is the daemon's: random, new for each request and never the
+ID the agent sent. Send it back as `requestId`. When the agent closes a card
+and opens another, an answer to the first gets `not-found` and never reaches
+the second.
 
 A connection with the [`agent.requests` scope](#scopes) answers it:
 
 ```json
-{"type": "answerRequest", "id": "11", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "requestId": "request-1a2b3c4d", "answer": "accept", "secret": "example-only"}
+{"type": "answerRequest", "id": "11", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "requestId": "5f0c1e7a9b3d2468", "answer": "accept", "secret": "example-only"}
 ```
 
 | `kind` | With `accept` |

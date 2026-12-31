@@ -1511,10 +1511,10 @@ const MaxSecret = session.MaxSecret
 // secret file it wrote, when it disconnects.
 type OpenRequest struct {
 	Chat    string
-	Request session.AgentRequest // its ID is the caller's; CreatedAt is the daemon's
+	Request session.AgentRequest // its ID is the caller's, for RequestAnswer; clients see an ID and CreatedAt of the daemon's
 }
 
-// RequestAnswer ends request ID, for its owner alone. An accepted secret
+// RequestAnswer ends request ID, the caller's own, for its owner alone. An accepted secret
 // is in Answer.Secret, or in the file at Path for delivery file. Closed
 // means the chat closed first.
 type RequestAnswer struct {
