@@ -28,7 +28,8 @@ func TestDaemonSendKeyModesAndGuard(t *testing.T) {
 	if r := c.next(t); r["ok"] != true {
 		t.Fatalf("sendKey legacy failed: %v", r)
 	}
-	if got, want := p1.got(), "\x1b[A\r\x03"; got != want {
+	if want := "\x1b[A\r\x03"; gotAfter(t, p1, 0, len(want)) != want {
+		got := p1.got()
 		t.Fatalf("legacy bytes = %q, want %q", got, want)
 	}
 

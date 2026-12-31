@@ -74,6 +74,8 @@ func (d *Daemon) handOff(nc net.Conn, conn *proto.Conn, level int) error {
 	defer d.sendMu.Unlock()
 	d.saveMu.Lock()
 	defer d.saveMu.Unlock()
+	d.parl.step.Lock() // the new daemon reads what a step under way saves
+	defer d.parl.step.Unlock()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closing {
