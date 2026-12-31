@@ -24,6 +24,23 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.17
+
+- Local web clients can read and answer the question of a fleet worker in a plain tab, list, start, reorder and remove queued tasks, and respawn a worker as another preset. This is off by default: `pitwall web token --grant fleet.act` adds the token that may, and `--revoke fleet.act` takes it away. Tokens you already have gain nothing.
+- A web client that sends the same answer to a worker twice no longer answers again when the question looks as it did before, for example after a box was ticked and cleared.
+- Web protocol: a fleet worker's lane now has `CISent` and `CISentAt` (how often pitwall sent it failed checks, and when last), `History` (its newest 50 state changes) and `SignOff` (a design that waits for you, with its summary and file names). A list that was cut says so.
+- Web protocol: `readFleetMessages` reads one worker's newest messages, redacted.
+- Web protocol: `fleetSignOff` gives a design the go or sends it back, with a comment. It needs the `fleet.act` scope, and an answer to a design that changed since is refused.
+- A note you type on a design's sign-off form now reaches the next agent too when you click Build it, and the field is named Note for the agent. Before, pitwall dropped it.
+- The agent of a New task chat can ask you for a secret, a link, a handoff to another agent or feedback with `pitwall request`, and a web client can show the card and answer it. A secret goes to one command and stays out of the transcript, the logs and saved state. Off until you run `pitwall web token --grant agent.requests`.
+- A web client can list the files git ignores in a project and bring the ones you pick, such as `.env`, when it clones the project to another machine. The machine that gets them checks every path, follows no link and never writes over a file. Off until you run `pitwall web token --grant ignored.files`.
+- A web client can list your named Claude and Codex accounts and, after `pitwall web token --grant accounts.write`, add and remove them, each with a sign-in folder of its own. You sign in with the provider's own command; pitwall never opens what is in the folder.
+- A web client can show the public registry of ACP agents. pitwall installs none of them.
+- An answer to an agent's request card, such as a secret, now reaches only the request you saw. Before, an agent could close a card and open another with the same ID and a different command, and the second command got the answer.
+- The phone shows a /skill or /command as a purple chip, as the desktop does, while you type it and in the messages you sent.
+- In the message box, a chip no longer hides the cursor right after it or inside it.
+- Stage chains: each later stage's first prompt now quotes the task the first stage got. A reviewer can check the work against the ticket, and the last stage sees a rule such as "don't open a pull request". Before, it got only the previous stage's report, so it could open a pull request you had ruled out.
+
 ## v0.6.16
 
 - The phone app draws each frame with a half to a quarter of the graphics work, so opening chats, scrolling, menus and typing run smoother.
