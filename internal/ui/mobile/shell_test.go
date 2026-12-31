@@ -20,9 +20,22 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
 
+// still turns motion off, so that a fold is over in the frame after its tap.
+func still(t *testing.T) {
+	prev := anim.Reduced()
+	anim.SetReduced(true)
+	t.Cleanup(func() { anim.SetReduced(prev) })
+}
+
 func runShellFrame(a *App, r *input.Router, now time.Time) []string {
+	shellFrame(a, r, now)
+	return shellFrame(a, r, now)
+}
+
+func shellFrame(a *App, r *input.Router, now time.Time) []string {
 	var ops op.Ops
 	gtx := layout.Context{
 		Ops:         &ops,
@@ -43,6 +56,7 @@ func runShellFrame(a *App, r *input.Router, now time.Time) []string {
 }
 
 func TestTabsGroupFoldAndInlineApproval(t *testing.T) {
+	still(t)
 	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
 	a := proposalTabsApp(Theme(), now)
 	a.w, a.ui = new(app.Window), make(chan func(), 16)
@@ -246,6 +260,7 @@ func workerTab(id, name, parent, state string) remote.Tab {
 }
 
 func TestTabsFoldWorkersUnderRoot(t *testing.T) {
+	still(t)
 	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
 	a := workerTabsApp(now,
 		workerTab("orch", "Orchestrator", "", "working"),
@@ -311,6 +326,7 @@ func TestTabsFoldWorkersUnderRoot(t *testing.T) {
 }
 
 func TestTabsFoldGroupedWorkers(t *testing.T) {
+	still(t)
 	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
 	root := workerTab("root", "Lead", "", "completed")
 	child := workerTab("child", "Build", "root", "working")
@@ -376,8 +392,8 @@ func TestWorkerToggleFitsOverApprovalActions(t *testing.T) {
 			allow = n.Desc.Bounds
 		}
 	}
-	if toggle.Empty() || allow.Empty() || toggle.Overlaps(allow) || toggle.Max.X > 315-20 {
-		t.Fatalf("worker toggle %v and approval actions %v overlap or leave the row", toggle, allow)
+	if toggle.Empty() || allow.Empty() || toggle.Overlaps(allow) || toggle.Max.X != 315 {
+		t.Fatalf("worker toggle %v and approval actions %v overlap, or the toggle ends before the screen", toggle, allow)
 	}
 }
 
@@ -385,6 +401,7 @@ func TestWorkerToggleFitsOverApprovalActions(t *testing.T) {
 // square of taps, which neither shares with the other, and go when the
 // machine is offline, as a dimmed row's answer could only fail.
 func TestInlineAnswerTouchTargets(t *testing.T) {
+	still(t)
 	now := time.Date(2026, 12, 16, 9, 41, 0, 0, time.UTC)
 	a := proposalTabsApp(Theme(), now)
 	a.w, a.ui = new(app.Window), make(chan func(), 64)

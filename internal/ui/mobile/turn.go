@@ -89,7 +89,7 @@ func (c *chatView) workLine(gtx C, th *theme.Theme, t turnWork) D {
 				})
 			}),
 			layout.Flexed(1, func(gtx C) D { return D{Size: image.Pt(gtx.Constraints.Min.X, 0)} }),
-			layout.Rigid(func(gtx C) D { return chevron(gtx, x, th.Muted) }),
+			layout.Rigid(func(gtx C) D { return chevron(gtx, x, 16, th.Muted) }),
 		)
 		call := m.Stop()
 		if w.click.Pressed() {

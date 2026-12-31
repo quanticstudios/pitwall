@@ -40,6 +40,8 @@ type triageView struct {
 	searchBox, searchClear, filter, toggleSearch widget.Clickable
 	clearFilter                                  widget.Clickable
 	searching                                    bool
+	searchFold                                   fold
+	shown                                        bool // the feed has drawn once
 	onlyWaiting                                  bool
 	order                                        string    // the requests shown, to see them move
 	steady                                       time.Time // the cards' buttons take taps from then on
@@ -78,6 +80,7 @@ type triageCard struct {
 	foldAt    time.Time   // when the fold starts
 	waitUntil time.Time   // after the call, how long the agent may take to move on
 	okay      anim.Spring // Allow's green, 0 to 1
+	asks      bool        // it was a Needs you card last frame
 	gone      anim.Spring // how much of the card has folded away, 0 to 1
 }
 
@@ -199,14 +202,23 @@ func (a *App) group(machine string, t remote.Tab) int {
 	return group
 }
 
+// inFeed reports whether the feed lists t: an agent, or a tab that asks.
+func inFeed(t *remote.Tab) bool {
+	return model.IsAgent(model.Provider(t.Agent)) && t.Agent != string(model.ProviderTerminal) || len(phone.TabItems(*t)) > 0
+}
+
 func (a *App) triageItems() []triageItem {
-	var out []triageItem
 	if a.fleet == nil {
 		return nil
 	}
+	n := 0
+	for _, m := range a.fleet.Machines {
+		n += len(a.fleet.TabsOf(m.ID))
+	}
+	out := make([]triageItem, 0, n)
 	for _, m := range a.fleet.Machines {
 		for _, t := range a.fleet.TabsOf(m.ID) {
-			if (!model.IsAgent(model.Provider(t.Agent)) || t.Agent == string(model.ProviderTerminal)) && len(phone.TabItems(t)) == 0 {
+			if !inFeed(&t) {
 				continue
 			}
 			out = append(out, triageItem{Machine: m, Tab: t, Group: a.group(m.ID, t)})
@@ -233,13 +245,11 @@ func sortTriage(items []triageItem) {
 // whose agent has not moved on yet.
 func (a *App) feedItems(gtx C) (out []triageItem, hidden int) {
 	v, now := &a.triage, gtx.Now
-	for _, it := range a.triageItems() {
+	items := a.triageItems()
+	out = items[:0]
+	for _, it := range items {
 		key := it.key()
-		c := v.cards[key]
-		if c == nil {
-			out = append(out, it)
-			continue
-		}
+		c := v.card(key)
 		if c.leaving && c.answered && !c.sent {
 			c.comeBack(now)
 		}
@@ -279,8 +289,16 @@ func (a *App) feedItems(gtx C) (out []triageItem, hidden int) {
 				it.Group = needsYou
 			}
 		}
+		if asks := it.Group == needsYou; asks != c.asks {
+			c.asks = asks
+			if asks && v.shown && !c.leaving {
+				c.gone.Rest(1) // a new card opens its place
+				c.gone.Go(now, 0, anim.Move)
+			}
+		}
 		out = append(out, it)
 	}
+	v.shown = true
 	sortTriage(out)
 	return out, hidden
 }
@@ -616,9 +634,11 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	items = slices.DeleteFunc(items, func(it triageItem) bool { return !v.matches(it) })
 
 	var rows []layout.Widget
-	if v.searching {
+	if _, moving := v.searchFold.at(gtx, v.searching); v.searching || moving {
 		rows = append(rows, func(gtx C) D {
-			return shellSearchBar(gtx, th, &v.search, &v.searchBox, &v.searchClear, "Tab, branch, repo or machine")
+			return v.searchFold.show(gtx, v.searching, func(gtx C) D {
+				return shellSearchBar(gtx, th, &v.search, &v.searchBox, &v.searchClear, "Tab, branch, repo or machine")
+			})
 		})
 	}
 	if v.onlyWaiting {
@@ -688,24 +708,25 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		{done, "Done", th.Green, false},
 	}
 	for _, g := range groupOrder {
-		var groupItems []triageItem
-		waiting, shown := 0, float32(0)
-		for _, it := range items {
-			if it.Group == g.id {
-				groupItems = append(groupItems, it)
-				k := float32(1)
-				if c := v.cards[it.key()]; c != nil {
-					k -= c.gone.Get(gtx)
-					if c.leaving {
-						waiting--
-					}
-				}
-				waiting++
-				shown = max(shown, k)
-			}
-		}
-		if len(groupItems) == 0 {
+		at := slices.IndexFunc(items, func(it triageItem) bool { return it.Group == g.id })
+		if at < 0 {
 			continue
+		}
+		groupItems := items[at:] // feedItems sorted them by group
+		if n := slices.IndexFunc(groupItems, func(it triageItem) bool { return it.Group != g.id }); n >= 0 {
+			groupItems = groupItems[:n]
+		}
+		waiting, shown := 0, float32(0)
+		for i := range groupItems {
+			k := float32(1)
+			if c := v.cards[groupItems[i].key()]; c != nil {
+				k -= c.gone.Get(gtx)
+				if c.leaving {
+					waiting--
+				}
+			}
+			waiting++
+			shown = max(shown, k)
 		}
 		right := ""
 		if g.count {
@@ -715,16 +736,17 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		rows = append(rows, func(gtx C) D {
 			return foldRow(gtx, shown, func(gtx C) D { return feedSection(gtx, th, g.title, right, g.col) })
 		})
-		for _, item := range groupItems {
+		for i := range groupItems {
+			item := &groupItems[i] // why: a copy each for every frame is garbage enough to stutter
 			if item.Group != needsYou {
-				rows = append(rows, func(gtx C) D { return a.triageRow(gtx, item) })
+				rows = append(rows, func(gtx C) D { return a.triageRow(gtx, *item) })
 				continue
 			}
 			c := v.card(item.key())
 			rows = append(rows, func(gtx C) D {
 				return foldRow(gtx, 1-c.gone.Get(gtx), func(gtx C) D {
 					return layout.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, func(gtx C) D {
-						return a.triageCard(gtx, item)
+						return a.triageCard(gtx, *item)
 					})
 				})
 			})

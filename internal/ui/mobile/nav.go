@@ -25,7 +25,7 @@ const (
 )
 
 // place is a screen's level: 0 the list and the other base screens, 1 a
-// chat, 2 a file or a terminal over it. id tells the screens of a level
+// chat or Machines, 2 a file or a terminal over it. id tells the screens of a level
 // apart; the base screens change without a move, so they have none.
 type place struct {
 	depth int
@@ -34,8 +34,10 @@ type place struct {
 
 func (a *App) place() place {
 	switch {
-	case a.fleet == nil || a.adding || a.machines || a.form.on:
+	case a.fleet == nil || a.adding || a.form.on:
 		return place{}
+	case a.machines:
+		return place{1, "machines"}
 	case a.reader.v != nil:
 		return place{2, "file"}
 	case a.chat == nil || a.links[a.chatM] == nil:
@@ -165,10 +167,12 @@ func round(x float32) int { return int(math.Round(float64(x))) }
 // canDragBack reports whether the edge drags the screen away: not while a
 // menu or sheet is open over it, which Back would close first.
 func (a *App) canDragBack() bool {
-	switch at := a.place(); at.depth {
-	case 0:
+	switch at := a.place(); {
+	case at.depth == 0:
 		return false
-	case 1:
+	case a.machines:
+		return a.mach.menu == "" && a.mach.armed == "" && a.mach.expanded == ""
+	case at.depth == 1:
 		c := a.chat
 		return !c.sheet.open && !c.menu.open && c.cmp.menu == ""
 	}
@@ -270,6 +274,8 @@ func (a *App) layoutUnder(gtx C) {
 // chat it came over, whatever files its links opened before it.
 func (a *App) closeTop() {
 	switch {
+	case a.machines:
+		a.machines, a.mach = false, machinesView{}
 	case a.reader.v != nil:
 		a.closeReader()
 	case a.chat.scr.open:

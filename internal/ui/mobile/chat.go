@@ -1008,7 +1008,7 @@ func (c *chatView) tool(gtx C, th *theme.Theme, r *entryRow, e flow.Entry) D {
 						if !e.Done {
 							return D{}
 						}
-						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return chevron(gtx, x, th.Muted) })
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx C) D { return chevron(gtx, x, 16, th.Muted) })
 					}),
 				)
 			})
@@ -1123,14 +1123,14 @@ func glyph(gtx C, name string, size unit.Dp, col color.NRGBA) D {
 	return sidebar.Icon(gtx, name, gtx.Dp(size), col)
 }
 
-// spinner is the loader icon, turning once a second at 30fps, or static when
+// spinner is the loader icon, turning once a second, or static when
 // reduced motion is on.
 func spinner(gtx C, size unit.Dp, col color.NRGBA) D {
 	s := gtx.Dp(size)
 	if !anim.Reduced() {
 		a := float32(gtx.Now.UnixMilli()%1000) / 1000 * 2 * math.Pi
 		defer op.Affine(f32.AffineId().Rotate(f32.Pt(float32(s)/2, float32(s)/2), a)).Push(gtx.Ops).Pop()
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+		smooth(gtx)
 	}
 	return sidebar.Icon(gtx, icLoader, s, col)
 }

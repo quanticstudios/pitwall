@@ -74,6 +74,7 @@ type crewPeekSig struct {
 type crewLaneUI struct {
 	btn         widget.Clickable
 	open        bool
+	fold        fold
 	autoOpened  bool
 	askSig      crewAskSig
 	optBtn      []widget.Clickable
@@ -884,11 +885,15 @@ func (c *chatView) crewLaneCard(gtx C, th *theme.Theme, env chatEnv, it crew.Ite
 					return crewLaneBar(gtx, th, rowItem, lu, cardFill, segs, mergedPos, hasMerged, crewBadges(fl, now), now)
 				}),
 			}
-			if lu.open && (it.Worker == nil || !it.Worker.QueuedTask) {
-				children = append(children,
-					layout.Rigid(func(gtx C) D { return divider(gtx, th.BorderSubtle) }),
-					layout.Rigid(func(gtx C) D { return c.crewLaneDrawer(gtx, th, env, it, lu, now, true) }),
-				)
+			if it.Worker == nil || !it.Worker.QueuedTask {
+				children = append(children, layout.Rigid(func(gtx C) D {
+					return lu.fold.show(gtx, lu.open, func(gtx C) D {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(func(gtx C) D { return divider(gtx, th.BorderSubtle) }),
+							layout.Rigid(func(gtx C) D { return c.crewLaneDrawer(gtx, th, env, it, lu, now, true) }),
+						)
+					})
+				}))
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
@@ -922,10 +927,7 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 			if it.State == model.LaneNeedsYou || (it.Worker != nil && crew.WorkerSilent(it.Worker, now)) {
 				nameCol = th.Readable(th.Yellow, cardFill)
 			}
-			chev := "chevron-right"
-			if lu.open {
-				chev = icDown
-			}
+			x, _ := lu.fold.at(gtx, lu.open)
 			rows := []layout.FlexChild{
 				layout.Rigid(func(gtx C) D {
 					return midFlex(gtx,
@@ -953,7 +955,7 @@ func crewLaneBar(gtx C, th *theme.Theme, it crew.Item, lu *crewLaneUI, cardFill 
 								return D{}
 							}
 							return layout.Inset{Left: 6}.Layout(gtx, func(gtx C) D {
-								return glyph(gtx, chev, 15, th.Muted)
+								return chevron(gtx, x, 15, th.Muted)
 							})
 						}),
 					)

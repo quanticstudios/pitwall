@@ -2,12 +2,9 @@ package mobile
 
 import (
 	"image"
-	"image/color"
-	"math"
 	"slices"
 	"time"
 
-	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -39,14 +36,6 @@ type logMoves struct {
 	lead    int      // pixels over a chat shorter than its view, which hold it in place
 }
 
-// fold is a part of a row opening, 1, or shutting, 0.
-type fold struct {
-	s     anim.Spring
-	drawn bool
-	from  int // the height it opens from: 0, or what showed before Show all
-	h     int // the height it last showed
-}
-
 // workRow is a turn's Worked line's click and whether it is open.
 type workRow struct {
 	click     widget.Clickable
@@ -61,20 +50,7 @@ type workRow struct {
 // foldAt is how far f is open this frame, sending it to open. A change
 // shows from the next frame on, once holdRows holds the tapped row.
 func (c *chatView) foldAt(gtx C, f *fold, open bool) float32 {
-	to := float32(0)
-	if open {
-		to = 1
-	}
-	if !f.drawn {
-		f.drawn = true
-		f.s.Rest(to)
-	}
-	x, moving := f.s.Eval(gtx.Now)
-	if f.s.To() != to {
-		f.from = 0
-		f.s.Go(gtx.Now, to, anim.Move)
-		moving = true
-	}
+	x, moving := f.at(gtx, open)
 	c.moveOn(gtx, moving)
 	return x
 }
@@ -93,18 +69,6 @@ func (c *chatView) moveOn(gtx C, moving bool) {
 		c.folding = true
 		gtx.Execute(op.InvalidateCmd{})
 	}
-}
-
-// part draws w open by x, cut at its lower edge.
-func (f *fold) part(gtx C, x float32, w layout.Widget) D {
-	m := op.Record(gtx.Ops)
-	d := w(gtx)
-	call := m.Stop()
-	d.Size.Y = f.from + int(float32(d.Size.Y-f.from)*x+0.5)
-	f.h = d.Size.Y
-	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
-	call.Add(gtx.Ops)
-	return d
 }
 
 // toggleWork opens or shuts a Worked line.
@@ -260,11 +224,4 @@ func (c *chatView) riseRow(gtx C, row layout.Widget) D {
 	call.Add(gtx.Ops)
 	d.Size.Y = max(int(float32(d.Size.Y)*x+0.5), 1) // why: a last row of no height takes the list off its end
 	return d
-}
-
-// chevron points right at 0 and down at 1.
-func chevron(gtx C, x float32, col color.NRGBA) D {
-	mid := float32(gtx.Dp(16)) / 2
-	defer op.Affine(f32.AffineId().Rotate(f32.Pt(mid, mid), x*math.Pi/2)).Push(gtx.Ops).Pop()
-	return glyph(gtx, icRight, 16, col)
 }

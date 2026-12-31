@@ -255,5 +255,6 @@ func TestChatMoveShots(t *testing.T) {
 	g.c.list.Position = layout.Position{BeforeEnd: true}
 	g.c.menu.open = true
 	g.frame(0)
+	g.frame(time.Second)
 	shot(g, "menu")
 }
