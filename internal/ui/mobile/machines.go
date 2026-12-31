@@ -179,7 +179,7 @@ func (a *App) machinesLayout(gtx C) {
 
 	a.dockH = 0
 	shellCollapsible(gtx, th, collapsibleShell{
-		title: "Machines",
+		title: "Settings",
 		lead:  func(gtx C) D { return topRoundButton(gtx, th, &v.back, "Back", shellBackIcon) },
 		trail: []layout.Widget{
 			func(gtx C) D { return topRoundButton(gtx, th, &v.more, "More", shellMoreIcon) },

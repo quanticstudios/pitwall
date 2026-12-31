@@ -440,15 +440,15 @@ certificate and no other. The app keeps its device token in its own
 storage.
 
 The app pairs with more than one computer. **Add machine**, in the menu or
-on the **Machines** screen (under the top-right overflow button), runs the
+on the **Settings** screen (under the top-right overflow button), runs the
 same pairing again, and the lists then show every machine's sessions.
 Sessions with the same name on several machines are one session, as a shared
 session is in the window's sidebar: each machine heads its own section with
 its name and latency in monospace on the right, or offline in red, in the
-order Machines lists them. Messages, picks and answers go to the machine
+order Settings lists them. Messages, picks and answers go to the machine
 the tab runs on.
 
-The **Machines** screen lists each paired machine as a row with its name,
+The **Settings** screen lists each paired machine as a row with its name,
 its daemon's pitwall version (a daemon of v0.2.6 or older shows none), and
 its status dot, followed by **Add machine**, **Updates** (**Check daily**
 as an On/Off dropdown and **Check for updates**), and the app's own version
@@ -486,7 +486,7 @@ If you see **Delivery unknown**, check the tab before sending again. The
 computer may have received your message, answer or key. The app keeps the
 draft and does not repeat the action.
 
-Tap the machine in **Machines**, then **Copy connection log** to copy its
+Tap the machine in **Settings**, then **Copy connection log** to copy its
 last 32 connection changes since the app opened or the pairing list changed.
 The log includes local times and reasons. It leaves out tokens and messages.
 
@@ -494,11 +494,11 @@ The log includes local times and reasons. It leaves out tokens and messages.
 
 **Tabs** and **Agents** open on a large title with round icon buttons in the
 top bar: menu on the left (sessions and machines), search and overflow on
-the right (with **Machines** inside overflow). The session switcher sits as
+the right (with **Settings** inside overflow). The session switcher sits as
 a chip under the title beside the live waiting count, and the content sits in
 one rounded sheet above a bottom navigation bar that marks the active tab
 (**Tabs**, **Agents**, **Usage**) with a pill while keeping the red count
-badge on **Agents**. Scrolling **Agents**, **Tabs** or **Machines** collapses
+badge on **Agents**. Scrolling **Agents**, **Tabs** or **Settings** collapses
 the large title and session chip smoothly into a 20 dp title in the top bar
 (switching without animating under `reduce_motion`) so the sheet rises for more
 room; tapping the collapsed title on **Agents** or **Tabs** still opens the
@@ -554,7 +554,7 @@ waits in its tab.
 | Scanning a QR code       | returns to pairing                           |
 | Sidebar                  | closes the app                               |
 | A menu                   | closes the menu                              |
-| Machines, or Add machine | returns to the sidebar                       |
+| Settings, or Add machine | returns to the sidebar                       |
 | New tab                  | closes its list, then returns to the sidebar |
 | Chat, keyboard up        | hides the keyboard                           |
 | Screen view              | returns to the chat                          |
