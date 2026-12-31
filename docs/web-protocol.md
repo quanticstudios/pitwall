@@ -469,7 +469,7 @@ CLI only.
 | `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
-| `fsListDir`, `fsReadFile`, `fsSearchContent`; with `git.write`, `fsWriteFile` (Linux only) | `internal/workfs` in the chat's trusted repo top, see [Workspace files](#workspace-files) | `entries`, `text`, `matches`, `truncated`, `truncatedBy`, `skipped`, `untrackedSearched` |
+| `fsListDir`, `fsReadFile`, `fsSearchContent`, `listIgnoredFiles`; with `git.write`, `fsWriteFile` (Linux only) | `internal/workfs` in the chat's trusted repo top, see [Workspace files](#workspace-files) | `entries`, `text`, `matches`, `truncated`, `truncatedBy`, `skipped`, `untrackedSearched`, `ignoredFiles` |
 | `gitClone`, with `git.write`, on Linux | `internal/clone`, see [gitClone](#gitclone) | `path` |
 | `readWorkerQuestion`, `answerWorker`, `queueList`, `queueStart`, `queueMove`, `queueDrop`, `respawnAs`, all with `fleet.act` | the window's crew answers, Queued rows and Respawn as, see [Acting on the fleet](#fleet-act) | `workerQuestion`, `session`, `tasks` |
 | `setInbox` | live tab inbox and idle-settle preferences | none |
@@ -2524,6 +2524,7 @@ user grants it by name, and has a token of its own in `web.json`'s
 | Scope | Allows |
 | --- | --- |
 | `agent.requests` | [`answerRequest`](#agent-requests) |
+| `ignored.files` | [`files`](#clone-files) in `gitClone`, on a connection that has `git.write` too |
 
 `pitwall web token --grant agent.requests` adds the token, `--revoke`
 takes it away and `--rotate` replaces every token there is. A client sends
@@ -3262,6 +3263,58 @@ one still queued. Two clones already running answer `busy`, and a clone
 over 10 minutes answers `timeout`; the deadline stops git, ssh and any
 credential helper git started. Closing the connection stops git, unless
 the clone was already moved into place.
+
+<a id="clone-files"></a>
+### Files git ignores
+
+A clone has no `.env`. A client that puts a project on another machine can
+bring such files along, the ones the person picked one by one. It reads
+them from the machine that has the project and sends them with `gitClone`
+to the one that gets it; the two daemons never talk to each other.
+
+`listIgnoredFiles` lists what there is to pick:
+
+```json
+{"type": "listIgnoredFiles", "id": "65", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "65", "ok": true, "data": {"ignoredFiles": [{"path": ".env", "size": 212}, {"path": "apps/web/.env.local", "size": 88}], "skipped": 1, "truncated": false}}
+```
+
+It gives names and sizes, never contents, from `git ls-files --ignored` in
+the chat's trusted repo top. A folder git has nothing else in, such as
+`node_modules`, is left out whole. `limit` is 200 by default, at most 1000,
+and `truncated` says there are more. `skipped` counts the names a clone
+would refuse: links, files with another hard link, agent config. `fsReadFile`
+then reads each picked file, UTF-8 text of at most 1 MiB.
+
+`files` in `gitClone` adds them to the clone:
+
+```json
+{"type": "gitClone", "id": "66", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "url": "https://github.com/quanticstudios/pitwall", "path": "deps/pitwall", "files": [{"path": ".env", "text": "PORT=3000\n"}]}
+```
+
+It needs the [`ignored.files` scope](#scopes) next to `git.write`, else
+`refused`. Send it only when `capabilities` has `cloneFiles`: a server from
+before this ignores the key and clones without the files.
+
+The machine that gets the project checks everything itself and trusts
+neither the list nor the client:
+
+- At most 100 files, 1 MiB each and 8 MiB in all; else `tooLarge`.
+- A path follows `fsWriteFile`'s rules: no `..`, no absolute path, no name
+  of git's folder, no agent config (`.claude`, `.mcp.json`, `.envrc` and the
+  others), else `invalid` or `refused`. pitwall checks every path before git
+  starts.
+- pitwall writes them into the private folder it cloned into, before the
+  clone moves into place, so nothing outside the new project can change. A
+  folder on the way that is a link in the repo answers `invalid`.
+- A file or link the repo already has at that path answers `conflict` and
+  stays as it is.
+- The files get mode 0600, and nothing runs them.
+
+Any refusal clones nothing: no project and no file is left behind.
 
 ## Sidebar state
 

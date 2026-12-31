@@ -13,8 +13,11 @@ import (
 // RequestsScope lets a client answer what a chat's agent asks for.
 const RequestsScope = "agent.requests"
 
+// FilesScope lets a client add files to a clone (gitClone's files).
+const FilesScope = "ignored.files"
+
 // Scopes are the scopes --grant takes, git.write first.
-var Scopes = []string{GitScope, RequestsScope}
+var Scopes = []string{GitScope, RequestsScope, FilesScope}
 
 // GrantScope gives web.json a new token for scope; on, false, takes it
 // away. The daemon reads it on every hello, as it does Token.

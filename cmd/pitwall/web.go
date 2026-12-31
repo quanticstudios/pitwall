@@ -22,6 +22,9 @@ const webUsage = `usage:
                                add another token to web.json that may also answer workers, start,
                                move and remove queued tasks, and respawn a worker as another
                                preset; --revoke fleet.act takes it away
+  pitwall web token --grant ignored.files
+                               add a token that, with git.write's, may add files to a repo it clones;
+                               --revoke takes it away
   pitwall web token --grant agent.requests
                                add a token that may answer what a chat's agent asks for with
                                pitwall request, secrets included; --revoke takes it away

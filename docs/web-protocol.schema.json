@@ -415,6 +415,9 @@
           "$ref": "#/$defs/fsReadFile"
         },
         {
+          "$ref": "#/$defs/listIgnoredFiles"
+        },
+        {
           "$ref": "#/$defs/fsSearchContent"
         },
         {
@@ -2110,6 +2113,27 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/fsEntry"
+              }
+            },
+            "ignoredFiles": {
+              "description": "listIgnoredFiles",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "size"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "matches": {
@@ -9208,6 +9232,34 @@
       },
       "additionalProperties": false
     },
+    "listIgnoredFiles": {
+      "description": "The files git ignores in a chat's trusted repo top, for a person to pick from before a gitClone with files on another machine. A folder that holds nothing git tracks or would add, such as node_modules, is left out whole. Refused and unsupported as fsReadFile, which reads one.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "listIgnoredFiles"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id: the workspace is its folder."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "200 when absent."
+        }
+      },
+      "additionalProperties": false
+    },
     "fsSearchContent": {
       "description": "Lines that hold query in the files git lists below a folder of a chat's trusted repo top: tracked files, and untracked ones git does not ignore where untrackedSearched is true. A bound answers ok with what was found, truncated true and truncatedBy: files (20,000), bytes (64 MiB read), matches (limit), reply (2 MiB), deadline (10 s) or memory (git's listing over 2 GiB). busy when the daemon is out of file handles or memory. skipped counts listed files not searched; their names are never sent. Refused, with the reason: a tab with no trust record (a web client or the phone made it, an import, from before this release, or dropped at a restart: Allow web access in its tab menu restores it); a repo top that is the home folder, holds it, is an account folder or is in one; an account folder or the home folder on the way; the repo's git folder not the one the tab was trusted with; a refused name (git's folder by any name, the worktree trash); a file with another hard link. unsupported: a file system with no stable file identity, or an OS it is not served on (Linux only in this release).",
       "type": "object",
@@ -9303,6 +9355,28 @@
         "path": {
           "type": "string",
           "description": "Slash-separated, relative to the workspace, with no .., no .git and no symlink on the way."
+        },
+        "files": {
+          "description": "Files to add to the clone before it is put in place: all, or no clone. Needs the ignored.files scope as well as git.write; send it only when welcome.capabilities has cloneFiles, since an older server ignores it. At most 1 MiB each and 8 MiB in all.",
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "text"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Relative to the clone, under fsWriteFile's rules: no git folder, no agent config. It must not exist in the repo, and no link may be on the way."
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

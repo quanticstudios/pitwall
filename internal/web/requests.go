@@ -52,5 +52,8 @@ func (s *Server) withScopes(c *conn, caps []string) []string {
 	if _, ok := s.Chats.(RequestAnswerer); ok && c.has(RequestsScope) {
 		caps = append(caps, RequestsScope, "answerRequest")
 	}
+	if _, ok := s.cloner().(FileCloner); ok && c.gitWrite && c.has(FilesScope) {
+		caps = append(caps, FilesScope, "cloneFiles")
+	}
 	return caps
 }
