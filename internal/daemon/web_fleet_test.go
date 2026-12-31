@@ -117,6 +117,9 @@ func TestWebFleetSignOff(t *testing.T) {
 	if r := answer(act, second["OpenedAt"], "build", "Keep it on\x1b one line."); r["ok"] != true {
 		t.Fatalf("build: %v", r)
 	}
+	// why: the answer came over a socket, which orders nothing for the race detector. Reading the new stage under d.mu
+	// puts the hand-off's start before the Wait in waitWorkspaceStage.
+	waitUntil(t, "the next stage starts", func() bool { w, _ := workspaceByName(snapshot(d), "card"); return w.Lane.StageIndex == 1 })
 	waitWorkspaceStage(t, d, "card", 1)
 	cmd := f.panes[len(f.panes)-1].cfg.Cmd
 	if prompt := cmd[len(cmd)-1]; !strings.Contains(prompt, "Draft 2.") || !strings.Contains(prompt, "Keep it on one line.") {
