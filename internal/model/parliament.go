@@ -121,7 +121,7 @@ type ParliamentJob struct {
 	Due     time.Time
 	Ended   time.Time
 	Reply   string // its reply, checked against its schema once it is done
-	Why     string // why it failed
+	Why     string // why it failed, or why a done Speaker's ruling was refused
 	Errors  []string
 }
 

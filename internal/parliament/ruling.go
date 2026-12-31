@@ -72,6 +72,7 @@ func (e engine) validate() {
 	}
 	if len(errs) > 0 {
 		e.event("ruling.refused", strings.Join(errs, "; "))
+		e.last("speaker").Why = strings.Join(errs, "; ")
 		if e.SpeakerNotes == nil && e.afford(1) && e.time("speaker") {
 			e.SpeakerNotes = errs
 			e.State = model.ParlJudging

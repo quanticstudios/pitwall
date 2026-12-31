@@ -55,10 +55,10 @@ func shotParliament() *Council {
 		},
 		Evidence: []model.Evidence{{ID: "E2", Kind: "source", Locator: "src/deliver.ts:48-61", Result: "observed", Shared: true}, {ID: "E3", Kind: "source", Locator: "db/schema.sql:12-30", Result: "observed"}},
 		Issues: []model.Issue{{ID: "I1", IssueDraft: model.IssueDraft{
-			Question: "Can a crash between the send and the commit send a webhook twice?",
-			Support:  "The row stays locked until the commit, so another worker takes it only after a crash.",
-			Counter:  "A worker that dies after the send and before the commit sends the webhook again.",
-			Severity: "blocking", Type: "fact", EvidenceIDs: []string{"E2"},
+			Question:     "Can a crash between the send and the commit send a webhook twice?",
+			Support:      "The row stays locked until the commit, so another worker takes it only after a crash.",
+			Counter:      "Nothing marks the row before the send, so the next worker cannot know.",
+			ObjectionIDs: []string{"O1"}, Severity: "blocking", Type: "fact", EvidenceIDs: []string{"E2"},
 		}}},
 		Docket: &model.Docket{},
 	}
@@ -81,8 +81,10 @@ func shotRuled() *Council {
 	c := shotParliament()
 	r, end := c.Run, shotNow.Add(-4*time.Second)
 	v := &r.Jobs[6]
-	v.State, v.Pane, v.Ended = model.JobDone, "", v.Started.Add(28*time.Second)
-	r.Jobs = append(r.Jobs, model.ParliamentJob{ID: "J8", Role: "speaker", Seat: "Astra", Model: "Astra", State: model.JobDone, Started: v.Ended, Ended: end})
+	v.State, v.Pane, v.Ended = model.JobDone, "", v.Started.Add(20*time.Second)
+	again := v.Ended.Add(17 * time.Second)
+	r.Jobs = append(r.Jobs, model.ParliamentJob{ID: "J8", Role: "speaker", Seat: "Astra", Model: "Astra", State: model.JobDone, Attempt: 1, Started: v.Ended, Ended: again, Why: "dispute D1 is not cleared"},
+		model.ParliamentJob{ID: "J9", Role: "speaker", Seat: "Astra", Model: "Astra", State: model.JobDone, Attempt: 1, Started: again, Ended: end})
 	i := &r.Issues[0]
 	i.Checked, i.Stop, i.Outcome = true, "settled_by_evidence", "upheld"
 	i.Finding = &model.Verification{Finding: "contradicts", Observation: "The send at line 52 comes before the commit at line 58.", EvidenceIDs: []string{"E2"}}
@@ -94,7 +96,7 @@ func shotRuled() *Council {
 		Alternatives: []model.RulingAlternative{{ProposalID: "P2", Reason: "it adds a second write that can fail on its own."}},
 		Disputes:     []model.RulingDispute{{IssueID: "I1", Resolution: "mitigated", Reason: "The idempotency key lets the receiver drop the second send."}},
 	}
-	r.State, r.Calls, r.Limits = model.ParlCompleted, 8, []string{"Astra took two roles, because only three models were free."}
+	r.State, r.Calls, r.Limits = model.ParlCompleted, 9, []string{"Astra took two roles, because only three models were free."}
 	c.Phase, c.Ended, c.Hold = model.CouncilDone, end, true
 	c.Verdict = &model.CouncilVerdict{Chair: "Speaker", Raw: r.Ruling.Answer + "\n\n" + parliament.Details(r)}
 	seatJobs(c)

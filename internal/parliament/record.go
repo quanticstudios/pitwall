@@ -49,7 +49,7 @@ func Record(p *model.Parliament) []Section {
 			out = append(out, Section{key, title, len(lines), strings.Join(lines, sep)})
 		}
 	}
-	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	flat := func(s string) string { return strings.Join(strings.Fields(plain(p, s)), " ") }
 	sources := func(ids []string) string {
 		if s := Sources(p, ids); len(s) > 0 {
 			return " (" + strings.Join(s, "; ") + ")"

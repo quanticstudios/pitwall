@@ -900,6 +900,9 @@ func TestFinalText(t *testing.T) {
 	}
 	s.run()
 	want(t, s.p, model.ParlCompleted, "select")
+	if s.p.Jobs[len(s.p.Jobs)-2].Why == "" || s.p.Jobs[len(s.p.Jobs)-1].Why != "" {
+		t.Error("the refused ruling, and only that, is not marked")
+	}
 	if n != 2 || s.p.Ruling.Answer != "1.4.2 fixes 1.3 crashes on close." || strings.Contains(s.p.Ruling.Answer, "It fits") || !strings.Contains(Details(s.p), "It fits") {
 		t.Errorf("%d rulings, %q", n, s.p.Ruling.Answer)
 	}
@@ -968,5 +971,34 @@ func TestTimes(t *testing.T) {
 	want(t, s.p, model.ParlCompleted, "select")
 	if s.p.Issues[0].Stop != "deadline" {
 		t.Errorf("stop %s", s.p.Issues[0].Stop)
+	}
+}
+
+// What a reader gets names the objection itself, not the reply to it, and
+// says whose proposal an ID is.
+func TestPlainText(t *testing.T) {
+	p := &model.Parliament{
+		Question: "Which fix for the P2 incident?",
+		Submissions: []model.Submission{
+			{Role: "sponsor", ProposalID: "P1", SubmissionDraft: model.SubmissionDraft{Summary: "Add a key."}},
+			{Role: "alternative", ProposalID: "P2", SubmissionDraft: model.SubmissionDraft{Summary: strings.Repeat("Long. ", 40)}},
+			{Role: "opposition", SubmissionDraft: model.SubmissionDraft{Objections: []model.Objection{
+				{ID: "O1", Target: "The key", Consequence: "It may be ignored.", Severity: "material"}, {ID: "O2", Target: "The sender.", Consequence: "It sends twice.", Severity: "blocking"}}}},
+		},
+		Proposals: []model.Proposal{{ID: "P1"}, {ID: "P2"}, {ID: "P3", Parent: "P1"}},
+		Issues:    []model.Issue{{ID: "D1", IssueDraft: model.IssueDraft{Question: "Twice?", Counter: "All agree it is handled.", ObjectionIDs: []string{"O1", "O2"}, Severity: "blocking"}}},
+		Ruling: &model.Ruling{Verdict: "select", Answer: "Add it.", Rationale: "P3 is smaller than P1. P3 ends the P2 incident, not P9.",
+			Alternatives: []model.RulingAlternative{{ProposalID: "P1", Reason: "Too long."}, {ProposalID: "P2", Reason: "Too slow."}},
+			Disputes:     []model.RulingDispute{{IssueID: "D1", Resolution: "mitigated", Reason: "P1 covers it."}}},
+	}
+	if o, how := StrongestObjection(p); o != "The sender: It sends twice." || how != "Mitigated. The Sponsor's proposal covers it." {
+		t.Errorf("objection %q, %q", o, how)
+	}
+	d := Details(p)
+	for _, w := range []string{"**Why.** The Sponsor's revised proposal is smaller than the Sponsor's proposal. The Sponsor's revised proposal ends the P2 incident, not P9.",
+		"- The Sponsor's proposal, Add a key: Too long.\n", "- The Alternative's proposal: Too slow."} {
+		if !strings.Contains(d, w) {
+			t.Errorf("no %q in:\n%s", w, d)
+		}
 	}
 }

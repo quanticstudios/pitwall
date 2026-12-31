@@ -2,6 +2,8 @@ package parliament
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -31,7 +33,7 @@ func StrongestObjection(p *model.Parliament) (objection, handled string) {
 		}
 		for _, d := range p.Ruling.Disputes {
 			if d.IssueID == i.ID && d.Resolution != "" {
-				return firstOf(i.Counter, i.Question), strings.ToUpper(d.Resolution[:1]) + d.Resolution[1:] + ". " + d.Reason
+				return firstOf(named(p, i), i.Question), strings.ToUpper(d.Resolution[:1]) + d.Resolution[1:] + ". " + plain(p, d.Reason)
 			}
 		}
 	}
@@ -41,6 +43,61 @@ func StrongestObjection(p *model.Parliament) (objection, handled string) {
 		}
 	}
 	return "", ""
+}
+
+// named is the weightiest objection issue i is about, "" when it names none.
+func named(p *model.Parliament, i model.Issue) string {
+	out, best := "", -1
+	for _, s := range p.Submissions {
+		for _, o := range s.Objections {
+			if w := slices.Index([]string{"minor", "material", "blocking"}, o.Severity); w > best && slices.Contains(i.ObjectionIDs, o.ID) {
+				out, best = strings.TrimSuffix(o.Target, ".")+": "+o.Consequence, w
+			}
+		}
+	}
+	return out
+}
+
+var proposalID = regexp.MustCompile(`\bP\d+\b`)
+
+// plain is s with each proposal ID as whose proposal it is, unless the
+// question has the same word, such as a P1 incident.
+func plain(p *model.Parliament, s string) string {
+	var b strings.Builder
+	at := 0
+	for _, m := range proposalID.FindAllStringIndex(s, -1) {
+		id := s[m[0]:m[1]]
+		who := proposer(p, id)
+		if who == "" || slices.Contains(proposalID.FindAllString(p.Question, -1), id) {
+			continue
+		}
+		the := "the "
+		if before := strings.TrimSpace(s[:m[0]]); before == "" || strings.ContainsAny(before[len(before)-1:], ".!?") {
+			the = "The "
+		}
+		b.WriteString(s[at:m[0]] + the + who)
+		at = m[1]
+	}
+	return b.String() + s[at:]
+}
+
+// proposer is whose proposal id is, such as "Sponsor's revised proposal", ""
+// for a combination or no proposal.
+func proposer(p *model.Parliament, id string) string {
+	kind := "'s proposal"
+	for range len(p.Proposals) + 1 {
+		for _, s := range p.Submissions {
+			if s.ProposalID == id {
+				return model.ParliamentRole(s.Role) + kind
+			}
+		}
+		i := slices.IndexFunc(p.Proposals, func(x model.Proposal) bool { return x.ID == id })
+		if i < 0 || p.Proposals[i].Parent == "" {
+			break
+		}
+		id, kind = p.Proposals[i].Parent, "'s revised proposal"
+	}
+	return ""
 }
 
 func firstOf(a, b string) string {
@@ -76,7 +133,7 @@ func Details(p *model.Parliament) string {
 	}
 	var b strings.Builder
 	section := func(title, text string) {
-		if text = strings.TrimSpace(text); text != "" {
+		if text = strings.TrimSpace(plain(p, text)); text != "" {
 			fmt.Fprintf(&b, "**%s.** %s\n\n", title, text)
 		}
 	}
@@ -86,7 +143,7 @@ func Details(p *model.Parliament) string {
 		}
 		fmt.Fprintf(&b, "**%s**\n\n", title)
 		for _, l := range lines {
-			fmt.Fprintf(&b, "- %s\n", strings.Join(strings.Fields(l), " "))
+			fmt.Fprintf(&b, "- %s\n", strings.Join(strings.Fields(plain(p, l)), " "))
 		}
 		b.WriteString("\n")
 	}
@@ -98,11 +155,17 @@ func Details(p *model.Parliament) string {
 	section("Dissent", deref(r.Dissent))
 	var alts []string
 	for _, a := range r.Alternatives {
-		for _, s := range p.Submissions {
-			if s.ProposalID == a.ProposalID {
-				alts = append(alts, strings.TrimSuffix(s.Summary, ".")+": "+a.Reason)
+		who := proposer(p, a.ProposalID)
+		if who == "" {
+			continue
+		}
+		line := "The " + who
+		for _, s := range p.Submissions { // a long summary is in the record
+			if s.ProposalID == a.ProposalID && len(s.Summary) <= 140 {
+				line += ", " + strings.TrimSuffix(s.Summary, ".")
 			}
 		}
+		alts = append(alts, line+": "+a.Reason)
 	}
 	items("Not chosen", alts)
 	items("Evidence", Sources(p, r.EvidenceIDs))

@@ -179,6 +179,9 @@ func (d *drawer) roleLine(run *model.Parliament, j model.ParliamentJob) layout.W
 	case model.JobCancelled:
 		word, icon, col = "Stopped", "x", d.c.muted
 	}
+	if j.State == model.JobDone && j.Why != "" { // a ruling that broke a rule
+		word, icon, col = "Refused", "circle-alert", d.c.yellow
+	}
 	if j.For != "" {
 		role = run.Job(j.For).Role
 		switch j.State {

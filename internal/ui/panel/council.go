@@ -9,6 +9,7 @@ import (
 	"math"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -901,7 +902,7 @@ func workingCell(r int, live string, call flow.Call, elapsed time.Duration, now 
 					return "Searching", "searching", full
 				case "cat", "head", "tail", "nl", "bat":
 					for _, a := range f[1:] {
-						if !strings.HasPrefix(a, "-") {
+						if _, err := strconv.Atoi(a); err != nil && !strings.HasPrefix(a, "-") { // head -c 4000 file
 							return "Reading " + path.Base(strings.ReplaceAll(a, `\`, "/")), "reading", full
 						}
 					}

@@ -540,7 +540,11 @@ func citedLines(cwd, ref string) (model.Evidence, error) {
 	if len(text) > maxCitedText {
 		text = strings.ToValidUTF8(text[:maxCitedText], "") + "\n(cut)"
 	}
-	return model.Evidence{Kind: "source", Origin: "folder", SourceGroup: slash, Locator: fmt.Sprintf("%s:%d-%d", slash, first, last),
+	where := fmt.Sprintf("%s:%d", slash, first)
+	if last > first {
+		where += fmt.Sprintf("-%d", last)
+	}
+	return model.Evidence{Kind: "source", Origin: "folder", SourceGroup: slash, Locator: where,
 		Snapshot: parliament.Snapshot(string(b[:n])), Excerpt: text, Result: "observed"}, nil
 }
 
