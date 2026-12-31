@@ -434,7 +434,13 @@ const Version = 18
 //
 // Level 166 added model.Lane.CISent and CISentAt, model.StageSignOff.MoreImages
 // and model.StageAdvance.Note (ENG-4326). An older peer drops them.
-const Level = 166
+//
+// Level 167 added OpenRequest and RequestAnswer (AgentRequestLevel,
+// ENG-4327). Level 165 was handed out and not used.
+const Level = 167
+
+// AgentRequestLevel added OpenRequest and RequestAnswer.
+const AgentRequestLevel = 167
 
 // SecretLevel added SecretSave and SecretSaved. A client never sends a
 // value to an older daemon.
@@ -928,6 +934,8 @@ func Since(msg any) int {
 		return ChatFindLevel
 	case ChatAside, ChatAsideResult:
 		return ChatAsideLevel
+	case OpenRequest, RequestAnswer:
+		return AgentRequestLevel
 	case SecretSave, SecretSaved:
 		return SecretLevel
 	case ServerStop, ServerStopResult:
@@ -1495,7 +1503,26 @@ type PasteImageResult struct {
 }
 
 // MaxSecret is the longest value a SecretSave carries, in bytes.
-const MaxSecret = 64 << 10
+const MaxSecret = session.MaxSecret
+
+// OpenRequest shows Request, a card of the agent of managed chat Chat, to
+// the web clients that may answer it. The connection that opened it owns
+// it: the daemon sends it the RequestAnswer, and drops the card, and the
+// secret file it wrote, when it disconnects.
+type OpenRequest struct {
+	Chat    string
+	Request session.AgentRequest // its ID is the caller's; CreatedAt is the daemon's
+}
+
+// RequestAnswer ends request ID, for its owner alone. An accepted secret
+// is in Answer.Secret, or in the file at Path for delivery file. Closed
+// means the chat closed first.
+type RequestAnswer struct {
+	ID     string
+	Answer session.AgentAnswer
+	Path   string
+	Closed bool
+}
 
 // SecretSave gives the agent of Chat, a chat or a pane, a secret without
 // putting it in a message. The daemon writes Value to a file only the
@@ -1946,6 +1973,7 @@ var Messages = []any{
 	ChatUnarchive{},
 	ChatAside{}, ChatAsideResult{},
 	SecretSave{}, SecretSaved{},
+	OpenRequest{}, RequestAnswer{},
 	ServerStop{}, ServerStopResult{},
 	ChatSuggest{}, ChatSuggestResult{},
 	ChatAwayDismiss{},

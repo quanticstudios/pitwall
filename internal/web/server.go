@@ -39,7 +39,10 @@ type Server struct {
 	GitWrite func() (string, error)
 	// FleetAct is GitWrite for the fleet.act scope (fleet_act.go).
 	FleetAct func() (string, error)
-	Version  string // pitwall's, for welcome
+	// Scopes is the token of each other scope granted (scopes.go), read on
+	// every hello; nil grants none.
+	Scopes  func() (map[string]string, error)
+	Version string // pitwall's, for welcome
 	// Client, when set, is the bundle Handler serves at /, and hello also
 	// takes the tokens its sessions were given.
 	Client *Client
@@ -230,6 +233,9 @@ type hello struct {
 	Type     string `json:"type"`
 	Protocol int    `json:"protocol"`
 	Token    string `json:"token"`
+	// ScopeTokens add the scopes of more tokens to the connection. One
+	// that carries none adds nothing: welcome's capabilities say what c got.
+	ScopeTokens []string `json:"scopeTokens"`
 	// Capabilities are what the client asks for beyond protocol 1:
 	// "allProviders" and RichChecks.
 	Capabilities       []string `json:"capabilities"`
@@ -255,10 +261,19 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	if json.Unmarshal(msg, &h) != nil || h.Type != "hello" {
 		return "", closeErr{4000, "expected hello"}
 	}
-	c.gitWrite = !c.lines && s.gitWrite(h.Token)
-	c.fleetAct = !c.lines && s.fleetAct(h.Token)
+	good := false
+	if !c.lines { // the socket has no scopes: any agent can open it
+		for i, t := range append([]string{h.Token}, h.ScopeTokens...) {
+			c.gitWrite = c.gitWrite || s.gitWrite(t)
+			c.fleetAct = c.fleetAct || s.fleetAct(t)
+			c.scopes = append(c.scopes, s.scoped(t)...)
+			if i == 0 { // only the first token may sign in by its scopes
+				good = c.gitWrite || c.fleetAct || len(c.scopes) > 0
+			}
+		}
+	}
 	c.richChecks = slices.Contains(h.Capabilities, RichChecks)
-	if !c.lines && !c.gitWrite && !c.fleetAct && !s.check(h.Token) { // the socket's folder is its check
+	if !c.lines && !good && !s.check(h.Token) { // the socket's folder is its check
 		return "", closeErr{4001, "bad token: read web.json again"}
 	}
 	if h.Protocol != Protocol {
@@ -285,7 +300,7 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},
-		"capabilities": s.withFleet(c, s.withFiles(c, s.withGit(c, caps))),
+		"capabilities": s.withAccounts(c, s.withScopes(c, s.withFleet(c, s.withFiles(c, s.withGit(c, caps))))),
 	})
 	return h.Client.Name, err
 }
@@ -370,7 +385,7 @@ func (s *Server) serve(c *conn) error {
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame is not a JSON object"})
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
-		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.sidebarCommand(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.searchCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg) || s.gitCommand(c, f.Type, f.ID, msg) || s.worktreeCommand(c, f.Type, f.ID, msg) || s.cloneCommand(c, f.Type, f.ID, msg) || s.workspaceCommand(c, f.Type, f.ID, msg)):
+		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.sidebarCommand(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.searchCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg) || s.gitCommand(c, f.Type, f.ID, msg) || s.worktreeCommand(c, f.Type, f.ID, msg) || s.cloneCommand(c, f.Type, f.ID, msg) || s.requestCommand(c, f.Type, f.ID, msg) || s.accountCommand(c, f.Type, f.ID, msg) || s.workspaceCommand(c, f.Type, f.ID, msg)):
 		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), s.diag(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), !c.lines && s.fleetActCommand(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))

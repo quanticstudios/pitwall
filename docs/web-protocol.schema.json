@@ -31,6 +31,18 @@
           "$ref": "#/$defs/listProviders"
         },
         {
+          "$ref": "#/$defs/listAccounts"
+        },
+        {
+          "$ref": "#/$defs/addAccount"
+        },
+        {
+          "$ref": "#/$defs/removeAccount"
+        },
+        {
+          "$ref": "#/$defs/listAcpRegistry"
+        },
+        {
           "$ref": "#/$defs/subscribe"
         },
         {
@@ -62,6 +74,9 @@
         },
         {
           "$ref": "#/$defs/resolveInput"
+        },
+        {
+          "$ref": "#/$defs/answerRequest"
         },
         {
           "$ref": "#/$defs/set"
@@ -412,6 +427,9 @@
           "$ref": "#/$defs/fsReadFile"
         },
         {
+          "$ref": "#/$defs/listIgnoredFiles"
+        },
+        {
           "$ref": "#/$defs/fsSearchContent"
         },
         {
@@ -509,6 +527,13 @@
         "token": {
           "type": "string",
           "description": "Required on WebSocket; optional and ignored on the local socket."
+        },
+        "scopeTokens": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional tokens of further scopes from web.json's scopeTokens, or its gitWriteToken, each adding its scope to the connection. One that carries no scope adds nothing. Ignored on the local socket."
         },
         "capabilities": {
           "type": "array",
@@ -1000,6 +1025,56 @@
       },
       "additionalProperties": false
     },
+    "answerRequest": {
+      "description": "Answer one of the snapshot's agentRequests. Needs agent.requests: in welcome.capabilities only for a connection with it, else refused.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "requestId",
+        "answer"
+      ],
+      "properties": {
+        "type": {
+          "const": "answerRequest"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "answer": {
+          "enum": [
+            "accept",
+            "decline"
+          ]
+        },
+        "secret": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The value for an accepted secret request, 1 byte to 64 KiB with no NUL, and then the only other key. It goes to the command that asked, and into no result, delta, snapshot or log."
+        },
+        "text": {
+          "type": "string",
+          "description": "What the agent reads: at most 8 KiB. Never the secret."
+        },
+        "url": {
+          "type": "string",
+          "description": "http or https, at most 2 KiB, with no user or password. An accepted link needs url or text."
+        },
+        "agent": {
+          "type": "string",
+          "description": "An accepted handoff's new agent, as the client names it. Pitwall starts nothing."
+        }
+      },
+      "additionalProperties": false
+    },
     "set": {
       "description": "ChatSet.",
       "type": "object",
@@ -1296,6 +1371,209 @@
         }
       },
       "additionalProperties": false
+    },
+    "listAccounts": {
+      "description": "The named accounts of config.toml, one entry for each provider an account has a sign-in folder for.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listAccounts"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "addAccount": {
+      "description": "Make an empty sign-in folder and name it in config.toml. Needs the accounts.write scope. The person signs in with the provider's own command.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "name",
+        "provider"
+      ],
+      "properties": {
+        "type": {
+          "const": "addAccount"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Up to 64 letters, digits, - and _, starting with a letter or digit."
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "One line of at most 100 bytes; the name when absent."
+        },
+        "color": {
+          "type": "string",
+          "description": "#rrggbb or #rrggbbaa."
+        }
+      },
+      "additionalProperties": false
+    },
+    "removeAccount": {
+      "description": "Take an account addAccount made out of config.toml. Its folder stays. Needs the accounts.write scope.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "name",
+        "provider"
+      ],
+      "properties": {
+        "type": {
+          "const": "removeAccount"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "listAcpRegistry": {
+      "description": "The public ACP registry's agents, for a person to read. The daemon fetches it when asked and keeps it for 5 minutes. pitwall installs none of them.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listAcpRegistry"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "account": {
+      "description": "One named account of one provider.",
+      "type": "object",
+      "required": [
+        "name",
+        "provider",
+        "label",
+        "dir",
+        "signedIn",
+        "managed"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "What start's profile takes."
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string",
+          "description": "The sign-in folder on the daemon's machine."
+        },
+        "signedIn": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown"
+          ],
+          "description": "Whether the provider's sign-in file is in dir. pitwall does not open it, so yes does not say the sign-in still works. unknown for claude on macOS, which uses the Keychain."
+        },
+        "managed": {
+          "type": "boolean",
+          "description": "True when addAccount made dir, so removeAccount takes the account."
+        }
+      }
+    },
+    "acpAgent": {
+      "description": "One agent of the ACP registry. Its text is the publisher's: show it as text.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "version",
+        "description",
+        "installs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "website": {
+          "type": "string",
+          "description": "An https URL."
+        },
+        "repository": {
+          "type": "string",
+          "description": "An https URL."
+        },
+        "installs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "npx",
+                  "uvx",
+                  "binary"
+                ]
+              },
+              "package": {
+                "type": "string",
+                "description": "npx and uvx: the package."
+              }
+            }
+          }
+        }
+      }
     },
     "listProjects": {
       "description": "The repos of the open tabs.",
@@ -2051,6 +2329,49 @@
               "items": {
                 "$ref": "#/$defs/fsEntry"
               }
+            },
+            "ignoredFiles": {
+              "description": "listIgnoredFiles",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "path",
+                  "size"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "accounts": {
+              "description": "listAccounts",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/account"
+              }
+            },
+            "account": {
+              "description": "addAccount: the new account.",
+              "$ref": "#/$defs/account"
+            },
+            "acpAgents": {
+              "description": "listAcpRegistry, by name.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/acpAgent"
+              }
+            },
+            "fetchedAt": {
+              "description": "listAcpRegistry: when the daemon read the registry, RFC 3339.",
+              "type": "string"
             },
             "matches": {
               "type": "array",
@@ -2954,6 +3275,13 @@
             "$ref": "#/$defs/childApproval"
           }
         },
+        "agentRequests": {
+          "description": "What the chat's agent asks the person for and nobody answered yet (answerRequest); absent for none. pitwall's.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agentRequest"
+          }
+        },
         "pendingUserInputs": {
           "type": "array",
           "items": {
@@ -3519,6 +3847,62 @@
         },
         "approval": {
           "$ref": "#/$defs/approval"
+        }
+      }
+    },
+    "agentRequest": {
+      "description": "What a chat's agent asks the person for with pitwall request; pitwall's. Every word is the agent's claim. It never holds an answer.",
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "secret",
+            "link",
+            "handoff",
+            "feedback"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "description": "Why it asks, the handoff's brief, or the draft it wants feedback on."
+        },
+        "url": {
+          "type": "string",
+          "description": "http or https: where the secret comes from, or the link it suggests."
+        },
+        "agent": {
+          "type": "string",
+          "description": "handoff: the agent it suggests."
+        },
+        "name": {
+          "type": "string",
+          "description": "secret: the environment variable the command gets."
+        },
+        "delivery": {
+          "enum": [
+            "env",
+            "file"
+          ],
+          "description": "secret: the value in the variable, or in a private file whose path is in it."
+        },
+        "command": {
+          "type": "string",
+          "description": "secret: the one command that gets it."
+        },
+        "createdAt": {
+          "type": "string"
         }
       }
     },
@@ -9085,6 +9469,34 @@
       },
       "additionalProperties": false
     },
+    "listIgnoredFiles": {
+      "description": "The files git ignores in a chat's trusted repo top, for a person to pick from before a gitClone with files on another machine. A folder that holds nothing git tracks or would add, such as node_modules, is left out whole. Refused and unsupported as fsReadFile, which reads one.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId"
+      ],
+      "properties": {
+        "type": {
+          "const": "listIgnoredFiles"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id: the workspace is its folder."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "200 when absent."
+        }
+      },
+      "additionalProperties": false
+    },
     "fsSearchContent": {
       "description": "Lines that hold query in the files git lists below a folder of a chat's trusted repo top: tracked files, and untracked ones git does not ignore where untrackedSearched is true. A bound answers ok with what was found, truncated true and truncatedBy: files (20,000), bytes (64 MiB read), matches (limit), reply (2 MiB), deadline (10 s) or memory (git's listing over 2 GiB). busy when the daemon is out of file handles or memory. skipped counts listed files not searched; their names are never sent. Refused, with the reason: a tab with no trust record (a web client or the phone made it, an import, from before this release, or dropped at a restart: Allow web access in its tab menu restores it); a repo top that is the home folder, holds it, is an account folder or is in one; an account folder or the home folder on the way; the repo's git folder not the one the tab was trusted with; a refused name (git's folder by any name, the worktree trash); a file with another hard link. unsupported: a file system with no stable file identity, or an OS it is not served on (Linux only in this release).",
       "type": "object",
@@ -9180,6 +9592,28 @@
         "path": {
           "type": "string",
           "description": "Slash-separated, relative to the workspace, with no .., no .git and no symlink on the way."
+        },
+        "files": {
+          "description": "Files to add to the clone before it is put in place: all, or no clone. Needs the ignored.files scope as well as git.write; send it only when welcome.capabilities has cloneFiles, since an older server ignores it. At most 1 MiB each and 8 MiB in all.",
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "text"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "description": "Relative to the clone, under fsWriteFile's rules: no git folder, no agent config. It must not exist in the repo, and no link may be on the way."
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

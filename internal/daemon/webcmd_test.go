@@ -81,12 +81,21 @@ func dialWeb(t *testing.T, addr, name string) *wsClient {
 	return c
 }
 
-func dialWebToken(t *testing.T, addr, token string) (*wsClient, map[string]any) {
+func dialWebToken(t *testing.T, addr, token string, scopes ...string) (*wsClient, map[string]any) {
 	t.Helper()
-	return dialWebHello(t, addr, "script", token)
+	return dialWebFrame(t, addr, map[string]any{"type": "hello", "protocol": web.Protocol, "token": token, "scopeTokens": append([]string{}, scopes...), "client": map[string]string{"name": "script", "version": "1"}})
 }
 
 func dialWebHello(t *testing.T, addr, name, token string, caps ...string) (*wsClient, map[string]any) {
+	t.Helper()
+	h := map[string]any{"type": "hello", "protocol": web.Protocol, "token": token, "client": map[string]string{"name": name, "version": "1"}}
+	if len(caps) > 0 {
+		h["capabilities"] = caps
+	}
+	return dialWebFrame(t, addr, h)
+}
+
+func dialWebFrame(t *testing.T, addr string, hello map[string]any) (*wsClient, map[string]any) {
 	t.Helper()
 	nc, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -101,11 +110,7 @@ func dialWebHello(t *testing.T, addr, name, token string, caps ...string) (*wsCl
 		t.Fatalf("upgrade: %v %v", resp, err)
 	}
 	c := &wsClient{t: t, nc: nc, results: map[string]map[string]any{}, changed: make(chan struct{}, 1)}
-	h := map[string]any{"type": "hello", "protocol": web.Protocol, "token": token, "client": map[string]string{"name": name, "version": "1"}}
-	if len(caps) > 0 {
-		h["capabilities"] = caps
-	}
-	c.send(h)
+	c.send(hello)
 	go c.read(br)
 	return c, c.wait(map[string]any{"type": "welcome"})
 }

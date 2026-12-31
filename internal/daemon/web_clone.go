@@ -30,6 +30,11 @@ func (h chatHub) CanClone() bool { return h.d.clones != nil }
 
 // GitClone clones url into path below chat sessionID's trusted repo top.
 func (h chatHub) GitClone(ctx context.Context, sessionID, url, path string, progress func(string, int)) (string, error) {
+	return h.GitCloneFiles(ctx, sessionID, url, path, nil, progress)
+}
+
+// GitCloneFiles is GitClone with files added to the clone.
+func (h chatHub) GitCloneFiles(ctx context.Context, sessionID, url, path string, files []clone.File, progress func(string, int)) (string, error) {
 	_, ws, err := h.Tab(sessionID)
 	if err != nil {
 		return "", err
@@ -39,5 +44,5 @@ func (h chatHub) GitClone(ctx context.Context, sessionID, url, path string, prog
 		return "", err
 	}
 	defer root.Close()
-	return h.d.clones.Run(ctx, trust.Path, root, path, url, progress)
+	return h.d.clones.RunFiles(ctx, trust.Path, root, path, url, files, progress)
 }

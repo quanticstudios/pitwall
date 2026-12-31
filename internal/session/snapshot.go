@@ -27,24 +27,27 @@ type Snapshot struct {
 	PendingApprovals  []Approval      `json:"pendingApprovals"`
 	ChildApprovals    []ChildApproval `json:"childApprovals,omitempty"`
 	PendingUserInputs []InputRequest  `json:"pendingUserInputs"`
-	PlanApproval      *PlanApproval   `json:"planApproval"`
-	SessionState      string          `json:"sessionState"`
-	Running           bool            `json:"running"`
-	Detail            *string         `json:"detail"`
-	LastCompletedAt   *string         `json:"lastCompletedAt"`
-	LastError         *string         `json:"lastError"`
-	LastErrorAt       *string         `json:"lastErrorAt"`
-	Model             *string         `json:"model"`
-	Effort            *string         `json:"effort"`
-	ServiceTier       *string         `json:"serviceTier"`
-	PermissionMode    string          `json:"permissionMode"`
-	InteractionMode   string          `json:"interactionMode"` // build, plan
-	SelectionNotice   *string         `json:"selectionNotice"`
-	RuntimeGeneration int             `json:"runtimeGeneration"` // +1 each time a process starts
-	Revision          int64           `json:"revision"`
-	UpdatedAt         string          `json:"updatedAt"`
-	QueuedInputs      []QueuedInput   `json:"queuedInputs,omitempty"`
-	QueuePaused       bool            `json:"queuePaused,omitempty"`
+	// AgentRequests are what the chat's agent asks the person for and nobody
+	// answered yet (AgentRequest); pitwall's.
+	AgentRequests     []AgentRequest `json:"agentRequests,omitempty"`
+	PlanApproval      *PlanApproval  `json:"planApproval"`
+	SessionState      string         `json:"sessionState"`
+	Running           bool           `json:"running"`
+	Detail            *string        `json:"detail"`
+	LastCompletedAt   *string        `json:"lastCompletedAt"`
+	LastError         *string        `json:"lastError"`
+	LastErrorAt       *string        `json:"lastErrorAt"`
+	Model             *string        `json:"model"`
+	Effort            *string        `json:"effort"`
+	ServiceTier       *string        `json:"serviceTier"`
+	PermissionMode    string         `json:"permissionMode"`
+	InteractionMode   string         `json:"interactionMode"` // build, plan
+	SelectionNotice   *string        `json:"selectionNotice"`
+	RuntimeGeneration int            `json:"runtimeGeneration"` // +1 each time a process starts
+	Revision          int64          `json:"revision"`
+	UpdatedAt         string         `json:"updatedAt"`
+	QueuedInputs      []QueuedInput  `json:"queuedInputs,omitempty"`
+	QueuePaused       bool           `json:"queuePaused,omitempty"`
 	// QueueReason says why the queue waits although the turn ended, as
 	// "Waiting for your answer"; "" while it waits only for the turn.
 	// With QueuePaused it waits for Send (ChatQueue Action "resume").

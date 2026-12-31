@@ -6,6 +6,8 @@ import (
 	"errors"
 	"runtime"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/clone"
 )
 
 // Cloner is a Chats that serves gitClone (docs/web-protocol.md, gitClone).
@@ -16,6 +18,12 @@ type Cloner interface {
 	// trusted repo top, sending progress as git moves. warning, on success,
 	// is what cleanup was left for the next start.
 	GitClone(ctx context.Context, sessionID, url, path string, progress func(phase string, percent int)) (warning string, err error)
+}
+
+// FileCloner is a Cloner that adds the files a person picked on another
+// machine to the clone, before it is published: all of them, or no clone.
+type FileCloner interface {
+	GitCloneFiles(ctx context.Context, sessionID, url, path string, files []clone.File, progress func(phase string, percent int)) (warning string, err error)
 }
 
 // cloneOS: gitClone is served only on an OS whose row of clone.md's table
@@ -54,14 +62,27 @@ func (s *Server) cloneCommand(c *conn, typ, id string, msg []byte) bool {
 		SessionID string `json:"sessionId"`
 		URL       string `json:"url"`
 		Path      string `json:"path"`
+		// Files need FilesScope too.
+		Files []clone.File `json:"files"`
 	}
-	if err := json.Unmarshal(msg, &f); err != nil {
-		c.reply(result(id, "invalid", "gitClone: "+err.Error()))
+	if json.Unmarshal(msg, &f) != nil { // why: the error could quote a file's text
+		c.reply(result(id, "invalid", "gitClone: a key has the wrong type"))
 		return true
 	}
 	if f.SessionID == "" || f.URL == "" || f.Path == "" {
 		c.reply(result(id, "invalid", "gitClone needs a sessionId, a url and a path"))
 		return true
+	}
+	fc, takesFiles := cl.(FileCloner)
+	if len(f.Files) > 0 {
+		switch {
+		case !takesFiles:
+			c.reply(result(id, "unsupported", "gitClone takes no files here"))
+			return true
+		case !c.has(FilesScope):
+			c.reply(needs(id, "gitClone with files", FilesScope))
+			return true
+		}
 	}
 	select {
 	case clones <- struct{}{}:
@@ -80,7 +101,13 @@ func (s *Server) cloneCommand(c *conn, typ, id string, msg []byte) bool {
 			case <-ctx.Done():
 			}
 		}()
-		warning, err := cl.GitClone(ctx, f.SessionID, f.URL, f.Path, cloneProgress(ctx, c, id))
+		var warning string
+		var err error
+		if len(f.Files) > 0 {
+			warning, err = fc.GitCloneFiles(ctx, f.SessionID, f.URL, f.Path, f.Files, cloneProgress(ctx, c, id))
+		} else {
+			warning, err = cl.GitClone(ctx, f.SessionID, f.URL, f.Path, cloneProgress(ctx, c, id))
+		}
 		<-clones // why: the clone has ended; its result may wait on a slow client, but not with a slot (C2)
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded) && err != nil:

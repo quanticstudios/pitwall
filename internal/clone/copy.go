@@ -290,7 +290,7 @@ func copyDir(ctx context.Context, src, dst *os.Root, name, at string) error {
 }
 
 // copyFile copies name's bytes, with mode 0755 for an executable source
-// and 0644 otherwise; times and extended attributes are not kept.
+// and 0644 otherwise, less what a private source gives others; times and extended attributes are not kept.
 func copyFile(src, dst *os.Root, name string) error {
 	in, err := src.Open(name)
 	if err != nil {
@@ -309,6 +309,9 @@ func copyFile(src, dst *os.Root, name string) error {
 	mode := os.FileMode(0o644)
 	if fi.Mode()&0o100 != 0 {
 		mode = 0o755
+	}
+	if fi.Mode()&0o077 == 0 { // a file addFiles wrote
+		mode &^= 0o077
 	}
 	return errors.Join(err, out.Chmod(mode), out.Close())
 }

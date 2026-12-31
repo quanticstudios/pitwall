@@ -56,10 +56,11 @@ type conn struct {
 	refs               bool   // and "refsChanged"
 	nc                 net.Conn
 	br                 *bufio.Reader
-	lines              bool // JSON lines on the daemon's socket, not WebSocket (lines.go)
-	gitWrite           bool // hello carried the git.write token (git.go)
-	fleetAct           bool // hello carried the fleet.act token (git.go)
-	richChecks         bool // hello asked for RichChecks (git.go)
+	lines              bool     // JSON lines on the daemon's socket, not WebSocket (lines.go)
+	gitWrite           bool     // hello carried the git.write token (git.go)
+	fleetAct           bool     // hello carried the fleet.act token (git.go)
+	scopes             []string // the other scopes hello's tokens carry (scopes.go)
+	richChecks         bool     // hello asked for RichChecks (git.go)
 	readTimeout        time.Duration
 	extendedChatFrames bool // negotiated in hello before commands and subscriptions
 	wmu                sync.Mutex

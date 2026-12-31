@@ -126,7 +126,17 @@ func (s *Stage) Close() { s.root.Close() }
 // it Run answers nil, and warning says what cleanup was left for the next
 // start.
 func (s *Stage) Run(ctx context.Context, top string, ws *os.Root, rel, url string, progress func(string, int)) (warning string, err error) {
+	return s.RunFiles(ctx, top, ws, rel, url, nil, progress)
+}
+
+// RunFiles is Run with files added to the clone before it is published:
+// all of them, or no clone.
+func (s *Stage) RunFiles(ctx context.Context, top string, ws *os.Root, rel, url string, files []File, progress func(string, int)) (warning string, err error) {
 	parts, err := relParts(rel)
+	if err != nil {
+		return "", err
+	}
+	paths, err := checkFiles(files)
 	if err != nil {
 		return "", err
 	}
@@ -162,6 +172,9 @@ func (s *Stage) Run(ctx context.Context, top string, ws *os.Root, rel, url strin
 	defer held.Close()
 	call(afterStage, stagePath)
 	if err := gitstat.Clone(ctx, stage, url, "repo", progress); err != nil {
+		return "", failure(ctx, err)
+	}
+	if err := addFiles(held, files, paths); err != nil {
 		return "", failure(ctx, err)
 	}
 	to, err := parent.Open(".")

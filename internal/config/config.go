@@ -907,6 +907,9 @@ func (t Theme) Palette() vt.Palette {
 	return p
 }
 
+// HexColor reports whether s is a color the config takes.
+func HexColor(s string) bool { return hexRe.MatchString(s) }
+
 var hexRe = regexp.MustCompile(`^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$`)
 
 func rgb(c Color) uint32 {

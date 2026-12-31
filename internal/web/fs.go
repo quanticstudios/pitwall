@@ -27,7 +27,7 @@ type WorkspaceFiles interface {
 }
 
 var (
-	fsReads  = []string{"fsListDir", "fsReadFile", "fsSearchContent"}
+	fsReads  = []string{"fsListDir", "fsReadFile", "fsSearchContent", "listIgnoredFiles"}
 	fsWrites = []string{"fsWriteFile"}
 	// fsServed: the operating systems whose rows in fs.md's table pass in a
 	// gating CI job. macOS and Windows wait on theirs.
@@ -142,6 +142,12 @@ func fsRun(ctx context.Context, wf WorkspaceFiles, id, typ string, f fsRequest) 
 			return nil, "", err
 		}
 		return map[string]any{"text": text}, "", nil
+	case "listIgnoredFiles":
+		l, err := root.Ignored(ctx, f.Limit)
+		if err != nil {
+			return nil, "", err
+		}
+		return map[string]any{"ignoredFiles": l.Files, "skipped": l.Skipped, "truncated": l.Truncated}, "", nil
 	case "fsWriteFile":
 		warning, err := root.Write(ctx, f.Path, *f.Text)
 		return nil, warning, err

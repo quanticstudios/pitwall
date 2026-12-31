@@ -58,6 +58,7 @@ with mode 0600:
 | `pid` | the daemon's process id, so a client can tell a stale file |
 | `gitWriteToken` | only after `pitwall web token --grant git.write`: a second token that may also commit, push and open pull requests ([Git](#git)) |
 | `fleetActToken` | only after `pitwall web token --grant fleet.act`: a token that may also answer workers, change the queue and respawn workers ([Acting on the fleet](#fleet-act)) |
+| `scopeTokens` | an object, only after `pitwall web token --grant <scope>` for a scope other than `git.write` and `fleet.act`: the scope's name and its own 64 hex digits ([Other scopes](#scopes)) |
 
 The token stays the same across daemon restarts. `pitwall web token
 --rotate` writes a new one; the daemon checks every `hello` against the
@@ -109,6 +110,9 @@ in missing history metadata, and reads and streams still check provider
 references before sending transcript data. Include `"richChecks"` to get
 each check's detail in the session list ([prChecks](#prchecks)).
 
+`"scopeTokens": ["<64 hex>"]` adds the scopes of more tokens to the
+connection ([Other scopes](#scopes)).
+
 The server answers with `welcome`:
 
 ```json
@@ -116,7 +120,8 @@ The server answers with `welcome`:
 ```
 
 `capabilities` lists the command types and optional features this
-server accepts, and `git.write` or `fleet.act` when the connection has it. A command
+server accepts, and `git.write`, `fleet.act` and each [other scope](#scopes) the
+connection has. A command
 whose ticket has not landed (say `fork` before ENG-2691) is left out, and a
 client hides what the list lacks. `deltaVersion` is the `version` every
 delta carries (aide's `SESSION_DELTA_VERSION`).
@@ -427,6 +432,7 @@ CLI only.
 | `updateQueue` | `ChatQueue` | `turnId` if steering starts a turn |
 | `resolveApproval` | `ChatApprove` | none |
 | `resolveInput` | `ChatAnswer` | none |
+| `answerRequest`, with `agent.requests` | none: answers an [agent request](#agent-requests) | none |
 | `set` | `ChatSet` | none |
 | `fork` | `ChatFork` | `sessionId`, `workspaceId` of the new chat |
 | `rewind` | `ChatRewind` | none |
@@ -463,7 +469,7 @@ CLI only.
 | `moveWorkspace` | none: the chat restarts in `dir` | none |
 | `hostCheck` | provider PATH and sign-in check (`provider` only over WebSocket) | `problems` |
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
-| `fsListDir`, `fsReadFile`, `fsSearchContent`; with `git.write`, `fsWriteFile` (Linux only) | `internal/workfs` in the chat's trusted repo top, see [Workspace files](#workspace-files) | `entries`, `text`, `matches`, `truncated`, `truncatedBy`, `skipped`, `untrackedSearched` |
+| `fsListDir`, `fsReadFile`, `fsSearchContent`, `listIgnoredFiles`; with `git.write`, `fsWriteFile` (Linux only) | `internal/workfs` in the chat's trusted repo top, see [Workspace files](#workspace-files) | `entries`, `text`, `matches`, `truncated`, `truncatedBy`, `skipped`, `untrackedSearched`, `ignoredFiles` |
 | `gitClone`, with `git.write`, on Linux | `internal/clone`, see [gitClone](#gitclone) | `path` |
 | `readWorkerQuestion`, `answerWorker`, `queueList`, `queueStart`, `queueMove`, `queueDrop`, `respawnAs`, all with `fleet.act` | the window's crew answers, Queued rows and Respawn as, see [Acting on the fleet](#fleet-act) | `workerQuestion`, `session`, `tasks` |
 | `setInbox` | live tab inbox and idle-settle preferences | none |
@@ -818,6 +824,58 @@ client wins; a later one gets `conflict`
 ```json
 {"type": "result", "id": "9", "ok": false, "code": "conflict", "message": "toolu_01 was answered from cli"}
 ```
+
+<a id="agent-requests"></a>
+### answerRequest
+
+A managed chat's agent can ask the person for a secret, a link, a handoff
+to another agent, or feedback: it runs
+[`pitwall request`](chat.md#what-an-agent-can-ask-you-for), which waits.
+The chat's snapshot then has the card in `agentRequests`, set and unset by
+`session.patch`, and a running turn shows as `awaiting-input`:
+
+```json
+{"type": "deltas", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "deltas": [{"version": 1, "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "seq": 42, "revision": 40, "updatedAt": "2026-12-31T10:00:00.000Z", "type": "session.patch", "set": {"agentRequests": [{"id": "request-1a2b3c4d", "kind": "secret", "title": "The staging deploy key", "text": "The deploy script needs it.", "name": "DEPLOY_KEY", "delivery": "env", "command": "./deploy.sh staging", "createdAt": "2026-12-31T10:00:00.000Z"}]}}]}
+```
+
+A connection with the [`agent.requests` scope](#scopes) answers it:
+
+```json
+{"type": "answerRequest", "id": "11", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "requestId": "request-1a2b3c4d", "answer": "accept", "secret": "example-only"}
+```
+
+| `kind` | With `accept` |
+| --- | --- |
+| `secret` | `secret`, 1 byte to 64 KiB with no NUL, and nothing else |
+| `link` | `url`, `text`, or both |
+| `handoff` | `agent`, who takes over, and `text` if there is more to say. Pitwall starts nobody: the client does, with `start` or `set` |
+| `feedback` | `text`, or nothing for "fine as it is" |
+
+`decline` takes a `text` with the reason for any kind. A chat has at most
+8 cards open. A card goes when it is answered, when the agent's command
+stops, when the chat closes and when the daemon restarts. The agent cannot
+ask until the scope is granted, and `pitwall request` says how to grant it.
+
+| Code | When |
+| --- | --- |
+| `refused` | the connection lacks `agent.requests` |
+| `not-found` | someone answered first, or the agent no longer waits |
+| `invalid` | the answer does not fit the kind; the message never quotes it |
+| `provider` | the secret's file could not be written; the agent still waits |
+
+The secret goes from this frame to the connection of the one `pitwall
+request` that asked, or with `delivery` `file` into a mode 0600 file in the
+chat's [secrets folder](chat.md#secrets), deleted when that command ends.
+It is in no result, delta, snapshot, event log, log line or prompt, and
+`pitwall request` masks it in what the command prints.
+
+That protects against accidents, not against a hostile agent. The command
+runs as the user, and the agent chose it: it can encode the value and print
+it, send it away, or write it down. The card's text is the agent's own
+claim, so `command` may name a script the agent wrote a minute ago. An
+agent can also read another process's environment and the user's files,
+`web.json` with its tokens included, and so answer its own card. Show
+`command` before the person types, and give out keys that can be revoked.
 
 ### set
 
@@ -1227,6 +1285,90 @@ configuration. Older clients ignore the optional `path`, `version`,
 | `signed_in` | `"yes"`, `"no"`, or `"unknown"` for built-in CLIs. `"unknown"` means the daemon could not determine sign-in. |
 | `fix` | short install or login hint when the CLI is missing or signed out |
 
+<a id="accounts"></a>
+### Accounts
+
+One machine can hold several accounts of a provider, such as a work and a
+personal one. Each is a [`[profiles.<name>]`](config.md#account-profiles)
+entry with a sign-in folder of its own, which the provider's CLI gets as
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME`. `profile` in `start` picks one by its
+name.
+
+```json
+{"type": "listAccounts", "id": "70"}
+```
+
+```json
+{"type": "result", "id": "70", "ok": true, "data": {"accounts": [{"name": "work", "provider": "codex", "label": "Work", "color": "#60a5fa", "dir": "/home/me/.local/state/pitwall/accounts/work/codex", "signedIn": "no", "managed": true}]}}
+```
+
+`signedIn` says whether the provider's sign-in file is in the folder.
+pitwall looks for the file and does not open it, so `yes` does not say that
+the sign-in still works. It is `unknown` for Claude on macOS, which keeps
+its sign-in in the Keychain. The default account is not in the list;
+`listProviders` has its state.
+
+With the [`accounts.write` scope](#scopes) a client can add and remove
+accounts; else both answer `refused`.
+
+```json
+{"type": "addAccount", "id": "71", "name": "work", "provider": "codex", "label": "Work", "color": "#60a5fa"}
+```
+
+`provider` is `claude` or `codex`. A name is up to 64 letters, digits, `-`
+and `_`. pitwall makes an empty folder with mode 0700 under its state
+folder, writes it to `config.toml` and answers `data.account`. A name can
+have one account of each provider: add the second without `label` and
+`color`, which the first has set. An account that is there already answers
+`conflict`.
+
+The person then signs in on that machine with the provider's own command:
+
+```sh
+pitwall new --profile work -- codex login
+```
+
+pitwall does not sign in, and never reads, copies or sends what is in the
+folder. The file commands refuse these folders too. An agent in a tab of
+the new account shows its state once
+[pitwall's hooks](config.md#account-profiles) are in the folder; a chat
+does not need them.
+
+```json
+{"type": "removeAccount", "id": "72", "name": "work", "provider": "codex"}
+```
+
+`removeAccount` takes the account out of `config.toml` and leaves its
+folder with the sign-in in it. Adding the same name again brings the
+sign-in back; to end it, sign out with the provider's command or delete the
+folder. Chats and tabs that run under the account keep it. An account
+someone wrote into `config.toml` by hand has `managed` false and answers
+`refused`.
+
+### listAcpRegistry
+
+The agents of the public
+[ACP registry](https://agentclientprotocol.com), for a person to read:
+
+```json
+{"type": "listAcpRegistry", "id": "73"}
+```
+
+```json
+{"type": "result", "id": "73", "ok": true, "data": {"acpAgents": [{"id": "amp-acp", "name": "Amp", "version": "0.15.0", "description": "ACP wrapper for Amp", "license": "Apache-2.0", "repository": "https://github.com/tao12345666333/amp-acp", "installs": [{"kind": "binary"}]}], "fetchedAt": "2026-12-31T09:12:00Z"}}
+```
+
+The daemon fetches the list from `cdn.agentclientprotocol.com` when a
+client asks and keeps it for 5 minutes. It asks for nothing else there and
+sends nothing about the machine. An answer over 1 MiB, a redirect or a
+failure is the error `provider`. The names and descriptions are the
+publishers' words: show them as text and give them to no agent as
+instructions.
+
+`installs` says how a publisher offers the agent. pitwall runs none of it.
+To use an agent, install it yourself and add it under
+[`[[agents.acp]]`](acp.md); `listProviders` then has it.
+
 ### listProjects and listWorktrees
 
 A project here is a repo, as aide means it: the tabs that share a
@@ -1556,7 +1698,8 @@ do. The WebSocket serves them to a connection with the `fleet.act` scope:
 
 `pitwall web token --grant fleet.act` adds the `fleetActToken` to
 `web.json`. It also does everything the plain `token` does, but has no
-`git.write`: a client that needs both opens a connection with each token.
+`git.write`: a client that needs both sends one as `token` and the other in
+`hello`'s [`scopeTokens`](#scopes).
 `--revoke fleet.act` takes it away, `--rotate` replaces it along with the
 others, and connections already open keep what they had until they close. A
 connection with the scope finds `fleet.act` and these commands in
@@ -2455,6 +2598,37 @@ Before a write, pitwall checks three things, in this order:
   on the built-in list, so a guarded tab leaves them to the person at
   pitwall.
 
+<a id="scopes"></a>
+### Other scopes
+
+Every scope past `git.write` and [`fleet.act`](#fleet-act) is off until the
+user grants it by name, and has a token of its own in `web.json`'s
+`scopeTokens`:
+
+| Scope | Allows |
+| --- | --- |
+| `agent.requests` | [`answerRequest`](#agent-requests) |
+| `accounts.write` | [`addAccount`, `removeAccount`](#accounts) |
+| `ignored.files` | [`files`](#clone-files) in `gitClone`, on a connection that has `git.write` too |
+
+`pitwall web token --grant agent.requests` adds the token, `--revoke`
+takes it away and `--rotate` replaces every token there is. A client sends
+such a token as `hello`'s `token`, where it also does everything the plain
+one does, or adds it to any other in `hello`'s `scopeTokens`:
+
+```json
+{"type": "hello", "protocol": 1, "token": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "scopeTokens": ["1f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"], "client": {"name": "arke", "version": "1"}}
+```
+
+An entry of `scopeTokens` may be the `gitWriteToken` or the
+`fleetActToken` too. One that carries
+no scope adds nothing and ends nothing. `welcome`'s `capabilities` names
+each scope the connection got and its commands; without the scope they are
+left out and answer `refused`. A browser session, a paired phone and the
+[local socket](#local-socket) never get one. Connections already open keep
+what they had until they close. A server older than `scopeTokens` ignores
+the key, and its `capabilities` say so.
+
 ### listRefs
 
 ```json
@@ -3174,6 +3348,58 @@ one still queued. Two clones already running answer `busy`, and a clone
 over 10 minutes answers `timeout`; the deadline stops git, ssh and any
 credential helper git started. Closing the connection stops git, unless
 the clone was already moved into place.
+
+<a id="clone-files"></a>
+### Files git ignores
+
+A clone has no `.env`. A client that puts a project on another machine can
+bring such files along, the ones the person picked one by one. It reads
+them from the machine that has the project and sends them with `gitClone`
+to the one that gets it; the two daemons never talk to each other.
+
+`listIgnoredFiles` lists what there is to pick:
+
+```json
+{"type": "listIgnoredFiles", "id": "65", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a"}
+```
+
+```json
+{"type": "result", "id": "65", "ok": true, "data": {"ignoredFiles": [{"path": ".env", "size": 212}, {"path": "apps/web/.env.local", "size": 88}], "skipped": 1, "truncated": false}}
+```
+
+It gives names and sizes, never contents, from `git ls-files --ignored` in
+the chat's trusted repo top. A folder git has nothing else in, such as
+`node_modules`, is left out whole. `limit` is 200 by default, at most 1000,
+and `truncated` says there are more. `skipped` counts the names a clone
+would refuse: links, files with another hard link, agent config. `fsReadFile`
+then reads each picked file, UTF-8 text of at most 1 MiB.
+
+`files` in `gitClone` adds them to the clone:
+
+```json
+{"type": "gitClone", "id": "66", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "url": "https://github.com/quanticstudios/pitwall", "path": "deps/pitwall", "files": [{"path": ".env", "text": "PORT=3000\n"}]}
+```
+
+It needs the [`ignored.files` scope](#scopes) next to `git.write`, else
+`refused`. Send it only when `capabilities` has `cloneFiles`: a server from
+before this ignores the key and clones without the files.
+
+The machine that gets the project checks everything itself and trusts
+neither the list nor the client:
+
+- At most 100 files, 1 MiB each and 8 MiB in all; else `tooLarge`.
+- A path follows `fsWriteFile`'s rules: no `..`, no absolute path, no name
+  of git's folder, no agent config (`.claude`, `.mcp.json`, `.envrc` and the
+  others), else `invalid` or `refused`. pitwall checks every path before git
+  starts.
+- pitwall writes them into the private folder it cloned into, before the
+  clone moves into place, so nothing outside the new project can change. A
+  folder on the way that is a link in the repo answers `invalid`.
+- A file or link the repo already has at that path answers `conflict` and
+  stays as it is.
+- The files get mode 0600, and nothing runs them.
+
+Any refusal clones nothing: no project and no file is left behind.
 
 ## Sidebar state
 

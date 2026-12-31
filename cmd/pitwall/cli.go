@@ -208,6 +208,12 @@ func runCLI(args []string, in *os.File, out, errOut io.Writer) int {
 			stdin = in
 		}
 		return formCommand(args[1:], stdin, out, errOut)
+	case len(args) > 0 && args[0] == "request":
+		var stdin io.Reader
+		if in != nil {
+			stdin = in
+		}
+		return requestCommand(args[1:], stdin, out, errOut)
 	case len(args) > 0 && args[0] == "scrollback":
 		err = scrollbackCommand(args[1:], out)
 	case len(args) > 0 && args[0] == "read":

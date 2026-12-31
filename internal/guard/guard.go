@@ -127,8 +127,9 @@ func argvScript(argv []string) string {
 	return ""
 }
 
-// envCommands is the commands a tool call runs through env, without env, its
-// options and its assignments: `env -u X git push` is a git push.
+// envCommands is the commands a tool call runs through env or pitwall
+// request, without those, their options and assignments: `env -u X git push`
+// is a git push.
 func envCommands(toolInput json.RawMessage) (out []string) {
 	script, argv := toolCommand(toolInput)
 	cmds := parse(cmp.Or(script, argvScript(argv)))
@@ -137,11 +138,17 @@ func envCommands(toolInput json.RawMessage) (out []string) {
 	}
 	for _, c := range cmds {
 		name, args := c.program()
-		if name != "env" {
-			continue
+		wrapped := false
+		for ; name == "env" || name == "pitwall" && len(requestRuns(args)) > 0; name, args = c.program() {
+			wrapped = true
+			if name == "env" {
+				c.words = envRuns(args)
+			} else {
+				c.words = requestRuns(args)
+			}
 		}
-		for ; name == "env"; name, args = c.program() {
-			c.words = envRuns(args)
+		if !wrapped {
+			continue
 		}
 		out = append(out, strings.Join(c.words, " "))
 	}

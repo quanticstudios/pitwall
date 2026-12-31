@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,15 @@ const webUsage = `usage:
                                add another token to web.json that may also answer workers, start,
                                move and remove queued tasks, and respawn a worker as another
                                preset; --revoke fleet.act takes it away
+  pitwall web token --grant ignored.files
+                               add a token that, with git.write's, may add files to a repo it clones;
+                               --revoke takes it away
+  pitwall web token --grant accounts.write
+                               add a token that may add and remove named accounts;
+                               --revoke takes it away
+  pitwall web token --grant agent.requests
+                               add a token that may answer what a chat's agent asks for with
+                               pitwall request, secrets included; --revoke takes it away
 Turn the web listener on with [web] enabled = true in config.toml; see
 docs/web-protocol.md.
 `
@@ -31,7 +41,10 @@ func runWeb(args []string, stdout, stderr io.Writer) int {
 	case len(args) == 1 && args[0] == "open":
 		return webOpen(stdout, stderr)
 	case len(args) == 2 && args[0] == "token" && args[1] == "--rotate":
-	case len(args) == 3 && args[0] == "token" && (args[1] == "--grant" || args[1] == "--revoke") && args[2] == web.GitScope:
+	case len(args) == 3 && args[0] == "token" && (args[1] == "--grant" || args[1] == "--revoke") && slices.Contains(web.Scopes, args[2]):
+		if args[2] != web.GitScope {
+			return grantScope(args[2], args[1] == "--grant", stdout, stderr)
+		}
 		if _, err := web.Grant(web.Path(), args[1] == "--grant"); err != nil {
 			fmt.Fprintln(stderr, "pitwall:", err)
 			return 1
@@ -62,6 +75,19 @@ func runWeb(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "New token in %s. Web clients read it there when they connect.\n", web.Path())
+	return 0
+}
+
+func grantScope(scope string, on bool, stdout, stderr io.Writer) int {
+	if _, err := web.GrantScope(web.Path(), scope, on); err != nil {
+		fmt.Fprintln(stderr, "pitwall:", err)
+		return 1
+	}
+	if on {
+		fmt.Fprintf(stdout, "New %s token in %s under scopeTokens. A web client that sends it in hello gets the scope.\n", scope, web.Path())
+	} else {
+		fmt.Fprintf(stdout, "No %s token in %s now. Connections already open keep it until they close.\n", scope, web.Path())
+	}
 	return 0
 }
 

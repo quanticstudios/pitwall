@@ -41,6 +41,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/acp"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/skills"
 	"github.com/quanticstudios/pitwall/internal/skillshare"
@@ -116,14 +117,20 @@ type Options struct {
 	// leaves the active rules alone without reading a cache or using the network.
 	UpdateScreenPatterns func(ctx context.Context)
 	// Profiles reads account profiles for new tabs; nil has none.
-	Profiles  func() map[string]config.Profile
-	StartPane func(pane.Config) (Pane, error)
-	NewVT     vt.NewFunc
-	Derive    func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
-	SessionID func(provider model.Provider, payload []byte) string
-	RepoRoot  func(ctx context.Context, path string) (string, bool)
-	Branch    func(ctx context.Context, path string) (branch string, inRepo bool)
-	Stats     func(ctx context.Context, worktree string) (model.BranchStats, error)
+	Profiles func() map[string]config.Profile
+	// Accounts is the folder that holds the sign-in folders pitwall makes
+	// for accounts (accounts.go); "" serves no account commands.
+	Accounts string
+	// AcpRegistry reads the public list of ACP agents, when a client asks;
+	// nil does not serve it.
+	AcpRegistry func(context.Context) ([]acp.RegistryAgent, time.Time, error)
+	StartPane   func(pane.Config) (Pane, error)
+	NewVT       vt.NewFunc
+	Derive      func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
+	SessionID   func(provider model.Provider, payload []byte) string
+	RepoRoot    func(ctx context.Context, path string) (string, bool)
+	Branch      func(ctx context.Context, path string) (branch string, inRepo bool)
+	Stats       func(ctx context.Context, worktree string) (model.BranchStats, error)
 	// StatsFrom is Stats against branch onto (gitstat.StatsFrom), for a
 	// stacked worker; nil uses Stats.
 	StatsFrom func(ctx context.Context, worktree, onto string) (model.BranchStats, error)
@@ -326,6 +333,8 @@ type Daemon struct {
 	home     workfs.Guard
 	homeErr  error
 	accounts accountSet
+	// accountsMu makes addAccount and removeAccount take turns.
+	accountsMu sync.Mutex
 
 	// pressMu holds one button's keys at a time: two buttons' keys
 	// interleaved would pick what neither meant.
@@ -362,6 +371,7 @@ type Daemon struct {
 	watchers       map[*client]struct{}                                     // watch clients: StateMsg and PaneExited, no frames
 	pages          map[string]pageAsk                                       // page id: who asked for it and the window that answers, see page.go
 	useSeq         uint64                                                   // the last client.used
+	asks           []agentAsk                                               // what chats' agents ask the person, see requests.go
 	formOwner      map[string]*client                                       // form id: the connection of its pitwall form, see forms.go
 	formCallbacks  map[string]func(context.Context, proto.FormAnswer) error // daemon-owned forms, see forms.go
 	stageAdvancing map[string]bool                                          // workspace id: stage hand-off in flight, see fleet_stages.go
@@ -614,6 +624,8 @@ func Defaults() Options {
 		Trees:            filepath.Join(config.StateDir(), "worktree-records.json"),
 		AutomationChecks: AutomationChecksPath(),
 		Clones:           filepath.Join(config.StateDir(), "clones"),
+		Accounts:         filepath.Join(config.StateDir(), "accounts"),
+		AcpRegistry:      (&acp.Registry{}).List,
 		Monitor:          sectorReader(),
 		LoadSample:       loadSample,
 		loadSampler:      ls,
@@ -1011,17 +1023,18 @@ type client struct {
 	// view is the panes a GUI draws, from proto.View, nil for one below
 	// that Level, which gets every pane's frames; live is those of them it
 	// gets at the live screen, from View.Live. Both guarded by Daemon.mu.
-	view   map[string]bool
-	live   map[string]bool
-	pages  bool   // a GUI on another machine that takes OpenPage, from PageWindow; guarded by Daemon.mu
-	used   uint64 // orders the GUIs by when each was last focused or typed into; guarded by Daemon.mu
-	level  int    // the client's Hello.Level
-	diffs  bool   // the GUI takes FrameRows
-	moves  bool   // the GUI takes FocusDir
-	wake   chan struct{}
-	mu     sync.Mutex
-	state  bool
-	frames map[string]proto.Frame
+	view    map[string]bool
+	live    map[string]bool
+	pages   bool     // a GUI on another machine that takes OpenPage, from PageWindow; guarded by Daemon.mu
+	secrets []string // files given to it by AnswerRequest, which go with it; guarded by Daemon.mu
+	used    uint64   // orders the GUIs by when each was last focused or typed into; guarded by Daemon.mu
+	level   int      // the client's Hello.Level
+	diffs   bool     // the GUI takes FrameRows
+	moves   bool     // the GUI takes FocusDir
+	wake    chan struct{}
+	mu      sync.Mutex
+	state   bool
+	frames  map[string]proto.Frame
 	// sample is the newest MonitorSample not yet sent: a slow window
 	// gets the latest reading, never a backlog.
 	sample *proto.MonitorSample
@@ -1188,6 +1201,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 
 	c := &client{conn: conn, nc: nc, level: hello.Level, wake: make(chan struct{}, 1), frames: map[string]proto.Frame{}}
 	defer d.dropForms(c)
+	defer d.dropAsks(c)
 	defer d.dropPages(c)
 	cid := newID()[:6]
 	// errs keeps an input flood into a pane that stopped reading from
@@ -1545,6 +1559,12 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if f, ok := m.(proto.OpenForm); ok {
 			if err := d.openForm(c, f); err != nil {
+				c.queue(proto.Error{Message: err.Error()})
+			}
+			continue
+		}
+		if r, ok := m.(proto.OpenRequest); ok {
+			if err := d.openRequest(c, r); err != nil {
 				c.queue(proto.Error{Message: err.Error()})
 			}
 			continue

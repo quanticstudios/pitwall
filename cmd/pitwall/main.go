@@ -176,6 +176,14 @@ const usage = `usage:
                              an error (see docs/usage.md, Forms)
   pitwall form --id id --update [file] | --close
                              change an open form, or close it
+  pitwall request secret NAME --title "<what>" [--file] -- command [args]
+                             ask the person at this chat's web client for a
+                             secret and run command with it in NAME (--file:
+                             NAME is the path of a private file with it); the
+                             value is never printed
+  pitwall request link|handoff|feedback --title "<what>" [--text <t>] [--url <u>]
+                             ask them for a link, to hand the work to another
+                             agent, or for feedback; prints the answer as JSON
   pitwall attach [name]      show a tab in a window
   pitwall detach [name]      hide a tab, keeping its processes running
   pitwall kill [-f] <name>   close a tab and its processes
@@ -321,7 +329,7 @@ func main() {
 		err = runCompletion(os.Args[2:], os.Stdout)
 	case "tmux-shim":
 		os.Exit(runTmuxShim(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "council", "attach", "detach", "kill", "rename", "tab", "session", "automations", "queue", "status", "away", "chat", "agent", "form":
+	case "ls", "adopt", "new", "fork", "wait", "split", "popup", "prompt", "send", "send-key", "events", "api", "read", "scrollback", "review", "council", "attach", "detach", "kill", "rename", "tab", "session", "automations", "queue", "status", "away", "chat", "agent", "form", "request":
 		os.Exit(runCLI(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	default:
 		fmt.Fprint(os.Stderr, usage)

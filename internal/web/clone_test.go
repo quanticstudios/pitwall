@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/quanticstudios/pitwall/internal/clone"
 )
 
 // fakeCloner is fakeGit that clones: each GitClone sends one progress
@@ -154,6 +156,71 @@ func slotsFree(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d clone slots still held", len(clones))
 		}
+	}
+}
+
+type fakeFileCloner struct {
+	*fakeCloner
+	got chan []clone.File
+}
+
+func (f *fakeFileCloner) GitCloneFiles(_ context.Context, _, _, _ string, files []clone.File, _ func(string, int)) (string, error) {
+	f.got <- files
+	return "", nil
+}
+
+// TestGitCloneFilesScope: files need git.write and ignored.files on one
+// connection, which alone sees cloneFiles; a refused clone never starts,
+// and an error about a file does not repeat its text.
+func TestGitCloneFilesScope(t *testing.T) {
+	if !cloneOS {
+		t.Skip("gitClone is not served here")
+	}
+	g, s, hs := gitServer(t)
+	s.GitWrite = fixed(gitToken)
+	s.Scopes = func() (map[string]string, error) { return map[string]string{FilesScope: scopeToken}, nil }
+	f := &fakeFileCloner{fakeCloner: &fakeCloner{fakeGit: g, release: make(chan struct{})}, got: make(chan []clone.File, 1)}
+	s.Chats = f
+	frame := func(files any) map[string]any {
+		return map[string]any{"type": "gitClone", "id": "1", "sessionId": "chat-1", "url": "https://example.com/o/r", "path": "r", "files": files}
+	}
+	files := []map[string]any{{"path": ".env", "text": "A=1"}}
+	for _, c := range []struct {
+		name, token string
+		scopes      []string
+		ok          bool
+	}{
+		{"plain", goodToken, nil, false},
+		{"git.write alone", gitToken, nil, false},
+		{"ignored.files alone", scopeToken, nil, false},
+		{"both", gitToken, []string{scopeToken}, true},
+	} {
+		var v viewer
+		ws, _ := dial(t, hs, "", "")
+		h := hi(c.token, Protocol)
+		if c.scopes != nil {
+			h["scopeTokens"] = c.scopes
+		}
+		ws.send(t, h)
+		if got := slices.Contains(ws.json(t)["capabilities"].([]any), any("cloneFiles")); got != c.ok {
+			t.Errorf("%s: cloneFiles offered %v", c.name, got)
+		}
+		ws.send(t, frame(files))
+		if m := expectResult(t, &v, ws, "1", c.ok); !c.ok && m["code"] != "refused" {
+			t.Errorf("%s: %v", c.name, m)
+		}
+		if !c.ok && len(f.got) != 0 {
+			t.Fatalf("%s: the clone started", c.name)
+		}
+		if c.ok {
+			ws.send(t, frame("SECRET=1"))
+			if m := expectResult(t, &v, ws, "1", false); m["code"] != "invalid" || strings.Contains(m["message"].(string), "SECRET") {
+				t.Errorf("files that is no list: %v", m)
+			}
+		}
+	}
+	if got := <-f.got; len(got) != 1 || got[0] != (clone.File{Path: ".env", Text: "A=1"}) {
+		t.Errorf("the cloner got %+v", got)
 	}
 }
 

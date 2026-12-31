@@ -109,6 +109,8 @@ func (c command) leak(depth int) string {
 				return strings.HasPrefix(a, "-S") || strings.HasPrefix(a, "--split-string")
 			})
 		}
+	case "pitwall":
+		denied = command{words: requestRuns(args), stdin: c.stdin}.leak(depth+1) != ""
 	case "eval":
 		return leak(parse(strings.Join(args, " ")), depth+1)
 	case "sh", "bash", "zsh", "dash", "ksh":
@@ -165,6 +167,16 @@ func envRuns(args []string) []string {
 		args = args[1:]
 	}
 	return args
+}
+
+// requestRuns is the command that pitwall with args gives a secret to
+// (pitwall request secret NAME ... -- command), empty for none.
+func requestRuns(args []string) []string {
+	i := slices.Index(args, "--")
+	if i < 0 || args[0] != "request" {
+		return nil
+	}
+	return args[i+1:]
 }
 
 func asksHelp(args []string) bool {

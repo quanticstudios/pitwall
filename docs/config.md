@@ -579,6 +579,10 @@ CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude
 CODEX_HOME="$HOME/.codex-work" codex
 ```
 
+A web client with the `accounts.write` grant can add and remove accounts
+too, in folders pitwall makes ([Accounts](web-protocol.md#accounts)). The
+sign-in stays yours to do.
+
 Install pitwall's hooks in those directories. This explicit command also
 sets up Claude Code's status line to report that account's limits:
 

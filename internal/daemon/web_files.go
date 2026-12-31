@@ -198,6 +198,7 @@ func (d *Daemon) accountPaths() []string {
 	if cfg, err := os.UserConfigDir(); err == nil {
 		out = append(out, filepath.Join(cfg, "pitwall")) // web.json's tokens live here
 	}
+	out = append(out, d.o.Accounts) // a removed account's folder is still a sign-in
 	if d.o.Profiles != nil {
 		for _, p := range d.o.Profiles() {
 			out = append(out, expandHome(p.ClaudeConfigDir), expandHome(p.CodexHome))
