@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"gioui.org/font"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -16,6 +17,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
 )
@@ -29,6 +31,7 @@ type tabMenu struct {
 	more, scrim, latest, crew, screen, green, clear, restart, close widget.Clickable
 	open, armed                                                     bool
 	gone                                                            bool // the tab closed from here: the chat leaves
+	pop                                                             anim.Spring
 }
 
 // tabActions reports which of the menu's actions env's tab takes.
@@ -90,17 +93,13 @@ func (m *tabMenu) toggle(gtx C) {
 	}
 }
 
-// tabMenuLayout handles the menu's taps and draws it, open, under the
-// header at the right.
-func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
+// tabMenuTaps handles the open menu's taps.
+func (c *chatView) tabMenuTaps(gtx C, env chatEnv) {
 	m := &c.menu
 	hasCrew := c.hasCrew(env)
 	restart, closes := tabActions(env)
 	screen := screenAction(env)
 	green := mergeGreen(env)
-	if !m.open {
-		return
-	}
 	if !c.hasMenu(env) || m.scrim.Clicked(gtx) {
 		m.open, m.armed = false, false
 		return
@@ -121,7 +120,6 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 		c.scr.show()
 		return
 	}
-	t := env.Tab
 	toggles := green != nil && (green.On || green.CanOn)
 	alert := green != nil && !green.On && green.Why != ""
 	if toggles && m.green.Clicked(gtx) && env.Do != nil {
@@ -144,8 +142,8 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 			m.armed = true
 		} else {
 			m.open, m.armed = false, false
-			pane := c.pane
-			env.Do(func(ctx context.Context, api chatAPI) error { return api.CloseTab(ctx, t.ID) }, func(err error) {
+			pane, id := c.pane, env.Tab.ID
+			env.Do(func(ctx context.Context, api chatAPI) error { return api.CloseTab(ctx, id) }, func(err error) {
 				if c.pane != pane {
 					return
 				}
@@ -155,13 +153,33 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 				}
 				c.menu.gone = true
 			})
-			return
 		}
 	}
-	m.scrim.Layout(gtx, func(gtx C) D {
-		paint.FillShape(gtx.Ops, th.Scrim, clip.Rect{Max: gtx.Constraints.Max}.Op())
-		return D{Size: gtx.Constraints.Max}
-	})
+}
+
+// tabMenuLayout handles the menu's taps and draws it under the header at the
+// right, open or on its way in or out.
+func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
+	m := &c.menu
+	if m.open {
+		c.tabMenuTaps(gtx, env)
+	}
+	x := menuPop(gtx, &m.pop, m.open)
+	if !m.open {
+		if x == 0 {
+			return
+		}
+		gtx = gtx.Disabled()
+		defer pointer.PassOp{}.Push(gtx.Ops).Pop()
+	}
+	hasCrew := c.hasCrew(env)
+	restart, closes := tabActions(env)
+	screen := screenAction(env)
+	green := mergeGreen(env)
+	latest := c.list.Position.BeforeEnd
+	toggles := green != nil && (green.On || green.CanOn)
+	alert := green != nil && !green.On && green.Why != ""
+	drawScrim(gtx, th, &m.scrim, x)
 	var rows []layout.FlexChild
 	if hasCrew {
 		count, needs, _ := crewStatus(c.crewItems)
@@ -228,6 +246,7 @@ func (c *chatView) tabMenuLayout(gtx C, th *theme.Theme, env chatEnv) {
 	anchor := image.Rect(0, 0, gtx.Constraints.Max.X-gtx.Dp(8), gtx.Dp(64))
 	at := kit.Place(anchor, d.Size, image.Rectangle{Max: gtx.Constraints.Max}, kit.BelowEnd, gtx.Dp(2), gtx.Dp(10))
 	defer op.Offset(at).Push(gtx.Ops).Pop()
+	defer popIn(gtx, x, d.Size)()
 	kit.Surface(gtx, image.Rectangle{Max: d.Size}, gtx.Dp(theme.RadiusCard), kit.Floating, th.BorderStrong, th.SurfaceElevated)
 	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
 	// why: a tap on the panel between rows must not reach the scrim under it.

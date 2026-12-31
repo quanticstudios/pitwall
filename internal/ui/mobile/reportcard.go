@@ -25,6 +25,7 @@ var reportSeqs = map[string]int64{}
 type reportState struct {
 	click map[string]*widget.Clickable
 	open  map[string]bool
+	folds map[string]*fold
 	under map[int64][]model.Report
 }
 
@@ -144,12 +145,12 @@ func (c *chatView) reportGroup(gtx C, th *theme.Theme, ce chatEnv, rs []model.Re
 func (c *chatView) reportClick(gtx C, ce chatEnv, r model.Report) *widget.Clickable {
 	key := r.Key()
 	if c.reps.click == nil {
-		c.reps.click, c.reps.open = map[string]*widget.Clickable{}, map[string]bool{}
+		c.reps.click, c.reps.open, c.reps.folds = map[string]*widget.Clickable{}, map[string]bool{}, map[string]*fold{}
 	}
 	b := c.reps.click[key]
 	if b == nil {
 		b = new(widget.Clickable)
-		c.reps.click[key] = b
+		c.reps.click[key], c.reps.folds[key] = b, new(fold)
 	}
 	for b.Clicked(gtx) {
 		if ce.OpenTab == nil || !ce.OpenTab(r.Tab) {
@@ -196,10 +197,16 @@ func (c *chatView) reportText(gtx C, th *theme.Theme, r model.Report, status boo
 			)
 		}),
 	}
-	if c.reps.open[r.Key()] && r.Body != "" {
-		kids = append(kids, layout.Rigid(gap(8)), layout.Rigid(func(gtx C) D {
-			return label(gtx, th, th.UIFont, 14.5, th.Fg, 30, r.Body)
-		}))
+	if f := c.reps.folds[r.Key()]; f != nil && r.Body != "" {
+		if x := c.foldAt(gtx, f, c.reps.open[r.Key()]); x > 0 {
+			kids = append(kids, layout.Rigid(func(gtx C) D {
+				return f.part(gtx, x, func(gtx C) D {
+					return layout.Inset{Top: 8}.Layout(gtx, func(gtx C) D {
+						return label(gtx, th, th.UIFont, 14.5, th.Fg, 30, r.Body)
+					})
+				})
+			}))
+		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }

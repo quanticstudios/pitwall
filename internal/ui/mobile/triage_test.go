@@ -123,7 +123,7 @@ func TestTriageSwipeLater(t *testing.T) {
 		t.Fatalf("a swipe left did not defer arke: later %v", a.updates.settings.Later)
 	}
 	a.updates.settings.Later = nil
-	a.triage.cards = nil // the card that flew out
+	a.triage.cards, a.triage.shown = nil, false // the card that flew out
 	frame()
 	drag(r, frame, f32.Pt(100, 240), 200)
 	if a.chat == nil || a.chat.pane != "p-arke" {

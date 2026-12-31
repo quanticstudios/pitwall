@@ -40,6 +40,8 @@ type triageView struct {
 	searchBox, searchClear, filter, toggleSearch widget.Clickable
 	clearFilter                                  widget.Clickable
 	searching                                    bool
+	searchFold                                   fold
+	shown                                        bool // the feed has drawn once
 	onlyWaiting                                  bool
 	order                                        string    // the requests shown, to see them move
 	steady                                       time.Time // the cards' buttons take taps from then on
@@ -78,6 +80,7 @@ type triageCard struct {
 	foldAt    time.Time   // when the fold starts
 	waitUntil time.Time   // after the call, how long the agent may take to move on
 	okay      anim.Spring // Allow's green, 0 to 1
+	asks      bool        // it was a Needs you card last frame
 	gone      anim.Spring // how much of the card has folded away, 0 to 1
 }
 
@@ -199,14 +202,23 @@ func (a *App) group(machine string, t remote.Tab) int {
 	return group
 }
 
+// inFeed reports whether the feed lists t: an agent, or a tab that asks.
+func inFeed(t *remote.Tab) bool {
+	return model.IsAgent(model.Provider(t.Agent)) && t.Agent != string(model.ProviderTerminal) || len(phone.TabItems(*t)) > 0
+}
+
 func (a *App) triageItems() []triageItem {
-	var out []triageItem
 	if a.fleet == nil {
 		return nil
 	}
+	n := 0
+	for _, m := range a.fleet.Machines {
+		n += len(a.fleet.TabsOf(m.ID))
+	}
+	out := make([]triageItem, 0, n)
 	for _, m := range a.fleet.Machines {
 		for _, t := range a.fleet.TabsOf(m.ID) {
-			if (!model.IsAgent(model.Provider(t.Agent)) || t.Agent == string(model.ProviderTerminal)) && len(phone.TabItems(t)) == 0 {
+			if !inFeed(&t) {
 				continue
 			}
 			out = append(out, triageItem{Machine: m, Tab: t, Group: a.group(m.ID, t)})
@@ -233,13 +245,11 @@ func sortTriage(items []triageItem) {
 // whose agent has not moved on yet.
 func (a *App) feedItems(gtx C) (out []triageItem, hidden int) {
 	v, now := &a.triage, gtx.Now
-	for _, it := range a.triageItems() {
+	items := a.triageItems()
+	out = items[:0]
+	for _, it := range items {
 		key := it.key()
-		c := v.cards[key]
-		if c == nil {
-			out = append(out, it)
-			continue
-		}
+		c := v.card(key)
 		if c.leaving && c.answered && !c.sent {
 			c.comeBack(now)
 		}
@@ -254,7 +264,8 @@ func (a *App) feedItems(gtx C) (out []triageItem, hidden int) {
 			case c.gone.To() == 0 || moving:
 				it = c.item
 			case !c.answered || it.Group != needsYou || requestKey(it.Tab) != c.request:
-				delete(v.cards, key) // why: the tab's row must not inherit the card's fold
+				c = new(triageCard) // why: the tab's row must not inherit the card's fold
+				v.cards[key] = c
 			case c.calling || a.dock.busy[requestRow(it).key()]:
 				hidden++
 				continue
@@ -279,8 +290,16 @@ func (a *App) feedItems(gtx C) (out []triageItem, hidden int) {
 				it.Group = needsYou
 			}
 		}
+		if asks := it.Group == needsYou; asks != c.asks {
+			c.asks = asks
+			if asks && v.shown && !c.leaving {
+				c.gone.Rest(1) // a new card opens its place
+				c.gone.Go(now, 0, anim.Move)
+			}
+		}
 		out = append(out, it)
 	}
+	v.shown = true
 	sortTriage(out)
 	return out, hidden
 }
@@ -616,9 +635,11 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 	items = slices.DeleteFunc(items, func(it triageItem) bool { return !v.matches(it) })
 
 	var rows []layout.Widget
-	if v.searching {
+	if _, moving := v.searchFold.at(gtx, v.searching); v.searching || moving {
 		rows = append(rows, func(gtx C) D {
-			return shellSearchBar(gtx, th, &v.search, &v.searchBox, &v.searchClear, "Tab, branch, repo or machine")
+			return v.searchFold.show(gtx, v.searching, func(gtx C) D {
+				return shellSearchBar(gtx, th, &v.search, &v.searchBox, &v.searchClear, "Tab, branch, repo or machine")
+			})
 		})
 	}
 	if v.onlyWaiting {
@@ -688,24 +709,25 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		{done, "Done", th.Green, false},
 	}
 	for _, g := range groupOrder {
-		var groupItems []triageItem
-		waiting, shown := 0, float32(0)
-		for _, it := range items {
-			if it.Group == g.id {
-				groupItems = append(groupItems, it)
-				k := float32(1)
-				if c := v.cards[it.key()]; c != nil {
-					k -= c.gone.Get(gtx)
-					if c.leaving {
-						waiting--
-					}
-				}
-				waiting++
-				shown = max(shown, k)
-			}
-		}
-		if len(groupItems) == 0 {
+		at := slices.IndexFunc(items, func(it triageItem) bool { return it.Group == g.id })
+		if at < 0 {
 			continue
+		}
+		groupItems := items[at:] // feedItems sorted them by group
+		if n := slices.IndexFunc(groupItems, func(it triageItem) bool { return it.Group != g.id }); n >= 0 {
+			groupItems = groupItems[:n]
+		}
+		waiting, shown := 0, float32(0)
+		for i := range groupItems {
+			k := float32(1)
+			if c := v.cards[groupItems[i].key()]; c != nil {
+				k -= c.gone.Get(gtx)
+				if c.leaving {
+					waiting--
+				}
+			}
+			waiting++
+			shown = max(shown, k)
 		}
 		right := ""
 		if g.count {
@@ -715,16 +737,17 @@ func (a *App) triageBody(gtx C, showPrompt bool, headPad int) (D, int) {
 		rows = append(rows, func(gtx C) D {
 			return foldRow(gtx, shown, func(gtx C) D { return feedSection(gtx, th, g.title, right, g.col) })
 		})
-		for _, item := range groupItems {
+		for i := range groupItems {
+			item := &groupItems[i] // why: a copy each for every frame is garbage enough to stutter
 			if item.Group != needsYou {
-				rows = append(rows, func(gtx C) D { return a.triageRow(gtx, item) })
+				rows = append(rows, func(gtx C) D { return a.triageRow(gtx, *item) })
 				continue
 			}
 			c := v.card(item.key())
 			rows = append(rows, func(gtx C) D {
 				return foldRow(gtx, 1-c.gone.Get(gtx), func(gtx C) D {
 					return layout.Inset{Left: 12, Right: 12, Bottom: 8}.Layout(gtx, func(gtx C) D {
-						return a.triageCard(gtx, item)
+						return a.triageCard(gtx, *item)
 					})
 				})
 			})
@@ -762,7 +785,7 @@ func foldRow(gtx C, k float32, w layout.Widget) D {
 	m := op.Record(gtx.Ops)
 	d := w(gtx)
 	call := m.Stop()
-	d.Size.Y, d.Baseline = int(float32(d.Size.Y)*max(k, 0)), 0
+	d.Size.Y, d.Baseline = max(int(float32(d.Size.Y)*max(k, 0)), 1), 0 // why: as in fold.part
 	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
 	defer paint.PushOpacity(gtx.Ops, min(max(1.4*k-0.4, 0), 1)).Pop()
 	call.Add(gtx.Ops)
@@ -799,7 +822,7 @@ func cardAsk(r dockRow) (state, text string, mono bool) {
 	return "Asks", strings.TrimPrefix(line, "Asks you something"), false
 }
 
-// agentIcon is the repo's icon in the agent's state ring, with the agent's
+// agentIcon is the repo's icon, in a ring if the agent waits on you, with the agent's
 // mark on a disc of base, the color behind it. No repo leaves the mark alone.
 func (a *App) agentIcon(gtx C, it triageItem, base color.NRGBA) D {
 	th, prov := a.th, model.Provider(it.Tab.Agent)
@@ -809,7 +832,7 @@ func (a *App) agentIcon(gtx C, it triageItem, base color.NRGBA) D {
 		defer op.Offset(image.Pt(x+(disc-size)/2, y+(disc-size)/2)).Push(gtx.Ops).Pop()
 		sidebar.AgentMark(gtx, prov, size, th.Fg)
 	}
-	return stateRing(gtx, th, it.Tab, l != nil && l.online, a.spinFrom, func(gtx C) D {
+	return stateRing(gtx, th, it.Tab, l != nil && l.online, func(gtx C) D {
 		s := gtx.Dp(28)
 		if d := a.drawAgentRepoIcon(gtx, it.Machine.ID, it.Tab, s); d.Size.X == 0 {
 			mark(gtx, 0, 0, gtx.Dp(16), s, th.SurfaceElevated)
@@ -908,7 +931,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	c := v.card(it.key())
 	key := requestKey(t)
 	if c.request != "" && c.request != key {
-		c = new(triageCard)
+		c = &triageCard{asks: true} // it changes in place
 		v.cards[it.key()] = c
 	}
 	c.request = key
@@ -1121,7 +1144,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 }
 
 // triageRow draws an agent that does not wait on you as a flat row: its icon
-// in its state ring, the name over a line, and its age. A stopped agent's
+// ringed if it stopped, the name over a line, and its age. A stopped agent's
 // row ends in Reply, which opens its chat.
 func (a *App) triageRow(gtx C, it triageItem) D {
 	th, t := a.th, it.Tab

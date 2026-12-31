@@ -256,7 +256,7 @@ func ringCheck(gtx C, th *theme.Theme, x float32) D {
 		a := float32(0)
 		if !anim.Reduced() {
 			a = float32(gtx.Now.UnixMilli()%1000) / 1000 * 2 * math.Pi
-			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second / 30)})
+			smooth(gtx)
 		}
 		o := paint.PushOpacity(gtx.Ops, ring)
 		t := op.Affine(f32.AffineId().Rotate(mid, a)).Push(gtx.Ops)

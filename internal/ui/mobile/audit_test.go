@@ -54,7 +54,8 @@ func TestMobileLayoutNoInsets(t *testing.T) {
 	}
 }
 
-// TestMobileSpinnerThrottleAndReduceMotion verifies spinner throttles to 30fps
+// TestMobileSpinnerThrottleAndReduceMotion verifies spinner makes every frame
+// of a 60Hz screen, skips every other one of a 120Hz screen,
 // and stops animating when reduce_motion is on.
 func TestMobileSpinnerThrottleAndReduceMotion(t *testing.T) {
 	prev := anim.Reduced()
@@ -72,8 +73,8 @@ func TestMobileSpinnerThrottleAndReduceMotion(t *testing.T) {
 	if !ok {
 		t.Fatal("spinner scheduled no wakeup")
 	}
-	if d := wake.Sub(now); d < 25*time.Millisecond || d > 45*time.Millisecond {
-		t.Fatalf("spinner wakeup delta = %v, want ~33ms (30fps)", d)
+	if d := wake.Sub(now); d <= time.Second/120 || d >= time.Second/60 {
+		t.Fatalf("spinner wakeup delta = %v, want between 1/120s and 1/60s", d)
 	}
 
 	anim.SetReduced(true)

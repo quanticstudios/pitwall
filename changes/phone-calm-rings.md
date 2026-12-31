@@ -1,0 +1,4 @@
+- On the phone, only agents that need you or have stopped have a ring around their icon, and it is thinner. A working agent has a small pulsing dot next to Working instead of a spinning ring, as in the desktop sidebar.
+- The phone's button that shows a tab's workers sits at the right edge of the row and takes taps across the row's whole height.
+- On the phone, workers, groups, Crew lanes and reports slide open and shut, and their arrows turn. Menus, the search box, the offline line, new request cards and a tab's Allow and Deny ease in, and Machines slides in like a chat.
+- The phone's spinners and pulsing dots move at 60 frames a second instead of 30, and a frame of a long list takes a third less time to prepare.

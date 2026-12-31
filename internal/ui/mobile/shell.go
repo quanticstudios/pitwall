@@ -276,12 +276,12 @@ func shellBadge(gtx C, th *theme.Theme, n int) D {
 
 // statePill draws a 22dp rounded pill for tab states and inline actions.
 func statePill(gtx C, th *theme.Theme, bg, fg color.NRGBA, text string) D {
-	return statePillContent(gtx, th, bg, fg, text, "")
+	return statePillContent(gtx, th, bg, fg, text, nil)
 }
 
-func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text, icon string) D {
+func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text string, icon layout.Widget) D {
 	px := gtx.Dp(9)
-	if icon != "" {
+	if icon != nil {
 		px = gtx.Dp(7)
 	}
 	maxWidth := gtx.Constraints.Max.X
@@ -290,12 +290,12 @@ func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text, icon str
 	m := op.Record(gtx.Ops)
 	drawText := func(gtx C) D { return label(gtx, th, weight(th.UIFont, font.Medium), 12, fg, 1, text) }
 	var d D
-	if icon == "" {
+	if icon == nil {
 		d = drawText(gtx)
 	} else {
 		gtx.Constraints.Min = image.Point{}
 		d = midFlex(gtx,
-			layout.Rigid(func(gtx C) D { return sidebar.Icon(gtx, icon, gtx.Dp(14), fg) }),
+			layout.Rigid(icon),
 			layout.Rigid(layout.Spacer{Width: 3}.Layout),
 			layout.Rigid(drawText),
 		)
@@ -310,18 +310,6 @@ func statePillContent(gtx C, th *theme.Theme, bg, fg color.NRGBA, text, icon str
 	return D{Size: size}
 }
 
-func clickableIconPill(gtx C, th *theme.Theme, c *widget.Clickable, bg, fg color.NRGBA, text, icon, description string) D {
-	return c.Layout(gtx, func(gtx C) D {
-		semantic.LabelOp(description).Add(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
-		fill := bg
-		if c.Pressed() {
-			fill = theme.Mix(fill, fg, 0.16)
-		}
-		return statePillContent(gtx, th, fill, fg, text, icon)
-	})
-}
-
 // minTap is the least a control takes to tap, in real dp.
 const minTap unit.Dp = 44
 
@@ -330,12 +318,17 @@ const minTap unit.Dp = 44
 // past the size it returns, draw's own. Callers keep 2*padX between such
 // controls, so their tap areas never overlap.
 func padTap(gtx C, c *widget.Clickable, padX unit.Dp, draw func(gtx C, pressed bool) D) D {
+	return padTapH(gtx, c, padX, minTap, draw)
+}
+
+// padTapH is padTap with a tap area h high.
+func padTapH(gtx C, c *widget.Clickable, padX, h unit.Dp, draw func(gtx C, pressed bool) D) D {
 	gtx.Constraints.Min = image.Point{}
 	m := op.Record(gtx.Ops)
 	d := draw(gtx, false)
 	m.Stop()
 	px := max(gtx.Dp(padX), (gtx.Dp(minTap)-d.Size.X+1)/2)
-	py := max(0, (gtx.Dp(minTap)-d.Size.Y+1)/2)
+	py := max(0, (gtx.Dp(h)-d.Size.Y+1)/2)
 	defer op.Offset(image.Pt(-px, -py)).Push(gtx.Ops).Pop()
 	c.Layout(gtx, func(gtx C) D {
 		pointer.CursorPointer.Add(gtx.Ops)
