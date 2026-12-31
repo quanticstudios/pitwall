@@ -23,6 +23,9 @@ type WorkerEvent struct {
 	At    time.Time
 }
 
+// Finished reports whether a worker that closed in e was done with its work.
+func (e WorkerEvent) Finished() bool { return e.State == LaneDone || e.State == LaneMerged }
+
 // WorkerLaneState derives w's current Crew lane phase from st: questions and
 // approvals first, then errors, blocked turns, pending CI on an open PR,
 // active work, merged or failing or open PRs, non-zero pane exits, and

@@ -85,6 +85,10 @@ func (d *drawer) crewTriage() []layout.Widget {
 			out = append(out, d.triageLandedFold(gr.Items))
 			if d.p.crewLandedOpen {
 				for _, it := range gr.Items {
+					if it.Worker != nil && it.Worker.TabClosed {
+						out = append(out, d.triageQueuedRow(it)) // nothing to open
+						continue
+					}
 					listIdx := 1 + len(out)
 					out = append(out, d.triageLandedItem(it, listIdx, now))
 				}
@@ -314,6 +318,8 @@ func (d *drawer) triageFlightRow(it crewItem, lu *laneUI, listIdx int, now time.
 	}
 }
 
+// triageQueuedRow is a row with no tab to open: a queued task, or a worker
+// that finished and whose tab closed.
 func (d *drawer) triageQueuedRow(it crewItem) layout.Widget {
 	w := it.Worker
 	face, roleModel := d.workerRoleModel(w)
@@ -470,7 +476,7 @@ func (d *drawer) crewList() []layout.Widget {
 	now := d.in.Now
 	var out []layout.Widget
 	for _, it := range d.crewItems {
-		if it.Worker != nil && it.Worker.QueuedTask {
+		if it.Worker != nil && (it.Worker.QueuedTask || it.Worker.TabClosed) {
 			continue
 		}
 		listIdx := 1 + len(out)

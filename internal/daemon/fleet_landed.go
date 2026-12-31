@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"maps"
@@ -15,7 +16,8 @@ const landTimeout = 5 * time.Second
 
 // landFleetTasks marks queued fleet tasks whose ticket has a newer commit on
 // the default branch as landed: an orchestrator can do planned work itself or
-// in its own subagents, and no tab ever takes the task off the queue then.
+// in its own subagents, and no tab ever takes the task off the queue then. The
+// same goes for a task whose tab closed before its pull request merged.
 func (d *Daemon) landFleetTasks(ctx context.Context) {
 	if d.o.LandedTickets == nil {
 		return
@@ -25,8 +27,8 @@ func (d *Daemon) landFleetTasks(ctx context.Context) {
 	for owner, p := range d.st.Fleet {
 		var oldest time.Time
 		for _, t := range p.Tasks {
-			if t.Queued() && t.Ticket != "" && (oldest.IsZero() || t.QueuedAt.Before(oldest)) {
-				oldest = t.QueuedAt
+			if from := d.landsAfter(t); !from.IsZero() && (oldest.IsZero() || from.Before(oldest)) {
+				oldest = from
 			}
 		}
 		if oldest.IsZero() {
@@ -65,7 +67,7 @@ func (d *Daemon) landFleetTasks(ctx context.Context) {
 		for i := range p.Tasks {
 			t := &p.Tasks[i]
 			for _, r := range repos {
-				if at := landed[r][t.Ticket]; t.Queued() && t.Ticket != "" && at.After(t.QueuedAt) {
+				if from, at := d.landsAfter(*t), landed[r][t.Ticket]; !from.IsZero() && at.After(from) {
 					t.Landed, changed = at, true
 				}
 			}
@@ -76,6 +78,27 @@ func (d *Daemon) landFleetTasks(ctx context.Context) {
 		d.st.Fleet = fleet
 		d.changed()
 	}
+}
+
+// landsAfter is when t's work began, for a task only git can tell is finished:
+// it has a ticket, and no tab or one that closed too early. Zero for any
+// other. Callers hold d.mu.
+func (d *Daemon) landsAfter(t model.FleetTask) time.Time {
+	if t.Ticket == "" || !t.Landed.IsZero() {
+		return time.Time{}
+	}
+	if t.Workspace == "" {
+		return t.QueuedAt
+	}
+	i := slices.IndexFunc(d.st.Closed, func(c model.ClosedTab) bool { return c.Tab.ID == t.Workspace })
+	if i < 0 || d.workspace(t.Workspace) != nil {
+		return time.Time{}
+	}
+	c := d.st.Closed[i]
+	if c.End.State == "" || c.End.Finished() {
+		return time.Time{}
+	}
+	return cmp.Or(t.QueuedAt, c.Tab.Lane.Start, c.End.At)
 }
 
 // fleetRepos are the repositories owner's plan is about: its tab's, and

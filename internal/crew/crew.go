@@ -94,6 +94,8 @@ type Worker struct {
 	Stage        fleet.Stage    // Claimed..Merged, or StageQueued for a planned task
 	QueuedTask   bool           // planned fleet task with no tab yet
 	WaitsFor     string         // ticket or task a queued task waits on
+	TabClosed    bool           // its tab closed, so there is nothing to open or message
+	Ended        string         // how a queued task's tab ended before it closed: "blocked"
 	Timebox      time.Duration  // lane timebox, 0 when unset
 	Elapsed      time.Duration  // elapsed work time (frozen once done/merged)
 	StateSince   time.Time      // when the worker entered its current state

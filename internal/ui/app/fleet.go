@@ -676,7 +676,7 @@ func (u *ui) fleetFrame(st *model.State, now time.Time) (fleet.Frame, map[string
 		r.Ahead = fs.Stats[w.ID].Ahead
 		f.Rows[id] = r
 		f.Paths[id] = fs.LivePath(*w)
-		own := u.crewWorkers(&fs, *w)
+		own := slices.DeleteFunc(u.crewWorkers(&fs, *w), func(w panel.Worker) bool { return w.TabClosed })
 		if id == u.fleet.view.Selected {
 			f.Crew[id] = crew.BuildItems(own, selFeed, now)
 			f.Inspect = u.inspect(&row, l, g, fs)

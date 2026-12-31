@@ -72,7 +72,8 @@ type FleetTask struct {
 	QueuedAt  time.Time     `json:",omitzero"`
 	Outcome   *FleetOutcome `json:",omitempty"`
 	// Landed is when the default branch got a commit for the ticket of a
-	// task no tab ran. The daemon fills it in.
+	// task no tab ran, or whose tab closed before it finished. The daemon
+	// fills it in.
 	Landed time.Time `json:",omitzero"`
 }
 

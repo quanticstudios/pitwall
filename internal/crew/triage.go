@@ -165,7 +165,13 @@ func IsFinished(w *Worker, now time.Time) bool {
 	if w.State == model.LaneMerged {
 		return true
 	}
-	return w.State == model.LaneDone && w.Idle == "" && !WorkerSilent(w, now)
+	return w.State == model.LaneDone && (w.Idle == "" || saidDone(w)) && !WorkerSilent(w, now)
+}
+
+// saidDone reports whether w's last turn ended with DONE and a report, and
+// left nothing to push.
+func saidDone(w *Worker) bool {
+	return w.State == model.LaneDone && w.Idle == fleet.IdleReported && w.Activity != nil && w.Activity.ReportStatus == model.ReportDone
 }
 
 // TimeboxOver reports whether w exceeded its timebox while still active. A
@@ -287,8 +293,13 @@ func LandedToday(it Item, now time.Time) bool {
 	if at.IsZero() {
 		return false
 	}
-	y1, m1, d1 := at.Local().Date()
-	y2, m2, d2 := now.Local().Date()
+	return sameDay(at, now)
+}
+
+// sameDay reports whether a and b are on one local calendar date.
+func sameDay(a, b time.Time) bool {
+	y1, m1, d1 := a.Local().Date()
+	y2, m2, d2 := b.Local().Date()
 	return y1 == y2 && m1 == m2 && d1 == d2
 }
 
@@ -511,6 +522,9 @@ func StateSummaryParts(w *Worker, now time.Time) (lead, tail string) {
 	dur := WorkerStateDuration(w, now)
 	d := formatStateDur(dur)
 	if w.QueuedTask {
+		if w.Ended != "" {
+			return w.Ended + ", " + withDurSuffix("tab closed", d), ""
+		}
 		if w.WaitsFor != "" {
 			if d != "" {
 				return "after " + w.WaitsFor + " · " + d, ""
@@ -560,7 +574,7 @@ func StateSummaryParts(w *Worker, now time.Time) (lead, tail string) {
 		}
 		return withDurSuffix("failed", d), ""
 	}
-	if (w.State == model.LaneIdle || w.State == model.LaneDone) && w.Idle != "" {
+	if (w.State == model.LaneIdle || w.State == model.LaneDone) && w.Idle != "" && !saidDone(w) {
 		return IdleReasonText(w.Idle, w.ReportLine, dur), ""
 	}
 	withPR := func(word string) string {

@@ -23,6 +23,9 @@ type ClosedTab struct {
 	PR    int // the number of its branch's pull request, 0 for none
 	// ClosedAt is when the tab closed.
 	ClosedAt time.Time
+	// End is a worker's last lane state and since when, zero for a tab that
+	// was no worker or that an older daemon closed.
+	End WorkerEvent `json:",omitzero"`
 	// Gone is set while Folder no longer exists, as after Archive removed
 	// the worktree. The daemon fills it in; it is not saved.
 	Gone bool `json:"-"`

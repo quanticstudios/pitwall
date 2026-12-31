@@ -221,3 +221,42 @@ func TestGUISendPreservesQueueOrderAndReportsResult(t *testing.T) {
 		t.Fatalf("stale Press result = %+v, want Err", pr)
 	}
 }
+
+// TestClosedWorkerKeepsItsEnd: a worker's closed tab keeps the state it ended
+// in, also when its last pane closed first, and a planned task whose tab
+// closed too early lands with the ticket's commit.
+func TestClosedWorkerKeepsItsEnd(t *testing.T) {
+	d, _, lead := closedDaemon(t, t.TempDir())
+	ctx := t.Context()
+	d.mu.Lock()
+	leadPane := d.st.Panes[0].ID
+	d.workspace(lead).RepoRoot = "/lead"
+	d.mu.Unlock()
+	must(t, d.handle(ctx, proto.NewSession{Name: "worker", Cwd: t.TempDir(), ParentPane: leadPane}))
+	var ws, pane string
+	d.mu.Lock()
+	for _, p := range d.st.Panes {
+		if p.ID != leadPane {
+			ws, pane = p.WorkspaceID, p.ID
+		}
+	}
+	at := time.Now()
+	d.st.Activities = append(d.st.Activities, model.Activity{PaneID: pane, WorkspaceID: ws, Provider: model.ProviderClaude,
+		State: model.StateCompleted, ReportStatus: model.ReportBlocked, UpdatedAt: at})
+	d.recordWorkerHistory(at)
+	d.mu.Unlock()
+	must(t, d.setFleetPlan(lead, model.FleetPlan{Tasks: []model.FleetTask{{ID: "t1", Ticket: "ENG-1", Workspace: ws}}}))
+	must(t, d.handle(ctx, proto.ClosePane{Pane: pane}))
+
+	st := d.state()
+	if n := len(st.Closed); n != 1 || st.Closed[0].End.State != model.LaneNeedsYou || !st.Closed[0].End.At.Equal(at) {
+		t.Fatalf("closed %+v, want one that ended needing you", st.Closed)
+	}
+	d.o.LandedTickets = func(context.Context, string, time.Time) (map[string]time.Time, error) {
+		return map[string]time.Time{"ENG-1": at.Add(time.Hour)}, nil
+	}
+	d.landFleetTasks(ctx)
+	if p, _ := plan(d, lead); p.Task("t1").Landed.IsZero() {
+		t.Error("the closed worker's ticket landed and its task did not")
+	}
+}

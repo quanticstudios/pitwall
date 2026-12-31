@@ -115,6 +115,7 @@ type Worker struct {
 	Deletions     int                `json:"deletions,omitempty"`
 	QueuedTask    bool               `json:"queuedTask,omitempty"`
 	WaitsFor      string             `json:"waitsFor,omitempty"`
+	Ended         string             `json:"ended,omitempty"`
 	State         model.LaneState    `json:"state,omitempty"`
 	StartedAt     time.Time          `json:"startedAt,omitzero"`
 	History       []WorkerEvent      `json:"history,omitempty"`
@@ -211,6 +212,7 @@ func (w Worker) ToCrew() crew.Worker {
 		Deletions:    w.Deletions,
 		QueuedTask:   w.QueuedTask,
 		WaitsFor:     w.WaitsFor,
+		Ended:        w.Ended,
 		PaneID:       w.Pane,
 		ChatID:       w.Chat,
 		State:        st,

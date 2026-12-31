@@ -437,7 +437,10 @@ const Version = 18
 //
 // Level 167 added OpenRequest and RequestAnswer (AgentRequestLevel,
 // ENG-4327). Level 165 was handed out and not used.
-const Level = 167
+//
+// Level 168 added model.ClosedTab.End, a worker's last state. A window reads
+// an older daemon's as unknown and leaves the closed worker out of Crew.
+const Level = 168
 
 // AgentRequestLevel added OpenRequest and RequestAnswer.
 const AgentRequestLevel = 167

@@ -51,7 +51,9 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, settings config.Settings, t
 			lanesByWS[l.Workspace] = l
 		}
 	}
-	if len(rows) == 0 && len(queuedLanes) == 0 {
+	// The phone lists only what is left to do of the closed tabs' work.
+	closed := slices.DeleteFunc(crew.ClosedWorkers(st, parentID, time.Now()), func(w crew.Worker) bool { return !w.QueuedTask })
+	if len(rows) == 0 && len(queuedLanes) == 0 && len(closed) == 0 {
 		return nil, nil
 	}
 	out := make([]remote.Worker, 0, len(rows)+len(queuedLanes))
@@ -219,7 +221,9 @@ func (d *Daemon) phoneWorkersLocked(st *model.State, settings config.Settings, t
 		}
 	}
 	for _, ql := range queuedLanes {
-		cw := crew.QueuedWorker(ql)
+		closed = append(closed, crew.QueuedWorker(ql))
+	}
+	for _, cw := range closed {
 		rw := remote.Worker{Worker: cw.Worker}
 		rw.Name = logs.Redact(rw.Name)
 		applyRedactedCrewMeta(&rw, cw)
@@ -248,6 +252,7 @@ func applyRedactedCrewMeta(rw *remote.Worker, cw crew.Worker) {
 	rw.Additions, rw.Deletions = cw.Additions, cw.Deletions
 	rw.QueuedTask = cw.QueuedTask
 	rw.WaitsFor = cw.WaitsFor
+	rw.Ended = cw.Ended
 }
 
 // finishPhoneWorkers completes screen confirmation and managed chat snapshots

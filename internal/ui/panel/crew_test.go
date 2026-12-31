@@ -1745,3 +1745,20 @@ func TestCrewQueueFolds(t *testing.T) {
 		t.Fatalf("a queue one over the limit folds: %s", s)
 	}
 }
+
+// TestClosedWorkersAreNotCounted: Crew's tab counts what is open or left to
+// do, and a crew of closed workers has no lane for the fleet view.
+func TestClosedWorkersAreNotCounted(t *testing.T) {
+	now := time.Now()
+	in := Input{Now: now, Workers: []Worker{
+		{Worker: model.Worker{ID: "done"}, State: model.LaneDone, StateSince: now, TabClosed: true},
+		{Worker: model.Worker{ID: "blocked"}, QueuedTask: true, TabClosed: true, Ended: "blocked"},
+	}}
+	items := buildCrewItems(&in)
+	if got := tabsForCrew(items); len(got) != 1 || got[0].count != "1" || got[0].live {
+		t.Errorf("tab %+v, want a count of 1 and no live dot", got)
+	}
+	if hasWorkerLane(items) {
+		t.Error("closed workers count as lanes of the fleet view")
+	}
+}
