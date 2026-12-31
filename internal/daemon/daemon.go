@@ -365,6 +365,7 @@ type Daemon struct {
 	formOwner      map[string]*client                                       // form id: the connection of its pitwall form, see forms.go
 	formCallbacks  map[string]func(context.Context, proto.FormAnswer) error // daemon-owned forms, see forms.go
 	stageAdvancing map[string]bool                                          // workspace id: stage hand-off in flight, see fleet_stages.go
+	signOffTaken   map[string]bool                                          // workspace id: an answer took its sign-off form and is not through, see takeFormLocked
 	closing        bool
 	frozen         bool // see Freeze
 	savePending    bool

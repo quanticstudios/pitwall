@@ -127,6 +127,14 @@ func (d *Daemon) takeFormLocked(m proto.FormAnswer) (func(context.Context, proto
 	cb := d.formCallbacks[m.ID]
 	delete(d.formOwner, m.ID)
 	delete(d.formCallbacks, m.ID)
+	if cb != nil && !m.Cancel && !m.Closed && m.ID == stageSignOffFormID(f.WorkspaceID) {
+		// why: cb runs without d.mu, and until it is through the design still
+		// waits in the state, so another answer could reopen the form.
+		if d.signOffTaken == nil {
+			d.signOffTaken = map[string]bool{}
+		}
+		d.signOffTaken[f.WorkspaceID] = true
+	}
 	if c != nil {
 		c.queue(m)
 	}

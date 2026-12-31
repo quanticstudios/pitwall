@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -123,6 +125,87 @@ func TestWebFleetSignOff(t *testing.T) {
 	if so := signOffOnWire(t, act); so != nil {
 		t.Fatalf("the design still waits: %v", so)
 	}
+}
+
+// TestSignOffTakesOneAnswer: once a client's answer took the design's form,
+// every other answer is refused, also before that one is through. An answer
+// that fails leaves the design open to the next one.
+func TestSignOffTakesOneAnswer(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, _, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{Root: repo, ParentPane: "po", Name: "card", Agent: "designer", LaneBrief: "Design the card."}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "card")
+	des, id := d.agentPane(w), stageSignOffFormID(w.ID)
+	design := func(reply string) web.FleetSignOff {
+		t.Helper()
+		sendStopHook(t, d, des, model.ProviderClaude, reply+"\nDONE")
+		w, _ := workspaceByName(snapshot(d), "card")
+		if w.Lane.SignOff == nil {
+			t.Fatalf("%s: no design waits", reply)
+		}
+		return web.FleetSignOff{Tab: w.ID, OpenedAt: w.Lane.SignOff.OpenedAt, Note: "from the web"}
+	}
+	// take is the window's answer up to where it lets go of the state.
+	take := func(answers string) (finish func() error) {
+		t.Helper()
+		a := proto.FormAnswer{ID: id, Answers: answers}
+		d.mu.Lock()
+		cb, err := d.takeFormLocked(a)
+		d.mu.Unlock()
+		if err != nil || cb == nil {
+			t.Fatalf("take the form: %v", err)
+		}
+		return func() error { return cb(t.Context(), a) }
+	}
+
+	m := design("Draft 1.")
+	finish := take(`{"button":"send-back","note":"from the window"}`)
+	for _, m.Build = range []bool{true, false} {
+		if err := d.answerSignOff(t.Context(), m); err == nil {
+			t.Fatalf("a second answer (build %v) was taken before the first was through", m.Build)
+		}
+	}
+	if err := d.reopenStageSignOff(w.ID); err != nil || formOf(snapshot(d), id) != nil {
+		t.Fatalf("Reply reopened a form whose answer is on its way: %v", err)
+	}
+	if err := finish(); err != nil {
+		t.Fatal(err)
+	}
+
+	m = design("Draft 2.")
+	if err := take(`{"button":"no such button"}`)(); err == nil {
+		t.Fatal("an unknown button was taken")
+	}
+	if err := d.answerSignOff(t.Context(), m); err != nil {
+		t.Fatalf("an answer after one that failed: %v", err)
+	}
+
+	m = design("Draft 3.")
+	var took atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 16 {
+		wg.Go(func() {
+			var err error
+			if i%2 == 0 {
+				err = d.answerForm(t.Context(), proto.FormAnswer{ID: id, Answers: `{"button":"send-back"}`})
+			} else {
+				m := m
+				m.Build = i%4 == 1
+				err = d.answerSignOff(t.Context(), m)
+			}
+			if err == nil {
+				took.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := took.Load(); n != 1 {
+		t.Fatalf("%d of 16 answers at once were taken, want 1", n)
+	}
+	d.worktreeJobs.Wait()
 }
 
 // TestWebFleetMessages: any token reads one worker's messages, oldest first,
