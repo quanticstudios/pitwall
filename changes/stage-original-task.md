@@ -1,1 +1,0 @@
-- Stage chains: each later stage's first prompt now quotes the task the first stage got. A reviewer can check the work against the ticket, and the last stage sees a rule such as "don't open a pull request". Before, it got only the previous stage's report, so it could open a pull request you had ruled out.

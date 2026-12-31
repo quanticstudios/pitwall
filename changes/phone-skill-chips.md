@@ -1,2 +1,0 @@
-- The phone shows a /skill or /command as a purple chip, as the desktop does, while you type it and in the messages you sent.
-- In the message box, a chip no longer hides the cursor right after it or inside it.
