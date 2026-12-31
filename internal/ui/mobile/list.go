@@ -1479,7 +1479,7 @@ func shellMenuHeading(th *theme.Theme, s string) layout.Widget {
 }
 
 // moreMenu is the overflow menu on the right of the list top bar: it holds
-// Machines (the former gear), the Agents Waiting filter, New tab, and Add machine.
+// Settings, the Agents Waiting filter, New tab, and Add machine.
 func (a *App) moreMenu(gtx C) {
 	th, l := a.th, &a.list
 	x := menuPop(gtx, &l.morePop, l.menu == "more")
@@ -1534,7 +1534,7 @@ func (a *App) moreMenu(gtx C) {
 				layout.Rigid(func(gtx C) D {
 					return layout.Inset{Right: 10}.Layout(gtx, func(gtx C) D { return sidebar.Icon(gtx, "settings", gtx.Dp(16), th.Fg) })
 				}),
-				layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 1, "Machines") }),
+				layout.Flexed(1, func(gtx C) D { return label(gtx, th, th.UIFont, 15, th.Fg, 1, "Settings") }),
 			)
 		})
 	})
