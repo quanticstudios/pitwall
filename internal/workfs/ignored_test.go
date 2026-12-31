@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -36,5 +37,36 @@ func TestFSIgnored(t *testing.T) {
 	}
 	if l, err := r.Ignored(context.Background(), 1); err != nil || len(l.Files) != 1 || !l.Truncated {
 		t.Fatalf("limit 1: %+v %v", l, err)
+	}
+}
+
+// TestFSIgnoredCount: the listing stops after maxSearchFiles names, also
+// when the name at the limit is a folder.
+func TestFSIgnoredCount(t *testing.T) {
+	if !untracked {
+		t.Skip("untracked files are listed on Linux only")
+	}
+	dir, r := repo(t, Guard{})
+	write(t, filepath.Join(dir, ".gitignore"), "*.env\nb/\n")
+	write(t, filepath.Join(dir, "a.env"), "A")
+	write(t, filepath.Join(dir, "b/x"), "x")
+	write(t, filepath.Join(dir, "c.env"), "C")
+	a, c := IgnoredFile{"a.env", 1}, IgnoredFile{"c.env", 1}
+	for _, tc := range []struct {
+		max       int
+		want      []IgnoredFile
+		truncated bool
+	}{
+		{1, []IgnoredFile{a}, true}, // the folder is the first name past the limit
+		{2, []IgnoredFile{a}, true},
+		{3, []IgnoredFile{a, c}, false},
+	} {
+		t.Run(strconv.Itoa(tc.max), func(t *testing.T) {
+			set(t, &maxSearchFiles, tc.max)
+			l, err := r.Ignored(context.Background(), 0)
+			if err != nil || !slices.Equal(l.Files, tc.want) || l.Truncated != tc.truncated {
+				t.Fatalf("%+v %v, want %v, truncated %v", l, err, tc.want, tc.truncated)
+			}
+		})
 	}
 }

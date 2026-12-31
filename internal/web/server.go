@@ -263,12 +263,13 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	}
 	good := false
 	if !c.lines { // the socket has no scopes: any agent can open it
-		c.gitWrite, c.fleetAct, c.scopes = s.gitWrite(h.Token), s.fleetAct(h.Token), s.scoped(h.Token)
-		good = c.gitWrite || c.fleetAct || len(c.scopes) > 0
-		for _, t := range h.ScopeTokens {
+		for i, t := range append([]string{h.Token}, h.ScopeTokens...) {
 			c.gitWrite = c.gitWrite || s.gitWrite(t)
 			c.fleetAct = c.fleetAct || s.fleetAct(t)
 			c.scopes = append(c.scopes, s.scoped(t)...)
+			if i == 0 { // only the first token may sign in by its scopes
+				good = c.gitWrite || c.fleetAct || len(c.scopes) > 0
+			}
 		}
 	}
 	c.richChecks = slices.Contains(h.Capabilities, RichChecks)

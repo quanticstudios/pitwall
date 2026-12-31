@@ -46,6 +46,26 @@ func TestMask(t *testing.T) {
 			}
 		}
 	}
+	// A line masked on its own must not end the match of the whole secret.
+	for _, c := range []struct{ value, in, want string }{
+		{"abcdefgh\nxyz", "abcdefgh\nxyz", "[secret]"},
+		{"abcdefgh\nxyz", "a abcdefgh\nxyz b abcdefgh c", "a [secret] b [secret] c"},
+		{key, key, "[secret]"},
+	} {
+		for i := range len(c.in) + 1 {
+			for j := i; j <= len(c.in); j++ {
+				var out bytes.Buffer
+				m := newMask(&out, c.value)
+				for _, part := range []string{c.in[:i], c.in[i:j], c.in[j:]} {
+					m.Write([]byte(part))
+				}
+				m.flush()
+				if out.String() != c.want {
+					t.Fatalf("%q cut at %d and %d: %q, want %q", c.in, i, j, out.String(), c.want)
+				}
+			}
+		}
+	}
 	var out bytes.Buffer
 	newMask(&out, "hunter2").Write([]byte("working on h"))
 	if out.String() != "working on " {

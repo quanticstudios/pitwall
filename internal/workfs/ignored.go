@@ -60,13 +60,14 @@ func (r *Root) Ignored(ctx context.Context, limit int) (IgnoredFiles, error) {
 		if err != nil {
 			break
 		}
-		if strings.HasSuffix(name, "/") {
-			continue
-		}
-		if len(out.Files) == limit || seen == maxSearchFiles {
+		folder := strings.HasSuffix(name, "/")
+		if seen == maxSearchFiles || !folder && len(out.Files) == limit {
 			out.Truncated = true
 			cancel()
 			break
+		}
+		if folder {
+			continue
 		}
 		size, err := r.ignoredSize(name)
 		if Code(err) == "busy" {
