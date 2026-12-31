@@ -36,6 +36,29 @@ func TestRunWeb(t *testing.T) {
 	}
 }
 
+// web token --grant adds one scope's token and prints its key, never the
+// token; --revoke takes that one away, and an unknown scope is refused.
+func TestWebGrants(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	run := func(verb, scope string) (int, string, web.File) {
+		var out, errs strings.Builder
+		code := runWeb([]string{"token", verb, scope}, &out, &errs)
+		f, _ := web.Read(web.Path())
+		return code, out.String() + errs.String(), f
+	}
+	run("--grant", "git.write")
+	code, out, f := run("--grant", "fleet.act")
+	if code != 0 || len(f.FleetAct) != 64 || len(f.GitWrite) != 64 || !strings.Contains(out, "fleetActToken") || strings.Contains(out, f.FleetAct) {
+		t.Fatalf("grant: %d %q", code, out)
+	}
+	if code, out, g := run("--grant", "fleet.all"); code != 2 || !strings.Contains(out, "usage") || g != f {
+		t.Fatalf("unknown scope: %d %q", code, out)
+	}
+	if code, out, g := run("--revoke", "fleet.act"); code != 0 || g.FleetAct != "" || g.GitWrite != f.GitWrite {
+		t.Fatalf("revoke: %d %q", code, out)
+	}
+}
+
 // web open opens a one-time link, never the token, that gets the browser
 // the bundle at /.
 func TestWebOpen(t *testing.T) {

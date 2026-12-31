@@ -93,6 +93,7 @@ optional name act on the pane's own tab.
 | `pitwall web open`                    | Open the web client (`[web] bundle`) in the default browser, with a link that works once, within a minute (see [Web client](remote.md#web-client)) |
 | `pitwall web token --rotate`          | Give local web clients a new token in `web.json`; the old one stops working at once (see [Web protocol](web-protocol.md#connection)) |
 | `pitwall web token --grant git.write` / `--revoke git.write` | Add a second token to `web.json` that may also commit, push and open pull requests, or take it away (see [Git](web-protocol.md#git)) |
+| `pitwall web token --grant fleet.act` / `--revoke fleet.act` | Add another token to `web.json` that may also answer workers, start, move and remove queued tasks, and respawn a worker as another preset, or take it away (see [Acting on the fleet](web-protocol.md#fleet-act)) |
 | `pitwall codemode --config FILE [--timeout 30s]` | [Run Code Mode](#code-mode) as an MCP server on stdio |
 | `pitwall tmux-shim -- <cmd...>` | Run a command with tmux calls mapped to split panes in its tab; see [Claude Code agent teams](usage.md#claude-code-agent-teams) |
 | `pitwall --version`                   | Print the version                                             |

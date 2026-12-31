@@ -329,7 +329,13 @@ type Daemon struct {
 
 	// pressMu holds one button's keys at a time: two buttons' keys
 	// interleaved would pick what neither meant.
-	pressMu         sync.Mutex
+	pressMu sync.Mutex
+	// workerAnswers holds one web answer to a worker at a time
+	// (web_fleet_act.go).
+	workerAnswers struct {
+		sync.Mutex
+		last map[string]string // tab: the question last answered; guarded by mu
+	}
 	tabStarts       map[string]chan struct{} // in-flight client-chosen ids; guarded by mu
 	worktreeDeletes map[string]bool          // guarded by mu
 	worktreeJobs    sync.WaitGroup

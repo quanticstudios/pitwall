@@ -29,6 +29,9 @@ type File struct {
 	// GitWrite is a second token that also carries the git.write scope
 	// (git.go); only Grant writes one.
 	GitWrite string `json:"gitWriteToken,omitempty"`
+	// FleetAct is a token that also carries the fleet.act scope
+	// (fleet_act.go); only GrantFleet writes one.
+	FleetAct string `json:"fleetActToken,omitempty"`
 }
 
 var tokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -72,6 +75,9 @@ func Rotate(path string) (File, error) {
 	if f.GitWrite != "" {
 		f.GitWrite = newToken()
 	}
+	if f.FleetAct != "" {
+		f.FleetAct = newToken()
+	}
 	return f, write(path, f)
 }
 
@@ -82,6 +88,16 @@ func Grant(path string, on bool) (File, error) {
 	f.GitWrite = ""
 	if on {
 		f.GitWrite = newToken()
+	}
+	return f, write(path, f)
+}
+
+// GrantFleet is Grant for the fleet.act token.
+func GrantFleet(path string, on bool) (File, error) {
+	f, _ := Read(path)
+	f.FleetAct = ""
+	if on {
+		f.FleetAct = newToken()
 	}
 	return f, write(path, f)
 }

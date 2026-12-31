@@ -930,7 +930,8 @@ func (s *Server) drive(c *conn, typ, id string, msg []byte) {
 }
 
 // driveFields are the keys each drive command takes besides type and id;
-// decode refuses others for all of them, onlyFields for this one.
+// decode refuses others for all of them, onlyFields for this one. The last
+// block is fleet_act.go's.
 var driveFields = map[string][]string{
 	"newTab":      {"dir", "cmd", "name", "detached", "preset", "model", "guard", "parentPane", "session", "startId"},
 	"splitPane":   {"tab", "session", "down", "cmd"},
@@ -950,6 +951,12 @@ var driveFields = map[string][]string{
 	"queueDrop":   {"session", "task"},
 	"hostCheck":   {"dir", "repo", "clone", "cmd", "preset", "guard"},
 	"adopt":       {"tab", "session", "ids", "all"},
+
+	"readWorkerQuestion": {"tab"},
+	"answerWorker":       {"tab", "question", "option", "text", "action"},
+	"queueStart":         {"session", "task"},
+	"queueMove":          {"session", "task", "before"},
+	"respawnAs":          {"tab", "pane", "preset"},
 }
 
 // onlyFields refuses a key of msg that command typ does not take.
