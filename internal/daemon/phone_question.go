@@ -13,9 +13,17 @@ import (
 	"github.com/quanticstudios/pitwall/internal/remote"
 )
 
+// What phoneQuestion's option means below 0. The phone's page sends the
+// same numbers (internal/remote/web/app.js).
+const (
+	questionSubmit = -1 // a multi-select page
+	questionOther  = -2 // with the typed text
+	questionBack   = -3 // ←
+	questionNext   = -4 // →
+)
+
 // phoneQuestion checks the exact page before sending navigation or text.
-// option -1 submits a multi-select page; -2 answers Other; -3 goes Back (←);
-// -4 goes Next (→).
+// option is an index into the page's options, or one of the above.
 func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 	d.sendMu.Lock()
 	defer d.sendMu.Unlock()
@@ -35,11 +43,11 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 	}
 	send := func(data []byte) error { return d.handle(context.Background(), proto.Input{Pane: pane, Data: data}) }
 	d.noteUserKey(pane, nil)
-	if option == -3 || option == -4 {
-		if option == -3 && !q.CanBack {
+	if option == questionBack || option == questionNext {
+		if option == questionBack && !q.CanBack {
 			return errors.New("this question has no previous step")
 		}
-		if option == -4 && !q.CanNext {
+		if option == questionNext && !q.CanNext {
 			return errors.New("this question has no next step")
 		}
 		if q.Notes {
@@ -49,14 +57,14 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 			time.Sleep(replyDelay.get())
 		}
 		k := key.NameLeftArrow
-		if option == -4 {
+		if option == questionNext {
 			k = key.NameRightArrow
 		}
 		return send(press(k, p.Modes()))
 	}
 	target := option
 	switch option {
-	case -1:
+	case questionSubmit:
 		if !q.Submit {
 			return errors.New("this question has no Submit")
 		}
@@ -71,7 +79,7 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 		} else {
 			target = len(q.Options) + 1
 		}
-	case -2:
+	case questionOther:
 		if !q.Other || remote.Clean(text) == "" {
 			return errors.New("type an answer for Other")
 		}
@@ -104,7 +112,7 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 			i++
 		}
 	}
-	if option == -2 {
+	if option == questionOther {
 		switch prov {
 		case model.ProviderCodex:
 			if q.Inline { // the Other row takes the text where it is
@@ -131,9 +139,9 @@ func (d *Daemon) phoneQuestion(pane, id string, option int, text string) error {
 	}
 	var answer string
 	switch option {
-	case -1:
+	case questionSubmit:
 		answer = "Submit"
-	case -2:
+	case questionOther:
 		answer = text
 	default:
 		answer = q.Options[option].Label

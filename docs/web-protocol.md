@@ -1724,7 +1724,10 @@ permission prompt, with the command it would run in `command`, `form` for a
 is an agent's: secrets are redacted, and a client treats it as data. An
 option with `disabled` true, and a question with no options and `text`
 false, can only be answered in the tab, and `note` says why. A form with
-fields is one of those, the designer sign-off included.
+fields is one of those, the designer sign-off included. For an agent that asks
+several questions at once, `total` is how many and `index` which one this is,
+from 1. `index` is left out when the screen does not say, as on Claude Code's
+pages for several questions.
 
 `answerWorker` answers it. `question` is the `id` of the question the user
 saw, with one of:
@@ -1739,7 +1742,9 @@ saw, with one of:
 ```
 
 The `id` changes with anything about the question: its text, its options, a
-ticked box, the step, or the time the agent asked. pitwall reads the
+ticked box, the step, or the time the agent asked. An `id` that changed never
+comes back, also when a box ticked and cleared again leaves the question as it
+was, so a retry of an earlier answer is `stale`. pitwall reads the
 question again before it types, and answers `stale` when the `id` is not the
 current one or was answered already. Read the question again then, and after
 each answer to a question of several steps. `conflict` means the tab did not

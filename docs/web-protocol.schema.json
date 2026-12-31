@@ -7076,7 +7076,7 @@
       "properties": {
         "id": {
           "type": "string",
-          "description": "Names this question as it is now, for answerWorker. It changes when anything about the question does."
+          "description": "Names this question as it is now, for answerWorker. It changes when anything about the question does, and an id that changed never comes back."
         },
         "tab": {
           "type": "string"
@@ -7143,7 +7143,7 @@
         },
         "index": {
           "type": "integer",
-          "description": "Which of total questions this is, from 1.",
+          "description": "Which of total questions this is, from 1. Left out when the agent's screen does not say.",
           "minimum": 1
         },
         "total": {

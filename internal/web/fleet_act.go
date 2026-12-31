@@ -40,7 +40,7 @@ type FleetActor interface {
 // WorkerQuestion is what a worker in a plain tab asks, redacted.
 type WorkerQuestion struct {
 	// ID names this question as it is now. It changes when anything the
-	// user would answer does.
+	// user would answer does, and never comes back.
 	ID   string `json:"id"`
 	Tab  string `json:"tab"`
 	Pane string `json:"pane"`
@@ -54,7 +54,7 @@ type WorkerQuestion struct {
 	Submit  bool           `json:"submit"` // takes these actions
 	Back    bool           `json:"back"`
 	Next    bool           `json:"next"`
-	Index   int            `json:"index,omitempty"` // of Total questions, from 1
+	Index   int            `json:"index,omitempty"` // of Total questions, from 1; 0 when the screen does not say
 	Total   int            `json:"total,omitempty"`
 	// Note says why some or all of it can only be answered in its tab.
 	Note string `json:"note,omitempty"`

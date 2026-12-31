@@ -209,6 +209,72 @@ func TestWorkerAnswerUnchanged(t *testing.T) {
 	}
 }
 
+// TestWorkerAnswerReplay: a box ticked and cleared again leaves the screen
+// as it was, and the first answer sent once more is still refused. The
+// question that is back can be answered under its new id.
+func TestWorkerAnswerReplay(t *testing.T) {
+	s := fleetSettings()
+	d, f := fleetDaemon(t, time.Now(), &s)
+	c := actClient(t, d)
+	p := f.pane(1)
+	clear := agentScreen(t, "claude-ask-3q-step2-multi.txt")
+	ticked := strings.Split(strings.Replace(strings.Join(clear, "\n"), "1. [ ]", "1. [✔]", 1), "\n")
+	setScreen(p, clear)
+	claudeHook(t, d, "wa", `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which toppings?","multiSelect":true,"options":[{"label":"Cheese"},{"label":"Olives"},{"label":"Onion"}]}]}}`)
+	tick := func(id any) map[string]any {
+		return c.call(map[string]any{"type": "answerWorker", "tab": "w", "question": id, "option": 0})
+	}
+	first := c.question()["id"]
+	if again := c.question()["id"]; again != first {
+		t.Fatalf("an unchanged question went from %v to %v", first, again)
+	}
+	if r := tick(first); r["ok"] != true {
+		t.Fatalf("tick: %v", r)
+	}
+	setScreen(p, ticked)
+	if r := tick(c.question()["id"]); r["ok"] != true {
+		t.Fatalf("clear: %v", r)
+	}
+	setScreen(p, clear)
+	typed := gotAfter(t, p, 0, 2)
+	if r := tick(first); r["code"] != "stale" || p.got() != typed {
+		t.Fatalf("the first answer again: %v, typed %q after %q", r, p.got(), typed)
+	}
+	if r := tick(c.question()["id"]); r["ok"] != true {
+		t.Fatalf("tick once more: %v", r)
+	}
+}
+
+// TestWorkerQuestionIndex: steps count from 1, and one whose number the
+// screen does not say has no index.
+func TestWorkerQuestionIndex(t *testing.T) {
+	s := fleetSettings()
+	d, f := fleetDaemon(t, time.Now(), &s)
+	c := actClient(t, d)
+	setScreen(f.pane(1), agentScreen(t, "claude-ask-single.txt"))
+	claudeHook(t, d, "wa", `{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which color?","options":[{"label":"Red"},{"label":"Blue"}]}]}}`)
+	for _, tc := range []struct {
+		prov         model.Provider
+		file         string
+		index, total any
+	}{
+		{model.ProviderClaude, "claude-ask-single.txt", 1.0, 1.0},
+		{model.ProviderClaude, "claude-ask-3q-step2-multi.txt", nil, 3.0},
+		{model.ProviderClaude, "claude-ask-3q-review.txt", nil, 3.0},
+		{model.ProviderCodex, "codex-ask-3q-step1.txt", 1.0, 3.0},
+		{model.ProviderCodex, "codex-ask-3q-step2.txt", 2.0, 3.0},
+		{model.ProviderAntigravity, "agy-ask-3q-step3.txt", 3.0, 3.0},
+	} {
+		d.mu.Lock()
+		d.st.Panes[slices.IndexFunc(d.st.Panes, func(p model.Pane) bool { return p.ID == "wa" })].Provider = tc.prov
+		d.mu.Unlock()
+		setScreen(f.pane(1), agentScreen(t, tc.file))
+		if q := c.question(); q["index"] != tc.index || q["total"] != tc.total {
+			t.Errorf("%s: question %v of %v, want %v of %v", tc.file, q["index"], q["total"], tc.index, tc.total)
+		}
+	}
+}
+
 // TestWebQueue: a fleet.act connection reorders, removes and starts
 // queued tasks, and the daemon starts them in the new order.
 func TestWebQueue(t *testing.T) {

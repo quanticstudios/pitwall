@@ -339,11 +339,13 @@ type Daemon struct {
 	// pressMu holds one button's keys at a time: two buttons' keys
 	// interleaved would pick what neither meant.
 	pressMu sync.Mutex
-	// workerAnswers holds one web answer to a worker at a time
-	// (web_fleet_act.go).
-	workerAnswers struct {
+	// workerAnswerMu holds one web answer to a worker at a time, and
+	// workerAsks the question each worker's tab last showed one, by tab
+	// (web_fleet_act.go). Lock them in this order, before mu.
+	workerAnswerMu sync.Mutex
+	workerAsks     struct {
 		sync.Mutex
-		last map[string]string // tab: the question last answered; guarded by mu
+		seen map[string]askSeen
 	}
 	tabStarts       map[string]chan struct{} // in-flight client-chosen ids; guarded by mu
 	worktreeDeletes map[string]bool          // guarded by mu
