@@ -24,6 +24,14 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.15
+
+- On the phone, only agents that need you or have stopped have a ring around their icon, and it is thinner. A working agent has a small pulsing dot next to Working instead of a spinning ring, as in the desktop sidebar.
+- The phone's button that shows a tab's workers sits at the right edge of the row and takes taps across the row's whole height.
+- On the phone, workers, groups, Crew lanes and reports slide open and shut, and their arrows turn. Menus, the search box, the offline line, new request cards and a tab's Allow and Deny ease in, and Settings slides in like a chat.
+- The phone's spinners and pulsing dots move at 60 frames a second instead of 30, and a frame of a long list takes a third less time to prepare.
+- The phone app's Machines screen is now called Settings, as it also has the updates and the app's version.
+
 ## v0.6.14
 
 - The phone app slides into a chat, a file or a terminal screen, and you can drag back out from the left edge.

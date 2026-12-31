@@ -1,1 +1,0 @@
-- The phone app's Machines screen is now called Settings, as it also has the updates and the app's version.
