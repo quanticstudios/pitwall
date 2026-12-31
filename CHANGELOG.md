@@ -24,6 +24,15 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.18
+
+- Crew keeps a worker after its tab closes. One that finished stays in Landed today, and a planned one that closed too early goes back to Queued and says how it ended, such as `blocked, tab closed 3m`. Before, both vanished, even while other tasks waited for them. Workers closed before this update stay out.
+- In Crew, a worker that ended with DONE moves to Landed today, also when it wrote a report first. Before, it stayed in In flight as `reported`.
+- In Crew and the fleet view, a queued task no longer says it waits for a task whose pull request merged.
+- Crew folds planned tasks nobody has started into one line, such as `15 waiting to start`, that opens on a click. The number on the Crew tab counts only agents that work or need you.
+- A worker started again on a planned task's branch takes that task over, so Crew shows its ticket and title. Before, it had only its terminal's title, and tasks went on waiting for the closed tab.
+- Parliament is a second way to ask your council. The same seats take roles: separate proposals, one case against, a check of disputed facts against your files, a short debate and one Speaker's ruling, shown with the strongest objection to it. Turn it on in Settings under Council, then pick Parliament in Convene or run `pitwall council --parliament`. A run takes 7 to 18 agent turns, so it is off by default. Council works as before.
+
 ## v0.6.17
 
 - Local web clients can read and answer the question of a fleet worker in a plain tab, list, start, reorder and remove queued tasks, and respawn a worker as another preset. This is off by default: `pitwall web token --grant fleet.act` adds the token that may, and `--revoke fleet.act` takes it away. Tokens you already have gain nothing.
