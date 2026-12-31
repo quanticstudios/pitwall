@@ -44,6 +44,7 @@ func TestSkillChips(t *testing.T) {
 	}{
 		{"draft", "/review lets get it done", "", "", 24, draftFill, true},
 		{"draft-caret-after", "/review", "", "", 7, draftFill, true},
+		{"draft-caret-before", "/review", "", "", 0, draftFill, true},
 		{"draft-caret-in", "/review lets go", "", "", 3, draftFill, false},
 		{"draft-unknown", "/nope lets go", "", "", 13, draftFill, false},
 		{"sent", "", "/ux-ui:pro-design lets get it done", "", 0, sentFill, true},
@@ -83,15 +84,21 @@ func TestSkillChips(t *testing.T) {
 		if err := win.Screenshot(img); err != nil {
 			t.Fatal(err)
 		}
-		n := 0
+		n, caret := 0, 0 // caret: white pixels on the draft's line, where a chip alone has none
 		for i := 0; i < len(img.Pix); i += 4 {
 			d := func(a, b uint8) int { return max(int(a)-int(b), int(b)-int(a)) }
 			if d(img.Pix[i], tc.want.R) <= 2 && d(img.Pix[i+1], tc.want.G) <= 2 && d(img.Pix[i+2], tc.want.B) <= 2 {
 				n++
 			}
+			if y := i / 4 / (w * scale); y > 815 && y < 875 && img.Pix[i] == th.Fg.R && img.Pix[i+1] == th.Fg.G && img.Pix[i+2] == th.Fg.B {
+				caret++
+			}
 		}
 		if got := n > 300; got != tc.chip {
 			t.Errorf("%s: %d pixels of the chip's fill, want a chip %t", tc.name, n, tc.chip)
+		}
+		if tc.draft == "/review" && caret < 30 {
+			t.Errorf("%s: %d pixels of the caret show", tc.name, caret)
 		}
 		if dir := os.Getenv("PITWALL_SLASH_SHOTS"); dir != "" {
 			f, err := os.Create(filepath.Join(dir, "skill-"+tc.name+".png"))

@@ -438,8 +438,12 @@ func textChip(gtx layout.Context, th *theme.Theme, ed *widget.Editor, col, surfa
 	// why: 2 dp, not the image chip's 6: the label is the text itself, so wider padding would cover the spaces around it.
 	padX, padY := gtx.Dp(theme.Space2XS), gtx.Dp(theme.Space2XS)
 	box := image.Rect(rg.Bounds.Min.X-padX, ly-padY, rg.Bounds.Min.X+ld.Size.X+padX, ly+ld.Size.Y+padY)
+	// The caret right before or after it shows.
+	if from == s && to == s {
+		box.Min.X = rg.Bounds.Min.X + gtx.Dp(1)
+	}
 	if from == e && to == e {
-		box.Max.X = rg.Bounds.Max.X - gtx.Dp(1) // the caret right after it shows
+		box.Max.X = rg.Bounds.Max.X - gtx.Dp(1)
 	}
 	paint.FillShape(gtx.Ops, bg, clip.UniformRRect(box, gtx.Dp(5)).Op(gtx.Ops))
 	o := op.Offset(image.Pt(rg.Bounds.Min.X, ly)).Push(gtx.Ops)
