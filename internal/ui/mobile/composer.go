@@ -372,6 +372,9 @@ func (c *chatView) composer(gtx C, th *theme.Theme, env chatEnv) D {
 			)
 		})
 	}
+	if c.slashes.Shown() {
+		k.ed.TakeEdits(gtx) // a pick replaces the word as typed so far
+	}
 	c.slashes.Events(gtx, &k.ed) // before the field takes its keys, so Enter picks a row
 	k.draft.Sync(k.ed.Text())
 	if why, text := takeNotSent(&c.data, k.ed.Text()); why != "" {

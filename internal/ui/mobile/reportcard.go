@@ -40,6 +40,9 @@ func (c *chatView) reportsMark(ce chatEnv) {
 	for _, r := range ce.Tab.Reports {
 		seq, ok := reportSeqs[r.Key()]
 		if !ok {
+			if c.kept {
+				continue // the newest entry is still to come
+			}
 			seq = c.data.Entries[n-1].Seq
 			reportSeqs[r.Key()] = seq
 		}

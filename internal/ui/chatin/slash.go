@@ -31,11 +31,13 @@ type SlashMenu struct {
 	sel    int    // the highlighted row
 	picked string // its name, which keeps the highlight when the list is read again
 	query  string
-	start  int               // the word's rune index in the draft
-	note   string            // shown in place of rows when there are none; it takes no keys but Esc
-	shut   string            // the text Esc closed the menu on; it stays shut until the text changes
-	codex  bool              // the chat is Codex's, which takes a skill as $name
-	own    []session.Command // the composer's own commands: a pick takes the word out and sets ran
+	txt    string                      // the text the rows were ranked for
+	rerank func(txt string, caret int) // ranks them again for another text
+	start  int                         // the word's rune index in the draft
+	note   string                      // shown in place of rows when there are none; it takes no keys but Esc
+	shut   string                      // the text Esc closed the menu on; it stays shut until the text changes
+	codex  bool                        // the chat is Codex's, which takes a skill as $name
+	own    []session.Command           // the composer's own commands: a pick takes the word out and sets ran
 	ran    string
 	picks  []string // mid-text /skill names explicitly picked from the menu in this draft
 	anchor image.Rectangle
@@ -180,6 +182,8 @@ func (c *Composer) slashUpdate(env Env) {
 // highlights the first row; the same query keeps the row it highlighted
 // when the list is read again.
 func (s *SlashMenu) update(txt string, caret int, cmds []session.Command, p model.Provider, known, off bool) {
+	s.txt = txt
+	s.rerank = func(txt string, caret int) { s.update(txt, caret, cmds, p, known, off) }
 	start, word, ok := Slash(txt, caret)
 	s.codex = p == model.ProviderCodex
 	if !ok && s.codex {
@@ -404,6 +408,10 @@ func (s *SlashMenu) anchorAt(ed *widget.Editor, off image.Point) {
 // rather than sends or adds a line and Esc closes only the menu.
 func (s *SlashMenu) Events(gtx layout.Context, ed *widget.Editor) {
 	s.clicks(gtx, ed, ed.Text())
+	if txt := ed.Text(); s.shown() && txt != s.txt { // typed since the rows were ranked
+		_, caret := ed.Selection()
+		s.rerank(txt, caret)
+	}
 	if ed.Composing() { // the input method's keys
 		return
 	}

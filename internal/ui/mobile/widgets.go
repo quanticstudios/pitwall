@@ -67,11 +67,11 @@ func box(gtx C, fill, ring color.NRGBA, r unit.Dp, in layout.Inset, w layout.Wid
 	rect := image.Rectangle{Max: d.Size}
 	rr := gtx.Dp(r)
 	if ring.A > 0 {
-		paint.FillShape(gtx.Ops, ring, clip.UniformRRect(rect, rr).Op(gtx.Ops))
+		kit.FillRound(gtx, rect, rr, ring)
 		rect = rect.Inset(1)
 		rr--
 	}
-	paint.FillShape(gtx.Ops, fill, clip.UniformRRect(rect, rr).Op(gtx.Ops))
+	kit.FillRound(gtx, rect, rr, fill)
 	call.Add(gtx.Ops)
 	return d
 }

@@ -978,6 +978,12 @@ func Java_org_gioui_GioView_onKeyEvent(env *C.JNIEnv, class C.jclass, handle C.j
 			state = key.Press
 		}
 		w.processEvent(key.Event{Name: n, State: state})
+		if state == key.Press {
+			// pitwall: an editor takes a key in the next frame. A letter that
+			// came before it would go where the caret was, on the line above
+			// after Enter.
+			w.draw(env, false)
+		}
 	}
 	if pressed == C.JNI_TRUE && r != 0 && r != '\n' { // Checking for "\n" to prevent duplication with key.NameEnter (gio#224).
 		w.callbacks.EditorInsert(string(rune(r)))
@@ -1148,7 +1154,7 @@ func Java_org_gioui_GioView_imeToUTF16(env *C.JNIEnv, class C.jclass, handle C.j
 
 func (w *window) EditorStateChanged(old, new editorState) {
 	runInJVM(javaVM(), func(env *C.JNIEnv) {
-		if old.Snippet != new.Snippet {
+		if old.Snippet != new.Snippet && !onlyWider(old, new) && !atCaret(old, new) {
 			callVoidMethod(env, w.view, gioView.restartInput)
 			return
 		}

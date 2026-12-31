@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -399,6 +400,29 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 		key.Filter{Focus: e, Name: key.NameRightArrow, Optional: key.ModShortcutAlt | key.ModShift | key.ModCtrl},
 		key.Filter{Focus: e, Name: key.NameDownArrow, Optional: key.ModShortcutAlt | key.ModShift | key.ModCtrl},
 	}
+	if ev, ok := e.processInput(gtx, filters); ok {
+		return ev, ok
+	}
+	if e.text.Changed() {
+		return ChangeEvent{}, true
+	}
+	return nil, false
+}
+
+// TakeEdits applies the edits an input method made since the last frame, and
+// leaves the keys for Update. pitwall: a caller that changes the text, or
+// takes a key, before Update calls it first. The edits name places in the
+// text the input method knows, not in the one after that change.
+func (e *Editor) TakeEdits(gtx layout.Context) {
+	e.initBuffer()
+	n := len(e.pending)
+	if ev, ok := e.processInput(gtx, []event.Filter{key.FocusFilter{Target: e}}); ok {
+		e.pending = slices.Insert(e.pending, n, ev) // before a submit it added itself
+	}
+}
+
+// processInput handles the events that match filters.
+func (e *Editor) processInput(gtx layout.Context, filters []event.Filter) (EditorEvent, bool) {
 	// adjust keeps track of runes dropped because of MaxLen.
 	var adjust int
 	for {
@@ -411,6 +435,11 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 		case key.FocusEvent:
 			// Reset IME state.
 			e.ime.imeState = imeState{}
+			// pitwall: show the input method the text round the caret at
+			// once, not an empty field until it asks.
+			const context = 2000
+			start, end := e.Selection()
+			e.ime.start, e.ime.end = max(0, min(start, end)-context), min(e.text.Len(), max(start, end)+context)
 			e.ime.composition = key.Range{Start: -1, End: -1}
 			if ke.Focus && !e.ReadOnly {
 				gtx.Execute(key.SoftKeyboardCmd{Show: true})
@@ -495,9 +524,6 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 			adjust = 0
 			e.text.SetCaret(ke.Start, ke.End)
 		}
-	}
-	if e.text.Changed() {
-		return ChangeEvent{}, true
 	}
 	return nil, false
 }
@@ -1090,7 +1116,11 @@ func (e *Editor) replace(start, end int, s string, addHistory bool) int {
 		return pos
 	}
 	e.ime.start = adjust(e.ime.start)
-	e.ime.end = adjust(e.ime.end)
+	if start <= e.ime.end && e.ime.end <= end {
+		e.ime.end = newEnd // pitwall: text added at the end is the input method's to see too
+	} else {
+		e.ime.end = adjust(e.ime.end)
+	}
 	return sc
 }
 

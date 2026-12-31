@@ -69,6 +69,8 @@ type App struct {
 	fleet        *phone.Fleet // nil while no machine is paired
 	links        map[string]*link
 	drafts       map[string]*chatDraft
+	logs         []keptLog   // of the chats closed last, the newest at the end
+	held         []heldEvent // for the open chat, until its slide ends
 	network      networkState
 	focused      bool
 	keyboardOpen bool      // soft keyboard is up (from FrameEvent.Insets.Bottom)
@@ -294,7 +296,7 @@ func (a *App) setMachines(ms []phone.Machine) {
 	old := a.fleet
 	a.fleet, a.links = nil, map[string]*link{}
 	if len(ms) == 0 {
-		a.drafts = nil
+		a.drafts, a.logs = nil, nil
 		a.st, a.session = model.State{}, ""
 		a.sb.Rev++
 		a.chat, a.chatM, a.machines = nil, "", false
@@ -369,6 +371,7 @@ func (a *App) removeMachine(id, why string) {
 	if a.chatM == id {
 		a.chat, a.chatM = nil, ""
 	}
+	a.logs = slices.DeleteFunc(a.logs, func(l keptLog) bool { return l.machine == id })
 	if a.reader.machine == id {
 		a.closeReader()
 	}
@@ -484,7 +487,27 @@ func (a *App) event(f *phone.Fleet, l *link, e phone.Event) {
 	}
 }
 
+// chatEvent takes an event for a chat, or holds it while a screen slides.
+// why: a chat's first text takes a few frames' time to lay out, which the
+// slide would show as a stutter.
 func (a *App) chatEvent(machine string, e phone.Event) {
+	if a.nav.moving(time.Now(), a.place()) {
+		a.held = append(a.held, heldEvent{machine, e})
+		return
+	}
+	a.applyHeld()
+	a.applyChat(machine, e)
+}
+
+func (a *App) applyHeld() {
+	held := a.held
+	a.held = nil
+	for _, h := range held {
+		a.applyChat(h.machine, h.e)
+	}
+}
+
+func (a *App) applyChat(machine string, e phone.Event) {
 	if e.Pane == "" {
 		return
 	}
@@ -502,6 +525,12 @@ func (a *App) chatEvent(machine string, e phone.Event) {
 	case "feed":
 		c.feed = e.Feed.ToFlow()
 	}
+}
+
+// heldEvent is a chat's event that waits for the slide to end.
+type heldEvent struct {
+	machine string
+	e       phone.Event
 }
 
 func (a *App) watchedPane(machine string) string {
@@ -567,6 +596,32 @@ func (a *App) insertImage(id int, b []byte, err error) {
 	c.setPicture(b, err)
 }
 
+// keptLog is what a chat showed when it closed, so that opening it again
+// starts from its text, already laid out, and not from an empty screen.
+type keptLog struct {
+	machine, pane string
+	data          phone.Chat
+	rows          map[int64]*entryRow
+}
+
+const maxLogs = 6
+
+func (a *App) keepLog() {
+	if a.chat == nil {
+		return
+	}
+	l := keptLog{a.chatM, a.chat.pane, a.chat.data, a.chat.entryRows}
+	l.data.Pending = nil
+	a.logs = slices.DeleteFunc(a.logs, func(o keptLog) bool { return o.machine == l.machine && o.pane == l.pane })
+	if len(l.data.Entries) == 0 {
+		return
+	}
+	a.logs = append(a.logs, l)
+	if len(a.logs) > maxLogs {
+		a.logs = slices.Delete(a.logs, 0, 1)
+	}
+}
+
 // openChat opens the chat of the State tab or pane id.
 func (a *App) openChat(id string) {
 	m, t, ok := a.fleet.Tab(id)
@@ -578,8 +633,12 @@ func (a *App) openChat(id string) {
 
 func (a *App) showChat(machine, pane string) {
 	a.keepDraft()
+	a.keepLog()
 	c := newChat(pane)
 	key := phone.NS(machine, pane)
+	if i := slices.IndexFunc(a.logs, func(l keptLog) bool { return l.machine == machine && l.pane == pane }); i >= 0 {
+		c.data, c.entryRows, c.kept = a.logs[i].data, a.logs[i].rows, true
+	}
 	if draft := a.drafts[key]; draft != nil {
 		c.chatDraft = draft
 		delete(a.drafts, key)
@@ -618,6 +677,7 @@ func (a *App) keepDraft() {
 
 func (a *App) closeChat() {
 	a.keepDraft()
+	a.keepLog()
 	a.leaveChat()
 	a.chat, a.chatM = nil, ""
 	a.syncWatches()
@@ -765,6 +825,9 @@ func (a *App) layoutFrame(gtx C) {
 	gtx.Metric.PxPerSp *= zoom
 	if on := fmt.Sprint(a.focused, a.chat == nil, a.list.tab()); on != a.pulseOn {
 		a.pulseOn, a.pulseFrom = on, gtx.Now
+	}
+	if !a.nav.moving(gtx.Now, a.place()) {
+		a.applyHeld()
 	}
 	a.navLayout(gtx)
 	a.drawToast(realDp(gtx))

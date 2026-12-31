@@ -129,6 +129,7 @@ type chatView struct {
 	*chatDraft
 	pane       string
 	data       phone.Chat
+	kept       bool // data is from the last time the chat was open; its "reset" is still to come
 	tab        remote.Tab
 	tabUpdates uint64
 	list       layout.List
@@ -210,11 +211,20 @@ func newChat(pane string) chatView {
 
 // reset starts the chat over with a "reset" event.
 func (c *chatView) reset(e phone.Entries) {
+	old := c.data.Entries
 	c.data.Reset(e)
 	c.feed = nil
 	c.gen++
 	c.rows = c.rows[:0]
-	c.entryRows = nil
+	// why: a chat opened again gets the text it already shows, and only
+	// what is new needs laying out. An entry that changed starts over.
+	same := make(map[int64]*entryRow, len(c.entryRows))
+	for _, x := range c.data.Entries {
+		if r := c.entryRows[x.Seq]; r != nil && slices.Contains(old, x) {
+			same[x.Seq] = r
+		}
+	}
+	c.entryRows, c.kept = same, false
 	c.streamSeq = 0
 	c.toEnd()
 }
@@ -506,7 +516,7 @@ func linkButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, s string, live 
 
 // older loads the page before the first entry once the top is near.
 func (c *chatView) older(env chatEnv) {
-	if c.loading || !c.data.More || len(c.data.Entries) == 0 || c.list.Position.First > 1 || env.Do == nil {
+	if c.loading || c.kept || !c.data.More || len(c.data.Entries) == 0 || c.list.Position.First > 1 || env.Do == nil {
 		return
 	}
 	c.loading = true
@@ -521,6 +531,9 @@ func (c *chatView) older(env chatEnv) {
 			return
 		}
 		c.loading = false
+		if c.data.First() != first {
+			return // a reset came in between, and this page goes above what it dropped
+		}
 		if err != nil {
 			c.data.More = false
 			return
@@ -777,8 +790,9 @@ func (c *chatView) userEntry(gtx C, th *theme.Theme, r *entryRow, src string) D 
 		r.flat = mdview.Plain(src, blocks)
 		r.doc.Set(blocks)
 		r.text, r.parsed = src, true
-		r.doc.Size, r.doc.NoteSize, r.doc.Follow, r.doc.Leading = promptSize, promptSize*0.875, c.tap, readLeading
+		r.doc.Size, r.doc.NoteSize, r.doc.Leading = promptSize, promptSize*0.875, readLeading
 	}
+	r.doc.Follow = c.tap // the row can be from this chat as it was open before
 	if r.flat {
 		return prompt(gtx, th, src, 1)
 	}
@@ -843,8 +857,9 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 		}
 		r.doc.Update(blocks) // a streaming reply keeps the folds the user opened
 		r.text, r.files, r.live, r.parsed = src, c.files, live, true
-		r.doc.Size, r.doc.NoteSize, r.doc.Follow, r.doc.Leading = size, size*0.875, c.tap, readLeading
+		r.doc.Size, r.doc.NoteSize, r.doc.Leading = size, size*0.875, readLeading
 	}
+	r.doc.Follow = c.tap
 	return r.doc.Layout(gtx, th)
 }
 
@@ -852,18 +867,11 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 const replySize unit.Sp = 15.5
 
 // chatSheet draws the rounded Surface sheet under the chat header, with
-// 26dp top corners and a 1px SurfaceElevated top border, clipped so the
-// scrolling log respects the curves.
+// 26dp top corners and a 1px SurfaceElevated top border.
 func chatSheet(gtx C, th *theme.Theme, w layout.Widget) D {
-	sz := gtx.Constraints.Max
-	r := gtx.Dp(26)
-	outer := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: r, NE: r}
-	paint.FillShape(gtx.Ops, th.SurfaceElevated, outer.Op(gtx.Ops))
-	innerRect := image.Rect(0, 1, sz.X, sz.Y)
-	inner := clip.RRect{Rect: innerRect, NW: max(0, r-1), NE: max(0, r-1)}
-	paint.FillShape(gtx.Ops, th.Surface, inner.Op(gtx.Ops))
-	defer inner.Push(gtx.Ops).Pop()
-	return w(gtx)
+	var d D
+	roundedSheet(gtx, th, image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(26), 1, func() { d = w(gtx) })
+	return d
 }
 
 // Lucide copy and reply paths for the reply action row.

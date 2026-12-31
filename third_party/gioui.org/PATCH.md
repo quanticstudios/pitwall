@@ -35,6 +35,41 @@ Each change is marked `pitwall` in a comment:
   `gpu/headless/opacity_test.go` compares rendered pixels and has
   `BenchmarkOpacity`; it needs EGL (`EGL_PLATFORM=surfaceless` on a box
   with no display).
+- `gpu/caches.go`, `opCache.frame`: a freed slot no longer deletes the key it
+  held when that key lives in another slot by now. Upstream dropped such a
+  path from the index on every frame, so it was built and uploaded again on
+  every frame, about 40 of them after any screen had changed on the phone.
+- `gpu/gpu.go`, `drawOps.collectOps`: a color fill ignores its transform and
+  covers its clip. At a fraction of a pixel, or turned, upstream made it a
+  path a million pixels wide, uploaded and rasterized on every frame.
+  `gpu/pathcache_test.go` checks both.
+- `app/os_android.go`, `EditorStateChanged`, and `app/ime.go`, `onlyWider`:
+  a snippet that shows more of the same text no longer restarts the input.
+  Upstream restarts it whenever a keyboard asks for more text than it had,
+  which drops the word it is composing.
+  Nor does Backspace or Enter (`atCaret`), which a keyboard sends as keys: a
+  restart after each dropped the next tap.
+- `app/os_android.go`, `onKeyEvent`: draws a frame after a key press, so the
+  editor has taken it before the next letter comes. Upstream put a letter
+  typed right after Enter on the line above it.
+- `app/window.go`, `updateState`, and `io/input/router.go`, `EditsPending`:
+  while a command defers edits to the next frame, the editor's state stays
+  what the input method made it. Upstream put back the state before the
+  edits, and the next letter landed there. `app/ime_typing_test.go` types
+  through both.
+- `widget/editor.go`, `replace`: text added at the end of what the input method
+  sees is in it at once. Upstream showed it the text without the new line.
+- `widget/editor.go`, `TakeEdits`: applies the input method's waiting edits
+  before a caller changes the text or takes a key, such as a menu that puts
+  a pick in.
+- `widget/editor.go`: focus offers the input method the text round the caret
+  at once, not an empty field until it asks.
+- `app/GioView.java`, `GioInputConnection`: reports the selection and the
+  composing word after each edit, or after a batch of them, as Android asks
+  of an editor. `getSurroundingText` is Android's own, built from the text
+  before and after the cursor: upstream's gave the cursor's place in the whole
+  field where its place in the returned text belongs. Deletes go round the
+  composing word, and a delete after the cursor counts forward.
 - `app/window.go`, `Window.FrameSubmitted`: an optional benchmark callback
   runs after ops processing and before frame acknowledgement and presentation.
   It excludes a hidden X11 surface's vsync wait from frame work. Its order has

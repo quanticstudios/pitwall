@@ -130,10 +130,10 @@ func (s *sheet) layout(gtx C, th *theme.Theme, on bool, list *layout.List, title
 	r := gtx.Dp(bottomSheetRadius)
 	// The fill goes on under the window's edge, which a pull past the top shows.
 	rect := image.Rect(0, 0, full.X, max(d.Size.Y, full.Y-s.top))
-	paint.FillShape(gtx.Ops, th.BorderStrong, clip.RRect{Rect: rect, NW: r, NE: r}.Op(gtx.Ops))
-	in := clip.RRect{Rect: image.Rect(0, 1, rect.Max.X, rect.Max.Y), NW: r, NE: r}
-	paint.FillShape(gtx.Ops, th.SurfaceSecondary, in.Op(gtx.Ops))
-	defer in.Push(gtx.Ops).Pop()
+	roundTop(gtx, th.BorderStrong, image.Rect(0, 0, full.X, 2*r), r)
+	in := image.Rect(0, 1, rect.Max.X, rect.Max.Y)
+	roundTop(gtx, th.SurfaceSecondary, in, r)
+	defer clip.Rect(in).Push(gtx.Ops).Pop() // the grabber and title keep the rows off the corners
 	call.Add(gtx.Ops)
 	return s.on
 }

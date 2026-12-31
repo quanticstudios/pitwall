@@ -784,6 +784,20 @@ func (q *Router) AppendSemantics(nodes []SemanticNode) []SemanticNode {
 	return q.pointer.queue.AppendSemantics(nodes)
 }
 
+// EditsPending reports whether edits from the input method wait for the next
+// frame, because a command deferred them.
+func (q *Router) EditsPending() bool {
+	for _, ch := range q.changes {
+		for _, e := range ch.events {
+			switch e.event.(type) {
+			case key.EditEvent, key.SelectionEvent:
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // EditorState returns the editor state for the focused handler, or the
 // zero value if there is none.
 func (q *Router) EditorState() EditorState {

@@ -12,6 +12,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/gpu/headless"
+	"gioui.org/io/event"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -269,5 +270,66 @@ func TestPhoneMidTextSkillSend(t *testing.T) {
 		}); got != "run /release and /pdf " {
 			t.Errorf("claude (chat=%v) two picks sent %q", chat, got)
 		}
+	}
+}
+
+// TestPickWhileTheKeyboardTypes: a pick takes in what the keyboard typed in
+// the same frame first: the end of a word it was composing, then Enter or a
+// tap on a row.
+func TestPickWhileTheKeyboardTypes(t *testing.T) {
+	th := Theme()
+	env := chatEnv{Online: true, Open: true, Tab: remote.Tab{Item: remote.Item{Pane: "p1", Agent: "claude", State: "completed"}, Send: true, Picker: true}}
+	typed := func(at int, s string) []event.Event {
+		end := key.Range{Start: at + len(s), End: at + len(s)}
+		return []event.Event{key.EditEvent{Range: key.Range{Start: at, End: at}, Text: s}, key.SelectionEvent(end), key.CompositionEvent{Start: -1, End: -1}}
+	}
+	for _, c := range []struct {
+		name, more, tap, want string
+	}{
+		{"enter ends the composing word", "", "", "/review "},
+		{"enter after a letter that changes the first row", "l", "", "/release "},
+		{"tap after a letter", "l", "/release", "/release "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v := newChat("p1")
+			v.slashes.cmds = phoneCommands
+			var r input.Router
+			var ops op.Ops
+			frame := func() {
+				ops.Reset()
+				gtx := layout.Context{Ops: &ops, Source: r.Source(), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+					Constraints: layout.Exact(image.Pt(400, 760)), Now: time.Unix(1e9, 0)}
+				v.layout(gtx, th, env)
+				r.Frame(&ops)
+			}
+			frame()
+			r.Source().Execute(key.FocusCmd{Tag: &v.cmp.ed})
+			frame()
+			r.Queue(append(typed(0, "/re"), key.CompositionEvent{Start: 0, End: 3})...)
+			frame()
+			frame()
+			if len(v.slashes.Rows()) == 0 {
+				t.Fatal("the menu did not open")
+			}
+			evs := typed(3, c.more)
+			if c.tap == "" {
+				evs = append(evs, key.Event{Name: key.NameReturn, State: key.Press})
+			} else {
+				for _, n := range r.AppendSemantics(nil) {
+					if n.Desc.Label == c.tap {
+						p := f32.Pt(float32(n.Desc.Bounds.Min.X+20), float32(n.Desc.Bounds.Min.Y+20))
+						evs = append(evs, pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: p},
+							pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: p})
+						break
+					}
+				}
+			}
+			r.Queue(evs...)
+			frame()
+			frame()
+			if got, caret := v.cmp.ed.Text(), caretOf(&v.cmp.ed); got != c.want || caret != len(c.want) {
+				t.Errorf("%q with the caret at %d, want %q", got, caret, c.want)
+			}
+		})
 	}
 }
