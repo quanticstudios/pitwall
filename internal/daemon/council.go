@@ -19,6 +19,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/fleet"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/parliament"
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/store"
 )
@@ -41,6 +42,9 @@ type seatLaunch struct {
 func (d *Daemon) startCouncil(ctx context.Context, m proto.CouncilStart) error {
 	if d.o.Fleet == nil {
 		return errors.New("this pitwall reads no config.toml, so it has no [council] seats")
+	}
+	if m.Mode == model.ModeParliament {
+		return d.startParliament(ctx, m)
 	}
 	s := d.o.Fleet()
 	cs := s.Council
@@ -113,6 +117,9 @@ func (d *Daemon) startCouncil(ctx context.Context, m proto.CouncilStart) error {
 		return err
 	}
 	if w.Council != nil { // the last council's seats go with it
+		if w.Council.Run != nil {
+			d.dropParliament(tab)
+		}
 		closing = d.closeSeats(w.Council)
 		if w = d.workspace(tab); w == nil {
 			return fmt.Errorf("no tab for pane %s", m.Pane)
@@ -240,6 +247,10 @@ func (d *Daemon) councilOf(pane string) *model.Workspace {
 // council, if pane is a seat. Callers hold d.mu.
 func (d *Daemon) councilTurn(pane, reply string, now time.Time) {
 	if w := d.councilOf(pane); w != nil {
+		if w.Council.Run != nil {
+			d.parliamentEvent(w.ID, parlEvent{pane: pane, reply: reply, ran: d.statuslines[pane].Model})
+			return
+		}
 		d.councilStep(w, council.TurnEnded(w.Council, pane, reply, now), now)
 	}
 }
@@ -249,6 +260,10 @@ func (d *Daemon) councilTurn(pane, reply string, now time.Time) {
 func (d *Daemon) councilGone(w *model.Workspace, pane string, cause model.CouncilFailCause, reason string) {
 	if w != nil && w.Council.Seat(pane) != nil {
 		now := time.Now()
+		if w.Council.Run != nil {
+			d.parliamentEvent(w.ID, parlEvent{pane: pane, failed: "its pane closed"})
+			return
+		}
 		d.councilStep(w, council.SeatFailed(w.Council, pane, cause, reason, now), now)
 	}
 }
@@ -258,6 +273,10 @@ func (d *Daemon) councilGone(w *model.Workspace, pane string, cause model.Counci
 func (d *Daemon) councilFailed(pane, detail string) {
 	if w := d.councilOf(pane); w != nil {
 		now := time.Now()
+		if w.Council.Run != nil {
+			d.parliamentEvent(w.ID, parlEvent{pane: pane, failed: "its turn failed: " + cmp.Or(detail, "an error"), down: limitHit(detail, now)})
+			return
+		}
 		d.councilStep(w, council.SeatFailed(w.Council, pane, model.FailTurnError, "its turn failed: "+cmp.Or(detail, "an error"), now), now)
 	}
 }
@@ -325,7 +344,11 @@ func (d *Daemon) relayVerdict(c *model.Council, now time.Time) {
 	if i := slices.IndexFunc(c.Seats, func(s model.CouncilSeat) bool { return s.Name == c.Chair }); i >= 0 {
 		from = cmp.Or(c.Seats[i].Pane, from)
 	}
-	d.mail.queue[c.Pane] = append(d.mail.queue[c.Pane], letter{from: from, text: c.Handoff()})
+	text := c.Handoff()
+	if c.Run != nil {
+		text = parliament.Handoff(c.Run)
+	}
+	d.mail.queue[c.Pane] = append(d.mail.queue[c.Pane], letter{from: from, text: text})
 	c.SentAt = now
 	d.queuesChanged()
 	d.wake(c.Pane, 0)
@@ -354,6 +377,8 @@ func (d *Daemon) sendCouncil(m proto.CouncilSend) error {
 
 // stopCouncil stops m's tab's council and closes its seats' panes.
 func (d *Daemon) stopCouncil(m proto.CouncilStop) error {
+	d.parl.step.Lock() // a step under way ends first
+	defer d.parl.step.Unlock()
 	d.mu.Lock()
 	w := d.workspace(m.WorkspaceID)
 	if w == nil || w.Council == nil {
@@ -362,6 +387,9 @@ func (d *Daemon) stopCouncil(m proto.CouncilStop) error {
 	}
 	c := w.Council
 	if c.Sitting() {
+		if c.Run != nil {
+			d.stopParliament(w.ID, c)
+		}
 		c.Phase, c.Ended = model.CouncilStopped, time.Now()
 	}
 	closing := d.closeSeats(c)

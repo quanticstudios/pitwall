@@ -42,6 +42,8 @@ type Host struct {
 	Check func(p model.Proposal, c model.Criterion) (e model.Evidence, ok bool)
 	// Waiting reports whether the agent in pane waits for the user.
 	Waiting func(pane string) bool
+	// Alive reports whether pane still runs, for Resume; nil for none does.
+	Alive func(pane string) bool
 }
 
 type engine struct {
@@ -220,7 +222,7 @@ func Resume(p *model.Parliament, h Host) {
 	e.event("run.resumed", "")
 	for i := range len(p.Jobs) {
 		j := &p.Jobs[i]
-		if j.State != model.JobRunning {
+		if j.State != model.JobRunning || h.Alive != nil && h.Alive(j.Pane) {
 			continue
 		}
 		j.State, j.Pane, j.Why, j.Ended = model.JobFailed, "", "the pitwall daemon restarted", h.Now

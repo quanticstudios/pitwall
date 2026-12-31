@@ -15,8 +15,8 @@ import (
 // idPattern is an ID the host issues.
 var idPattern = regexp.MustCompile(`\b[EPSODK]\d+\b`)
 
-// snapshot names a text, so a check of one version never counts for another.
-func snapshot(text string) string {
+// Snapshot names a text, so a check of one version never counts for another.
+func Snapshot(text string) string {
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:6])
 }
@@ -163,7 +163,7 @@ func (e engine) eligible(p model.Proposal) bool {
 
 // addProposal enters text as an option of its own and runs its checks.
 func (e engine) addProposal(p model.Proposal) string {
-	p.ID, p.Snapshot = fmt.Sprintf("P%d", len(e.Proposals)+1), snapshot(p.Text)
+	p.ID, p.Snapshot = fmt.Sprintf("P%d", len(e.Proposals)+1), Snapshot(p.Text)
 	e.Proposals = append(e.Proposals, p)
 	e.runGates(p)
 	return p.ID

@@ -438,7 +438,7 @@ func (e engine) closeRound() {
 			continue
 		}
 		parent := e.proposal(s.Revision.ParentProposalID)
-		if snapshot(strings.Join(strings.Fields(s.Revision.Proposal), " ")) == snapshot(strings.Join(strings.Fields(parent.Text), " ")) {
+		if Snapshot(strings.Join(strings.Fields(s.Revision.Proposal), " ")) == Snapshot(strings.Join(strings.Fields(parent.Text), " ")) {
 			continue
 		}
 		revised = true

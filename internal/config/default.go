@@ -60,6 +60,8 @@ func defaults() Config {
 	c.Fleet = defaultFleet()
 	rounds, on, sitOut := float64(DefaultCouncilRounds), true, float64(DefaultCouncilSitOutAt)
 	c.Council = Council{Seats: []string{}, Rounds: &rounds, SendVerdict: &on, SitOutAt: &sitOut}
+	limit := 0.0
+	c.Parliament = Parliament{Enabled: &off, Depth: "auto", MinDepth: "quick", TimeLimit: &limit}
 	return c
 }
 

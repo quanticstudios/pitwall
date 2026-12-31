@@ -17,6 +17,7 @@ import (
 )
 
 const councilUsage = `usage: pitwall council [-s session] [tab] [--rounds 1|2] [--diff] [--file path]... [--since dur] "question"
+       pitwall council [-s session] [tab] --parliament [--depth auto|quick|standard|deep] [--pin role=seat]... [--role role]... [--follow-up] [--diff] [--file path]... [--since dur] "question"
        pitwall council [-s session] [tab] --stop | --send | --json
 
 Put a question from a tab's agent to the [council] seats: each answers
@@ -25,7 +26,14 @@ the tab's agent. --diff gives the seats the branch's changes, --file a
 file, --since the agent's chat from that long ago (30m). --stop stops the
 council and closes its seats; --send sends a verdict send_verdict held;
 --json prints the tab's council: its seats, their panes and turns, and the
-verdict.`
+verdict.
+
+--parliament gives the seats roles instead: they write separate openings,
+one argues against, a Clerk lists the disputes, facts are checked, the open
+ones get a short debate, and a Speaker rules. --depth is how thorough it is,
+--pin holds a seat to a role (--pin speaker=Opus), --role asks for an opening
+role such as researcher, and --follow-up goes on from the tab's last ruling.
+It needs enabled = true under [parliament].`
 
 // stringList is a repeatable string flag.
 type stringList []string
@@ -44,8 +52,13 @@ func councilCommand(args []string, out io.Writer) error {
 	stop := flags.Bool("stop", false, "")
 	send := flags.Bool("send", false, "")
 	asJSON := flags.Bool("json", false, "")
-	var files stringList
+	parl := flags.Bool("parliament", false, "")
+	depth := flags.String("depth", "", "")
+	followUp := flags.Bool("follow-up", false, "")
+	var files, pins, roles stringList
 	flags.Var(&files, "file", "")
+	flags.Var(&pins, "pin", "")
+	flags.Var(&roles, "role", "")
 	args, err := parseFlags(flags, args)
 	if errors.Is(err, flag.ErrHelp) {
 		_, err := fmt.Fprintln(out, councilUsage)
@@ -54,6 +67,20 @@ func councilCommand(args []string, out io.Writer) error {
 	ending := *stop || *send || *asJSON
 	if err != nil || btoi(*stop)+btoi(*send)+btoi(*asJSON) > 1 || ending && len(args) > 1 || !ending && (len(args) < 1 || len(args) > 2) {
 		return errors.New(councilUsage)
+	}
+	if !*parl && (*depth != "" || *followUp || len(pins)+len(roles) > 0) {
+		return errors.New("--depth, --pin, --role and --follow-up go with --parliament")
+	}
+	if *parl && (*rounds != 0 || ending) {
+		return errors.New("--parliament takes no --rounds, --stop, --send or --json")
+	}
+	held := map[string]string{}
+	for _, p := range pins {
+		role, seat, ok := strings.Cut(p, "=")
+		if !ok || !slices.Contains(config.PinRoles, role) || seat == "" {
+			return fmt.Errorf("--pin is role=seat, with a role of %s, not %q", strings.Join(config.PinRoles, ", "), p)
+		}
+		held[role] = seat
 	}
 	tab := ""
 	if len(args) == 2 || ending && len(args) == 1 {
@@ -104,6 +131,12 @@ func councilCommand(args []string, out io.Writer) error {
 	}
 	start := proto.CouncilStart{Pane: agent, Question: args[len(args)-1], Rounds: *rounds,
 		Context: model.CouncilContext{Diff: *diff, Files: files}}
+	if *parl {
+		if m.Level < proto.ParliamentLevel {
+			return errors.New("the daemon is older than this pitwall; restart it to use --parliament")
+		}
+		start.Mode, start.Depth, start.Pins, start.Roles, start.FollowUp = model.ModeParliament, *depth, held, roles, *followUp
+	}
 	if *since > 0 {
 		start.Context.ChatSince = time.Now().Add(-*since)
 	}
@@ -133,6 +166,17 @@ func printCouncil(out io.Writer, st model.State, w model.Workspace) error {
 		return errors.New("the daemon started no council")
 	}
 	c := ws.Council
+	if p := c.Run; p != nil {
+		lines := []string{"parliament on " + tabTitle(w)}
+		var seats []string
+		for _, s := range p.Seats {
+			seats = append(seats, s.Name)
+		}
+		lines = append(lines, "seats "+strings.Join(seats, ", "), fmt.Sprintf("at most %d agent turns, until %s", p.CallCap, p.Deadline.Local().Format("15:04")))
+		lines = append(lines, p.Limits...)
+		_, err := fmt.Fprintln(out, strings.Join(lines, "\n"))
+		return err
+	}
 	var seats, sat []string
 	for _, s := range c.Seats {
 		if s.State == model.SeatSatOut || s.State == model.SeatFailed {

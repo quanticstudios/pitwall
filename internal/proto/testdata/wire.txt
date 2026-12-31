@@ -1,4 +1,4 @@
-18.168
+18.169
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -12,15 +12,23 @@ model.BranchStats{Additions int; Deletions int; MergeStatus model.MergeStatus; A
 model.Chat{ID string; WorkspaceID string; Provider model.Provider; Model string; Effort string; Mode string; Title string; RecentPrompt string; Pinned bool; State string; Pending int; Queued int; QueueHeld string; Turns int; Seq int64; UpdatedAt time.Time; Terminal string; HandoffRecap string}
 model.ChatQueue{N int; Held string}
 model.Check{Name string; State model.CheckState; Status string; URL string; Workflow string; Started time.Time; Finished time.Time}
+model.Claim{Text string; Basis string; EvidenceIDs []string; CriterionIDs []string}
 model.Clipboard{Seq uint64; Text string}
 model.ClosedTab{ID string; Tab model.Workspace; Pane model.Pane; Session string; Origin model.Origin; Group model.Project; PR int; ClosedAt time.Time; End model.WorkerEvent; Gone bool; FinishedWorker bool}
-model.Council{Pane string; Question string; Context model.CouncilContext; Seats []model.CouncilSeat; Chair string; Rounds int; Phase model.CouncilPhase; Started time.Time; Ended time.Time; Verdict *model.CouncilVerdict; Hold bool; SentAt time.Time; Errors []string}
+model.Council{Pane string; Question string; Context model.CouncilContext; Seats []model.CouncilSeat; Chair string; Rounds int; Phase model.CouncilPhase; Started time.Time; Ended time.Time; Verdict *model.CouncilVerdict; Hold bool; SentAt time.Time; Errors []string; Mode string; Run *model.Parliament}
 model.CouncilContext{ChatSince time.Time; Diff bool; Files []string}
 model.CouncilSeat{Name string; Model string; Effort string; Provider model.Provider; Pane string; State model.CouncilSeatState; FailCause model.CouncilFailCause; Reason string; Turns []model.CouncilTurn}
 model.CouncilSplit{Point string; Votes []model.CouncilVote}
 model.CouncilTurn{Round int; Text string; Position string; RepliesTo []string; Started time.Time; Ended time.Time; Tokens int64}
 model.CouncilVerdict{Chair string; Agreed []string; Splits []model.CouncilSplit; Next string; Raw string; Parsed bool}
 model.CouncilVote{Seat string; For bool; Reason string}
+model.Criterion{ID string; Host bool; CriterionDraft model.CriterionDraft}
+model.CriterionDraft{Label string; Kind string; SourceSpan *string; Check string}
+model.DebateReply{IssueID string; Position string; StrongestOtherPoint string; Response string; NewClaims []model.Claim; EvidenceIDs []string; Concession *string; RemainingGap *string; Revision *model.Revision}
+model.DebateRound{Round int; Before int; Defend *model.DebateReply; Challenge *model.DebateReply; NewEvidence []string; Incomplete bool; Closed bool}
+model.Disposition{ObjectionID string; Status string; DuplicateOf *string; Reason string}
+model.Docket{Issues []model.IssueDraft; Dispositions []model.Disposition; CommonGround []model.Claim; UniqueFindings []model.UniqueFinding; MissingCover []string}
+model.Evidence{ID string; Kind string; Origin string; SourceGroup string; Locator string; ObservedAt time.Time; SubjectID string; CriterionID string; Snapshot string; Excerpt string; Result string; Shared bool}
 model.FleetActor{Kind model.FleetActorKind; Workspace string; Pane string; Orchestrator string}
 model.FleetMessage{ID string; At time.Time; Seq uint64; From model.FleetActor; To model.FleetActor; Kind model.FleetMessageKind; State model.FleetMessageState; Excerpt string; Broadcast string}
 model.FleetMeta{Ticket string; Title string; Stack string}
@@ -35,34 +43,53 @@ model.Form{ID string; WorkspaceID string; PaneID string; Spec string; Title stri
 model.Headline{Turn string; Text string}
 model.Inbox{Items []model.InboxItem; Moving int}
 model.InboxItem{Kind model.InboxKind; WorkspaceID string; PaneID string; At int64; Tab string; Text string; Command string; Answers []string; Form string; Answer bool}
+model.Issue{ID string; IssueDraft model.IssueDraft; Host bool; Stop string; Outcome string; Checked bool; Finding *model.Verification; Rounds []model.DebateRound}
+model.IssueDraft{Question string; ProposalIDs []string; SubmissionIDs []string; ObjectionIDs []string; CriterionIDs []string; Support string; Counter string; EvidenceIDs []string; Impact string; Check string; Severity string; Type string}
 model.Lane{Name string; Start time.Time; Nudged bool; Told bool; Escalated bool; Timebox time.Duration; Nudge string; Agent string; Face *model.AgentFace; Skills []string; SkillWarnings []string; Driver string; Model string; Effort string; PrevDriver string; PrevModel string; RouteReason string; Route *model.FleetRoute; Outcome *model.FleetOutcome; OrigStart time.Time; AttemptStart time.Time; NudgedAt time.Time; ToldAt time.Time; EscalatedAt time.Time; Stages []model.StageStep; StageIndex int; SignOff *model.StageSignOff; PendingAdvance *model.StageAdvance; Local bool; CISent int; CISentAt time.Time}
 model.LimitResume{PaneID string; SessionID string; Provider model.Provider; Turn time.Time; Since time.Time; Resets time.Time; Message string; Pending bool; Drafting bool}
 model.LoadUser{Kind model.LoadUserKind; Name string; Agent string; WorkspaceID string; PaneID string; CPUPct float64; MemBytes uint64}
 model.MachineLoad{CPU int; Mem int; DiskFree int; CPUPegged bool; Seq uint64; Detail *model.MachineLoadDetail}
 model.MachineLoadDetail{PerCore []int; LoadAvg [3]float64; MemUsedBytes uint64; MemTotalBytes uint64; SwapUsedBytes uint64; SwapTotalBytes uint64; DiskUsedBytes uint64; DiskTotalBytes uint64; DiskMount string; TopUsers []model.LoadUser}
+model.Motion{Domain string; Secondary *string; Kind string; Objective string; Proposal *string; HasProposal bool; Criteria []model.CriterionDraft; Complexity int; Consequence int; Uncertainty int; EvidenceNeeded bool; Testable bool; MissingInputs []string}
+model.Objection{ID string; Target string; Consequence string; Check string; CriterionIDs []string; EvidenceIDs []string; Severity string}
 model.Origin{Daemon string; Session string}
 model.Orphan{Root string; Path string; Branch string; Committed time.Time; Teardown string; Dirty bool}
 model.Overlap{WorkspaceID string; Branch string; Files []string; Conflicts int}
 model.PR{Number int; State model.PRState; Draft bool; URL string; Review model.Review; ChangeRequests []string; Conflicts bool; Checks []model.Check; Head string; Base string; Reason model.Reason; Detail string; MergedAt time.Time}
 model.Pane{ScrollbackFile string; ID string; WorkspaceID string; Cmd []string; Model string; Effort string; Cwd string; Title string; TmuxTitle string; TmuxHoldFailed bool; Exited bool; ExitCode int; ExitUnknown bool; Held bool; Provider model.Provider; SessionID string; LimitResume *model.LimitResume; ResumeCmd []string; Prompt string; LastPromptAt time.Time; AgentMode string; Transcript string; CacheExpires time.Time; CacheHour bool; HooksMissing bool; RemoteControl bool; Env []string; History *model.PaneHistory; Program *model.Program}
 model.PaneHistory{Cols int; SavedAt time.Time; Data []uint8}
+model.Parliament{ID string; State model.ParliamentState; Question string; Notes []string; Prior *model.ParliamentPrior; Prompts string; Depth string; Effective string; MinDepth string; FixedTime bool; Required []string; Pins map[string]string; Seed uint64; Domain string; Secondary string; Calls int; CallCap int; Rounds int; RoundCap int; Checks int; CheckCap int; Started time.Time; Deadline time.Time; Seats []model.ParliamentSeat; Slate map[string]string; Motion *model.Motion; Criteria []model.Criterion; Jobs []model.ParliamentJob; Submissions []model.Submission; Proposals []model.Proposal; Evidence []model.Evidence; Issues []model.Issue; Docket *model.Docket; Ruling *model.Ruling; First *model.Ruling; Limits []string; FailCode string; FailWhy string; Events []model.ParliamentEvent; SpeakerNotes []string}
+model.ParliamentEvent{Seq int; At time.Time; Kind string; Stage model.ParliamentState; Note string}
+model.ParliamentJob{ID string; Role string; Seat string; Model string; Pane string; State model.JobState; Attempt int; Round int; Issue string; For string; Labels map[string]string; Started time.Time; Due time.Time; Ended time.Time; Reply string; Why string; Errors []string}
+model.ParliamentPrior{Run string; Question string; Verdict string; Answer string; Evidence []model.Evidence}
+model.ParliamentSeat{Name string; Provider model.Provider; Model string; Family string; Effort string; Down string}
 model.Popup{Pane string; Width string; Height string; Title string}
 model.PortBlock{First int; Last int}
 model.Program{App string; State string; Kind string; Progress int; Message string; UpdatedAt time.Time}
 model.Project{ID string; SessionID string; Name string; Root string; Kind model.ProjectKind; Color string; Icon string}
+model.Proposal{ID string; Submission string; Parent string; Components []string; Text string; Snapshot string}
 model.RemoteSession{Host string; Session string; Forget []string}
 model.RemoteWorker{ID string; Host string; Parent string; Since time.Time; Lost string}
 model.Report{Tab string; Pane string; Name string; PR int; Status model.ReportStatus; Line string; Body string; Turn uint64; At time.Time}
+model.Revision{ParentProposalID string; Proposal string}
+model.Ruling{Verdict string; SelectedIDs []string; Answer string; Rationale string; Alternatives []model.RulingAlternative; Criteria []model.RulingCriterion; Disputes []model.RulingDispute; Dissent *string; Reversal *string; Uncertainties []string; EvidenceIDs []string; NextStep *string; Question *string; CloseCall bool}
+model.RulingAlternative{ProposalID string; Reason string}
+model.RulingCriterion{CriterionID string; Status string; Reason string; EvidenceIDs []string}
+model.RulingDispute{IssueID string; Resolution string; Reason string; EvidenceIDs []string}
 model.Server{PID int; Name string; Ports []int; Agent bool}
 model.Session{ID string; Name string; Order []string; UsedAt time.Time; Windows int; Remotes []model.RemoteSession; Killing bool; Origin model.Origin; Workers []model.RemoteWorker; FleetOwner string}
 model.StageAdvance{FromIndex int; TargetIndex int; Spec string; Report string; SignedOff bool; Fix bool; Note string}
 model.StageSignOff{NextAgent string; Spec string; Summary string; Report string; Images []string; MoreImages bool; Error string; Dismissed bool; OpenedAt time.Time}
 model.StageStep{Agent string; Face *model.AgentFace; Pane string; Model string; Driver string; StartedAt time.Time; FinishedAt time.Time; SignedOff time.Time; Spec string; Hold string}
 model.State{Version uint64; Daemon string; Sessions []model.Session; Projects []model.Project; Workspaces []model.Workspace; Panes []model.Pane; Activities []model.Activity; Stats map[string]model.BranchStats; PRs map[string]model.PR; Notice string; Clipboard model.Clipboard; Overlaps map[string][]model.Overlap; Tasks []model.Task; Queued map[string]int; Drafting map[string]bool; DraftHeld map[string]bool; ChatQueues map[string]model.ChatQueue; Delivered map[string]uint64; Listening map[string][]int; Servers map[string][]model.Server; DevProxyPort int; Skillshare bool; Chats []model.Chat; Closed []model.ClosedTab; Starts map[string]model.TabStart; Forms []model.Form; Away map[string]model.Away; Reports map[string][]model.Report; Headlines map[string][]model.Headline; Inbox model.Inbox; Load *model.MachineLoad; WorkerHistory map[string][]model.WorkerEvent; Fleet map[string]model.FleetPlan; Faces map[string]model.AgentFace}
+model.Submission{ID string; Role string; Seat string; ProposalID string; SubmissionDraft model.SubmissionDraft}
+model.SubmissionDraft{Summary string; Proposal *string; Claims []model.Claim; Objections []model.Objection; Assumptions []string; Checks []string; Reversal string}
 model.Tab{ID string; Name string; Title string; Layout *layout.Node}
 model.TabStart{SessionID string; SessionName string; Parent string; ParentPane string}
 model.Task{FreshWorktree bool; NextStart time.Time; Repeat time.Duration; Profile string; ID string; SessionID string; GroupID string; Dir string; Worktree string; Base string; Branch string; Cmd []string; Env []string}
 model.TaskRun{Pane string; Base string}
+model.UniqueFinding{SubmissionID string; Finding string; EvidenceIDs []string}
+model.Verification{IssueID string; Finding string; ClaimChecked string; Observation string; EvidenceIDs []string; Limits []string; NextCheck *string}
 model.WorkerEvent{State model.LaneState; At time.Time}
 model.Workspace{Automation string; Profile string; ID string; SessionID string; ProjectID string; Name string; NameSet bool; Label string; Branch string; Path string; FleetMeta model.FleetMeta; WorktreeRoot string; TaskRun *model.TaskRun; Ports model.PortBlock; RepoRoot string; RepoCommonDir string; Origin string; Trust *pinned.Repo; TrustLost string; Detached bool; Pinned bool; Settled time.Time; AutoSettleOptOut bool; AutoMerge model.AutoMerge; SnoozedUntil time.Time; SnoozedAt time.Time; FocusedAt time.Time; Color string; Parent string; RemoteParent bool; ClientID bool; Status string; Lane model.Lane; UpdatedAt time.Time; Tabs []model.Tab; ActiveTab string; Chat string; Monitor bool; Popup *model.Popup; Council *model.Council}
 model.WorktreeFrom{Kind model.WorktreeKind; Ref string; PR int}
@@ -123,7 +150,7 @@ proto.CloseTab{WorkspaceID string; TabID string}
 proto.CommandResult{Pane string; ID uint64; Blocks []vt.CommandBlock; Integrated bool; More bool}
 proto.Commands{Pane string; ID uint64}
 proto.CouncilSend{WorkspaceID string}
-proto.CouncilStart{Pane string; Question string; Context model.CouncilContext; Rounds int; Programs map[string]string}
+proto.CouncilStart{Pane string; Question string; Context model.CouncilContext; Rounds int; Programs map[string]string; Mode string; Depth string; Pins map[string]string; Roles []string; FollowUp bool}
 proto.CouncilStop{WorkspaceID string}
 proto.DeleteGroup{GroupID string}
 proto.DeleteWorkspace{WorkspaceID string; RemoveBranch bool; Force bool; Teardown string; SkipTeardown bool}
