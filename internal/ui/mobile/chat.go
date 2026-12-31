@@ -129,6 +129,7 @@ type chatView struct {
 	*chatDraft
 	pane       string
 	data       phone.Chat
+	kept       bool // data is from the last time the chat was open; its "reset" is still to come
 	tab        remote.Tab
 	tabUpdates uint64
 	list       layout.List
@@ -223,7 +224,7 @@ func (c *chatView) reset(e phone.Entries) {
 			same[x.Seq] = r
 		}
 	}
-	c.entryRows = same
+	c.entryRows, c.kept = same, false
 	c.streamSeq = 0
 	c.toEnd()
 }
@@ -515,7 +516,7 @@ func linkButtonWhen(gtx C, th *theme.Theme, c *widget.Clickable, s string, live 
 
 // older loads the page before the first entry once the top is near.
 func (c *chatView) older(env chatEnv) {
-	if c.loading || !c.data.More || len(c.data.Entries) == 0 || c.list.Position.First > 1 || env.Do == nil {
+	if c.loading || c.kept || !c.data.More || len(c.data.Entries) == 0 || c.list.Position.First > 1 || env.Do == nil {
 		return
 	}
 	c.loading = true
@@ -530,6 +531,9 @@ func (c *chatView) older(env chatEnv) {
 			return
 		}
 		c.loading = false
+		if c.data.First() != first {
+			return // a reset came in between, and this page goes above what it dropped
+		}
 		if err != nil {
 			c.data.More = false
 			return
@@ -786,8 +790,9 @@ func (c *chatView) userEntry(gtx C, th *theme.Theme, r *entryRow, src string) D 
 		r.flat = mdview.Plain(src, blocks)
 		r.doc.Set(blocks)
 		r.text, r.parsed = src, true
-		r.doc.Size, r.doc.NoteSize, r.doc.Follow, r.doc.Leading = promptSize, promptSize*0.875, c.tap, readLeading
+		r.doc.Size, r.doc.NoteSize, r.doc.Leading = promptSize, promptSize*0.875, readLeading
 	}
+	r.doc.Follow = c.tap // the row can be from this chat as it was open before
 	if r.flat {
 		return prompt(gtx, th, src, 1)
 	}
@@ -852,8 +857,9 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 		}
 		r.doc.Update(blocks) // a streaming reply keeps the folds the user opened
 		r.text, r.files, r.live, r.parsed = src, c.files, live, true
-		r.doc.Size, r.doc.NoteSize, r.doc.Follow, r.doc.Leading = size, size*0.875, c.tap, readLeading
+		r.doc.Size, r.doc.NoteSize, r.doc.Leading = size, size*0.875, readLeading
 	}
+	r.doc.Follow = c.tap
 	return r.doc.Layout(gtx, th)
 }
 

@@ -607,12 +607,15 @@ type keptLog struct {
 const maxLogs = 6
 
 func (a *App) keepLog() {
-	if a.chat == nil || len(a.chat.data.Entries) == 0 {
+	if a.chat == nil {
 		return
 	}
 	l := keptLog{a.chatM, a.chat.pane, a.chat.data, a.chat.entryRows}
 	l.data.Pending = nil
 	a.logs = slices.DeleteFunc(a.logs, func(o keptLog) bool { return o.machine == l.machine && o.pane == l.pane })
+	if len(l.data.Entries) == 0 {
+		return
+	}
 	a.logs = append(a.logs, l)
 	if len(a.logs) > maxLogs {
 		a.logs = slices.Delete(a.logs, 0, 1)
@@ -634,7 +637,7 @@ func (a *App) showChat(machine, pane string) {
 	c := newChat(pane)
 	key := phone.NS(machine, pane)
 	if i := slices.IndexFunc(a.logs, func(l keptLog) bool { return l.machine == machine && l.pane == pane }); i >= 0 {
-		c.data, c.entryRows = a.logs[i].data, a.logs[i].rows
+		c.data, c.entryRows, c.kept = a.logs[i].data, a.logs[i].rows, true
 	}
 	if draft := a.drafts[key]; draft != nil {
 		c.chatDraft = draft

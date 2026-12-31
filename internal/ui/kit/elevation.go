@@ -83,15 +83,20 @@ func Border(gtx layout.Context, rect image.Rectangle, r, w int, c color.NRGBA) {
 // FillRound fills rect with c, corners r. It looks as clip.UniformRRect
 // does, but only the strips with the corners are a path, which the GPU
 // rasterizes over its whole area and then draws; the rest is one plain
-// rectangle. For whole pixels: under a scale the strips can show seams.
+// rectangle. A button's shape stays one path: it gains little, and the
+// strips would show seams under the scale of a press.
 func FillRound(gtx layout.Context, rect image.Rectangle, r int, c color.NRGBA) {
-	r = min(r, rect.Dy()/2)
+	r = max(r, 0)
+	if rect.Dy() < 3*r {
+		paint.FillShape(gtx.Ops, c, clip.UniformRRect(rect, r).Op(gtx.Ops))
+		return
+	}
 	strips(gtx, rect, r, func() { paint.FillShape(gtx.Ops, c, clip.UniformRRect(rect, r).Op(gtx.Ops)) })
 	paint.FillShape(gtx.Ops, c, clip.Rect{Min: image.Pt(rect.Min.X, rect.Min.Y+r), Max: image.Pt(rect.Max.X, rect.Max.Y-r)}.Op())
 }
 
 // EdgeRound is Border as FillRound draws: the band's sides are plain
-// rectangles.
+// rectangles. For whole pixels, not under a scale.
 func EdgeRound(gtx layout.Context, rect image.Rectangle, r, w int, c color.NRGBA) {
 	r = max(min(r, rect.Dy()/2), w)
 	strips(gtx, rect, r, func() { Border(gtx, rect, r, w, c) })

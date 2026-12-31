@@ -636,7 +636,9 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 			int selStart = deleteStart();
 			int selEnd = deleteEnd();
 			int before = selStart - imeToRunes(nhandle, imeToUTF16(nhandle, selStart) - beforeChars);
-			int after = imeToRunes(nhandle, imeToUTF16(nhandle, selEnd) + afterChars) - selEnd;
+			int end = imeToUTF16(nhandle, selEnd);
+			// A keyboard may ask for Integer.MAX_VALUE, all there is.
+			int after = imeToRunes(nhandle, end + Math.min(afterChars, Integer.MAX_VALUE - end)) - selEnd;
 			return deleteSurroundingTextInCodePoints(before, after);
 		}
 
@@ -809,7 +811,7 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 			int start = deleteStart();
 			int end = deleteEnd();
 			if (after > 0) {
-				imeReplace(nhandle, end, end + after, "");
+				imeReplace(nhandle, end, end + Math.min(after, Integer.MAX_VALUE - end), "");
 			}
 			if (before > 0) {
 				imeReplace(nhandle, Math.max(0, start - before), start, "");

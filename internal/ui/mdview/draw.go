@@ -995,7 +995,7 @@ func (d *Doc) graph(gtx gl.Context, th *theme.Theme, g *Graph) gl.Dimensions {
 	r := image.Rect(0, 0, w, dh+2*pad)
 	rad := gtx.Dp(theme.RadiusPopover)
 	paint.FillShape(gtx.Ops, panel, clip.UniformRRect(r, rad).Op(gtx.Ops))
-	frame(gtx, r.Max, rad, th.BorderSubtle)
+	kit.Border(gtx, r, rad, 1, th.BorderSubtle) // the lightbox scales it
 	cl := clip.UniformRRect(r, rad).Push(gtx.Ops)
 	defer cl.Pop()
 	a := op.Affine(f32.Affine2D{}.Offset(f32.Pt(float32(-bounds.Min.X), float32(-bounds.Min.Y))).Scale(f32.Point{}, f32.Pt(scale, scale)).Offset(f32.Pt(float32((w-dw)/2), float32(pad)))).Push(gtx.Ops)
