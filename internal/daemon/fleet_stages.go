@@ -733,7 +733,10 @@ func (d *Daemon) advanceStage(ctx context.Context, wsID, oldPane string, fromIdx
 	}
 	brief := func(limit int) string {
 		report := boundIn(lastReport, limit, reportFile)
-		task := bound(origTask, min(limit, maxFixTask))
+		task := origTask
+		if limit < maxFixTask { // originalTask already cut it to the whole size
+			task = bound(task, limit)
+		}
 		if isFix {
 			return fleet.StageFixBrief(fromAgent, nextAgent, task, effectiveSpec, report, stat)
 		}

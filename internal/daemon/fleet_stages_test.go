@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1149,6 +1150,28 @@ func TestStageHandoffKeepsOldPaneReply(t *testing.T) {
 	}
 	if r := d.read(proto.Read{Pane: engPane}); r.Err == "" {
 		t.Fatalf("engineer reply outlived closed history: %+v", r)
+	}
+}
+
+// A task too long to quote whole says how much of it is missing.
+func TestStageHandoffSaysHowMuchTaskIsCut(t *testing.T) {
+	senv := setupStageSkills(t)
+	s := stageSettings()
+	d, f, repo := newStageDaemon(t, &s, map[string]bool{"claude": true, "codex": true, "agy": true}, senv)
+	task := "Add cache. " + strings.Repeat("x", 40<<10)
+	if err := d.newWorkspace(t.Context(), proto.NewWorkspace{
+		Root: repo, ParentPane: "po", Name: "long-task", Agent: "engineer", LaneBrief: task,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := workspaceByName(snapshot(d), "long-task")
+	prov := fleet.FamilyProvider(modelFamilyForDriver(t, s, w.Lane.Driver, w.Lane.Model))
+	sendStopHook(t, d, d.agentPane(w), prov, "Added cache.\nDONE")
+	waitWorkspaceStage(t, d, "long-task", 1)
+	cmd := f.panes[len(f.panes)-1].cfg.Cmd
+	want := fmt.Sprintf("[pitwall cut the last %d of %d bytes]\n</task>", len(task)-maxFixTask, len(task))
+	if got := cmd[len(cmd)-1]; !strings.Contains(got, want) {
+		t.Fatalf("reviewer prompt lacks %q", want)
 	}
 }
 
