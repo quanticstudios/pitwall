@@ -32,6 +32,9 @@ type File struct {
 	// FleetAct is a token that also carries the fleet.act scope
 	// (fleet_act.go); only GrantFleet writes one.
 	FleetAct string `json:"fleetActToken,omitempty"`
+	// Scopes is a token for each other scope granted (scopes.go); only
+	// GrantScope writes one.
+	Scopes map[string]string `json:"scopeTokens,omitempty"`
 }
 
 var tokenRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -77,6 +80,9 @@ func Rotate(path string) (File, error) {
 	}
 	if f.FleetAct != "" {
 		f.FleetAct = newToken()
+	}
+	for scope := range f.Scopes {
+		f.Scopes[scope] = newToken()
 	}
 	return f, write(path, f)
 }

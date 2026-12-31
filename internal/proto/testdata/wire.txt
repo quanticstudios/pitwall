@@ -1,4 +1,4 @@
-18.166
+18.167
 agent.ScreenCheck{Name string; Pattern string; Matched bool; Line string}
 agent.ScreenTrace{Provider model.Provider; State model.AgentState; Rule string; Matched *agent.ScreenCheck; Checks []agent.ScreenCheck}
 image.Point{X int; Y int}
@@ -172,6 +172,7 @@ proto.OpenForm{ID string; Pane string; Spec string; Update bool}
 proto.OpenPage{Pane string; ID string; URL string}
 proto.OpenPane{WorkspaceID string; TabID string; Target string; Dir layout.Dir; Cmd []string}
 proto.OpenPopup{WorkspaceID string; Pane string; Cmd []string; Dir string; Width string; Height string; Title string; Path string}
+proto.OpenRequest{Chat string; Request session.AgentRequest}
 proto.PageOpened{Pane string; ID string; Opened bool; Here bool; Why string}
 proto.PageWindow{}
 proto.PaneExited{Pane string; ExitCode int}
@@ -192,6 +193,7 @@ proto.RenameWorkspace{WorkspaceID string; Name string}
 proto.ReopenSignOff{WorkspaceID string}
 proto.ReopenTab{ID string; AtRoot bool}
 proto.Reparent{WorkspaceID string; ParentTab string; Origin model.Origin}
+proto.RequestAnswer{ID string; Answer session.AgentAnswer; Path string; Closed bool}
 proto.Resize{Pane string; Cols int; Rows int; CellW int; CellH int}
 proto.RespawnAs{Workspace string; Pane string; Preset string}
 proto.RewindFile{Path string; From string; Status string}
@@ -248,6 +250,8 @@ sample.Host{Name string; Model string; Threads int; Uptime time.Duration; Load [
 sample.Mem{Total uint64; Used uint64; Available uint64; Cached uint64; Free uint64; SwapTotal uint64; SwapUsed uint64}
 sample.Net{Name string; Addr string; RxBps float64; TxBps float64; RxTotal uint64; TxTotal uint64}
 sample.Snapshot{Time time.Time; Host sample.Host; CPU sample.CPU; Mem sample.Mem; Drives []sample.Drive; Nets []sample.Net}
+session.AgentAnswer{Answer string; Text string; URL string; Agent string; Secret string}
+session.AgentRequest{ID string; Kind string; Title string; Text string; URL string; Agent string; Name string; Delivery string; Command string; CreatedAt string}
 session.Attachment{ID string; Kind string; Data string; MimeType string; Name string; SizeBytes int64; Path string; Text string; UploadID string}
 session.FindHit{Item string; At []int; Runes int}
 session.QueuedMessage{CreatedAt string; ID string; Text string; Images []string; Attachments []session.Attachment; Skill *session.Skill; Error string; Alone bool; Sending bool}

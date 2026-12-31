@@ -1034,3 +1034,8 @@ waits as long as the user takes, so give it a long timeout. A form without
 fields is a dashboard: show it in the background with `--id`, change it
 with `--id <id> --update`, and end it with `--close`. The markup is in
 [Forms](usage.md#forms).
+
+In a New task chat, `pitwall request` asks the person at a web client for a
+secret, a link, a handoff to another agent, or feedback. A secret goes to
+one command and never to the agent. See
+[What an agent can ask you for](chat.md#what-an-agent-can-ask-you-for).

@@ -64,6 +64,9 @@
           "$ref": "#/$defs/resolveInput"
         },
         {
+          "$ref": "#/$defs/answerRequest"
+        },
+        {
           "$ref": "#/$defs/set"
         },
         {
@@ -509,6 +512,13 @@
         "token": {
           "type": "string",
           "description": "Required on WebSocket; optional and ignored on the local socket."
+        },
+        "scopeTokens": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional tokens of further scopes from web.json's scopeTokens, or its gitWriteToken, each adding its scope to the connection. One that carries no scope adds nothing. Ignored on the local socket."
         },
         "capabilities": {
           "type": "array",
@@ -996,6 +1006,56 @@
           "items": {
             "$ref": "#/$defs/attachment"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "answerRequest": {
+      "description": "Answer one of the snapshot's agentRequests. Needs agent.requests: in welcome.capabilities only for a connection with it, else refused.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "sessionId",
+        "requestId",
+        "answer"
+      ],
+      "properties": {
+        "type": {
+          "const": "answerRequest"
+        },
+        "id": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "A chat id."
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "answer": {
+          "enum": [
+            "accept",
+            "decline"
+          ]
+        },
+        "secret": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The value for an accepted secret request, 1 byte to 64 KiB with no NUL, and then the only other key. It goes to the command that asked, and into no result, delta, snapshot or log."
+        },
+        "text": {
+          "type": "string",
+          "description": "What the agent reads: at most 8 KiB. Never the secret."
+        },
+        "url": {
+          "type": "string",
+          "description": "http or https, at most 2 KiB, with no user or password. An accepted link needs url or text."
+        },
+        "agent": {
+          "type": "string",
+          "description": "An accepted handoff's new agent, as the client names it. Pitwall starts nothing."
         }
       },
       "additionalProperties": false
@@ -2954,6 +3014,13 @@
             "$ref": "#/$defs/childApproval"
           }
         },
+        "agentRequests": {
+          "description": "What the chat's agent asks the person for and nobody answered yet (answerRequest); absent for none. pitwall's.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agentRequest"
+          }
+        },
         "pendingUserInputs": {
           "type": "array",
           "items": {
@@ -3519,6 +3586,62 @@
         },
         "approval": {
           "$ref": "#/$defs/approval"
+        }
+      }
+    },
+    "agentRequest": {
+      "description": "What a chat's agent asks the person for with pitwall request; pitwall's. Every word is the agent's claim. It never holds an answer.",
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "secret",
+            "link",
+            "handoff",
+            "feedback"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "description": "Why it asks, the handoff's brief, or the draft it wants feedback on."
+        },
+        "url": {
+          "type": "string",
+          "description": "http or https: where the secret comes from, or the link it suggests."
+        },
+        "agent": {
+          "type": "string",
+          "description": "handoff: the agent it suggests."
+        },
+        "name": {
+          "type": "string",
+          "description": "secret: the environment variable the command gets."
+        },
+        "delivery": {
+          "enum": [
+            "env",
+            "file"
+          ],
+          "description": "secret: the value in the variable, or in a private file whose path is in it."
+        },
+        "command": {
+          "type": "string",
+          "description": "secret: the one command that gets it."
+        },
+        "createdAt": {
+          "type": "string"
         }
       }
     },

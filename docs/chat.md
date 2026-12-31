@@ -230,6 +230,36 @@ A daemon older than the window can't save secrets. The form says so and
 keeps what you typed, and a pasted key stays out of the draft until you
 update the daemon or choose **Paste as text**.
 
+## What an agent can ask you for
+
+The agent of a New task chat can ask for a password or key, a link, a
+handoff to another agent, or feedback while its turn runs. It runs
+`pitwall request` and waits; the chat shows as waiting for you.
+
+```sh
+pitwall request secret DEPLOY_KEY --title "The staging deploy key" -- ./deploy.sh staging
+pitwall request link --title "Which machine should I use?"
+pitwall request handoff --title "Finish the iOS build" --agent codex --text "The tests pass."
+pitwall request feedback --title "Is this release note right?" --text "Tabs can now ..."
+```
+
+You answer in a web client that shows these cards. pitwall's own window and
+phone app show that the chat waits, and its title, but not the card. No
+client may answer until you run `pitwall web token --grant agent.requests`;
+until then the agent's command fails and says so.
+
+A secret goes to the one command after `--`, in the variable you see on the
+card, or with `--file` as the path of a private file that goes when the
+command ends. The agent never gets the text: it is in no message,
+transcript, log or saved state, and pitwall replaces it with `[secret]` in
+what the command prints. A command that means harm can still send it away
+or print it in another form, and the card only says what the agent claims.
+Read the command, and give keys you can revoke.
+
+`link`, `handoff` and `feedback` print your answer as JSON and exit 0, or 1
+when you decline. `secret` exits with its command's code, or 125 when the
+command did not run.
+
 ## Comments on a plan
 
 A plan waiting for approval takes comments, as the review view takes them

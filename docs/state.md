@@ -15,7 +15,7 @@
 | Socket              | `$XDG_RUNTIME_DIR/pitwall/pitwall.sock`, else on Linux `/run/user/<uid>/pitwall/` when you own it, else `/tmp/pitwall-<uid>/` |
 | Config and themes   | `~/.config/pitwall/` (`$XDG_CONFIG_HOME`)                     |
 | Paired phones       | `~/.local/state/pitwall/remote/` (token hashes, mode 0600)    |
-| Web client token    | `~/.local/state/pitwall/web.json` (mode 0600, `pitwall web token --rotate`; `--grant git.write` adds `gitWriteToken`, `--grant fleet.act` adds `fleetActToken`) |
+| Web client token    | `~/.local/state/pitwall/web.json` (mode 0600, `pitwall web token --rotate`; `--grant git.write` adds `gitWriteToken`, `--grant fleet.act` adds `fleetActToken`, any other scope an entry in `scopeTokens`) |
 | Web client open code | `~/.local/state/pitwall/web-open.json` (a one-time code's hash, `pitwall web open`) |
 | Panes' `BROWSER`    | `~/.local/state/pitwall/pitwall-browser.js`, a script that runs `pitwall open-page`; the daemon writes it at each start |
 | Window state        | `~/.local/state/pitwall/gui.json` (left sidebar state for the window, folders and tabs, and which tabs have the agent panel open) |

@@ -362,6 +362,7 @@ type Daemon struct {
 	watchers       map[*client]struct{}                                     // watch clients: StateMsg and PaneExited, no frames
 	pages          map[string]pageAsk                                       // page id: who asked for it and the window that answers, see page.go
 	useSeq         uint64                                                   // the last client.used
+	asks           []agentAsk                                               // what chats' agents ask the person, see requests.go
 	formOwner      map[string]*client                                       // form id: the connection of its pitwall form, see forms.go
 	formCallbacks  map[string]func(context.Context, proto.FormAnswer) error // daemon-owned forms, see forms.go
 	stageAdvancing map[string]bool                                          // workspace id: stage hand-off in flight, see fleet_stages.go
@@ -1011,17 +1012,18 @@ type client struct {
 	// view is the panes a GUI draws, from proto.View, nil for one below
 	// that Level, which gets every pane's frames; live is those of them it
 	// gets at the live screen, from View.Live. Both guarded by Daemon.mu.
-	view   map[string]bool
-	live   map[string]bool
-	pages  bool   // a GUI on another machine that takes OpenPage, from PageWindow; guarded by Daemon.mu
-	used   uint64 // orders the GUIs by when each was last focused or typed into; guarded by Daemon.mu
-	level  int    // the client's Hello.Level
-	diffs  bool   // the GUI takes FrameRows
-	moves  bool   // the GUI takes FocusDir
-	wake   chan struct{}
-	mu     sync.Mutex
-	state  bool
-	frames map[string]proto.Frame
+	view    map[string]bool
+	live    map[string]bool
+	pages   bool     // a GUI on another machine that takes OpenPage, from PageWindow; guarded by Daemon.mu
+	secrets []string // files given to it by AnswerRequest, which go with it; guarded by Daemon.mu
+	used    uint64   // orders the GUIs by when each was last focused or typed into; guarded by Daemon.mu
+	level   int      // the client's Hello.Level
+	diffs   bool     // the GUI takes FrameRows
+	moves   bool     // the GUI takes FocusDir
+	wake    chan struct{}
+	mu      sync.Mutex
+	state   bool
+	frames  map[string]proto.Frame
 	// sample is the newest MonitorSample not yet sent: a slow window
 	// gets the latest reading, never a backlog.
 	sample *proto.MonitorSample
@@ -1188,6 +1190,7 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 
 	c := &client{conn: conn, nc: nc, level: hello.Level, wake: make(chan struct{}, 1), frames: map[string]proto.Frame{}}
 	defer d.dropForms(c)
+	defer d.dropAsks(c)
 	defer d.dropPages(c)
 	cid := newID()[:6]
 	// errs keeps an input flood into a pane that stopped reading from
@@ -1545,6 +1548,12 @@ func (d *Daemon) serveConn(ctx context.Context, nc net.Conn) {
 		}
 		if f, ok := m.(proto.OpenForm); ok {
 			if err := d.openForm(c, f); err != nil {
+				c.queue(proto.Error{Message: err.Error()})
+			}
+			continue
+		}
+		if r, ok := m.(proto.OpenRequest); ok {
+			if err := d.openRequest(c, r); err != nil {
 				c.queue(proto.Error{Message: err.Error()})
 			}
 			continue

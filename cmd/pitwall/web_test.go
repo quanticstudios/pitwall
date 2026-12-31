@@ -6,6 +6,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -51,7 +52,7 @@ func TestWebGrants(t *testing.T) {
 	if code != 0 || len(f.FleetAct) != 64 || len(f.GitWrite) != 64 || !strings.Contains(out, "fleetActToken") || strings.Contains(out, f.FleetAct) {
 		t.Fatalf("grant: %d %q", code, out)
 	}
-	if code, out, g := run("--grant", "fleet.all"); code != 2 || !strings.Contains(out, "usage") || g != f {
+	if code, out, g := run("--grant", "fleet.all"); code != 2 || !strings.Contains(out, "usage") || !reflect.DeepEqual(g, f) {
 		t.Fatalf("unknown scope: %d %q", code, out)
 	}
 	if code, out, g := run("--revoke", "fleet.act"); code != 0 || g.FleetAct != "" || g.GitWrite != f.GitWrite {

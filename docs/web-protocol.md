@@ -58,6 +58,7 @@ with mode 0600:
 | `pid` | the daemon's process id, so a client can tell a stale file |
 | `gitWriteToken` | only after `pitwall web token --grant git.write`: a second token that may also commit, push and open pull requests ([Git](#git)) |
 | `fleetActToken` | only after `pitwall web token --grant fleet.act`: a token that may also answer workers, change the queue and respawn workers ([Acting on the fleet](#fleet-act)) |
+| `scopeTokens` | an object, only after `pitwall web token --grant <scope>` for a scope other than `git.write` and `fleet.act`: the scope's name and its own 64 hex digits ([Other scopes](#scopes)) |
 
 The token stays the same across daemon restarts. `pitwall web token
 --rotate` writes a new one; the daemon checks every `hello` against the
@@ -109,6 +110,9 @@ in missing history metadata, and reads and streams still check provider
 references before sending transcript data. Include `"richChecks"` to get
 each check's detail in the session list ([prChecks](#prchecks)).
 
+`"scopeTokens": ["<64 hex>"]` adds the scopes of more tokens to the
+connection ([Other scopes](#scopes)).
+
 The server answers with `welcome`:
 
 ```json
@@ -116,7 +120,8 @@ The server answers with `welcome`:
 ```
 
 `capabilities` lists the command types and optional features this
-server accepts, and `git.write` or `fleet.act` when the connection has it. A command
+server accepts, and `git.write`, `fleet.act` and each [other scope](#scopes) the
+connection has. A command
 whose ticket has not landed (say `fork` before ENG-2691) is left out, and a
 client hides what the list lacks. `deltaVersion` is the `version` every
 delta carries (aide's `SESSION_DELTA_VERSION`).
@@ -427,6 +432,7 @@ CLI only.
 | `updateQueue` | `ChatQueue` | `turnId` if steering starts a turn |
 | `resolveApproval` | `ChatApprove` | none |
 | `resolveInput` | `ChatAnswer` | none |
+| `answerRequest`, with `agent.requests` | none: answers an [agent request](#agent-requests) | none |
 | `set` | `ChatSet` | none |
 | `fork` | `ChatFork` | `sessionId`, `workspaceId` of the new chat |
 | `rewind` | `ChatRewind` | none |
@@ -818,6 +824,58 @@ client wins; a later one gets `conflict`
 ```json
 {"type": "result", "id": "9", "ok": false, "code": "conflict", "message": "toolu_01 was answered from cli"}
 ```
+
+<a id="agent-requests"></a>
+### answerRequest
+
+A managed chat's agent can ask the person for a secret, a link, a handoff
+to another agent, or feedback: it runs
+[`pitwall request`](chat.md#what-an-agent-can-ask-you-for), which waits.
+The chat's snapshot then has the card in `agentRequests`, set and unset by
+`session.patch`, and a running turn shows as `awaiting-input`:
+
+```json
+{"type": "deltas", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "deltas": [{"version": 1, "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "seq": 42, "revision": 40, "updatedAt": "2026-12-31T10:00:00.000Z", "type": "session.patch", "set": {"agentRequests": [{"id": "request-1a2b3c4d", "kind": "secret", "title": "The staging deploy key", "text": "The deploy script needs it.", "name": "DEPLOY_KEY", "delivery": "env", "command": "./deploy.sh staging", "createdAt": "2026-12-31T10:00:00.000Z"}]}}]}
+```
+
+A connection with the [`agent.requests` scope](#scopes) answers it:
+
+```json
+{"type": "answerRequest", "id": "11", "sessionId": "0b6c3e1a-5d2f-4c1e-9a7b-3f2e1d0c9b8a", "requestId": "request-1a2b3c4d", "answer": "accept", "secret": "example-only"}
+```
+
+| `kind` | With `accept` |
+| --- | --- |
+| `secret` | `secret`, 1 byte to 64 KiB with no NUL, and nothing else |
+| `link` | `url`, `text`, or both |
+| `handoff` | `agent`, who takes over, and `text` if there is more to say. Pitwall starts nobody: the client does, with `start` or `set` |
+| `feedback` | `text`, or nothing for "fine as it is" |
+
+`decline` takes a `text` with the reason for any kind. A chat has at most
+8 cards open. A card goes when it is answered, when the agent's command
+stops, when the chat closes and when the daemon restarts. The agent cannot
+ask until the scope is granted, and `pitwall request` says how to grant it.
+
+| Code | When |
+| --- | --- |
+| `refused` | the connection lacks `agent.requests` |
+| `not-found` | someone answered first, or the agent no longer waits |
+| `invalid` | the answer does not fit the kind; the message never quotes it |
+| `provider` | the secret's file could not be written; the agent still waits |
+
+The secret goes from this frame to the connection of the one `pitwall
+request` that asked, or with `delivery` `file` into a mode 0600 file in the
+chat's [secrets folder](chat.md#secrets), deleted when that command ends.
+It is in no result, delta, snapshot, event log, log line or prompt, and
+`pitwall request` masks it in what the command prints.
+
+That protects against accidents, not against a hostile agent. The command
+runs as the user, and the agent chose it: it can encode the value and print
+it, send it away, or write it down. The card's text is the agent's own
+claim, so `command` may name a script the agent wrote a minute ago. An
+agent can also read another process's environment and the user's files,
+`web.json` with its tokens included, and so answer its own card. Show
+`command` before the person types, and give out keys that can be revoked.
 
 ### set
 
@@ -1556,7 +1614,8 @@ do. The WebSocket serves them to a connection with the `fleet.act` scope:
 
 `pitwall web token --grant fleet.act` adds the `fleetActToken` to
 `web.json`. It also does everything the plain `token` does, but has no
-`git.write`: a client that needs both opens a connection with each token.
+`git.write`: a client that needs both sends one as `token` and the other in
+`hello`'s [`scopeTokens`](#scopes).
 `--revoke fleet.act` takes it away, `--rotate` replaces it along with the
 others, and connections already open keep what they had until they close. A
 connection with the scope finds `fleet.act` and these commands in
@@ -2454,6 +2513,35 @@ Before a write, pitwall checks three things, in this order:
   refused commit leaves nothing staged. Pushes, `createPR` and merges are
   on the built-in list, so a guarded tab leaves them to the person at
   pitwall.
+
+<a id="scopes"></a>
+### Other scopes
+
+Every scope past `git.write` and [`fleet.act`](#fleet-act) is off until the
+user grants it by name, and has a token of its own in `web.json`'s
+`scopeTokens`:
+
+| Scope | Allows |
+| --- | --- |
+| `agent.requests` | [`answerRequest`](#agent-requests) |
+
+`pitwall web token --grant agent.requests` adds the token, `--revoke`
+takes it away and `--rotate` replaces every token there is. A client sends
+such a token as `hello`'s `token`, where it also does everything the plain
+one does, or adds it to any other in `hello`'s `scopeTokens`:
+
+```json
+{"type": "hello", "protocol": 1, "token": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08", "scopeTokens": ["1f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"], "client": {"name": "arke", "version": "1"}}
+```
+
+An entry of `scopeTokens` may be the `gitWriteToken` or the
+`fleetActToken` too. One that carries
+no scope adds nothing and ends nothing. `welcome`'s `capabilities` names
+each scope the connection got and its commands; without the scope they are
+left out and answer `refused`. A browser session, a paired phone and the
+[local socket](#local-socket) never get one. Connections already open keep
+what they had until they close. A server older than `scopeTokens` ignores
+the key, and its `capabilities` say so.
 
 ### listRefs
 

@@ -779,6 +779,7 @@ func (d *Daemon) chatRewind(ctx context.Context, c *chat, name string, keepFiles
 		delete(c.cfg.Points, gone.ID)
 	}
 	s := upTo(c.snap, i)
+	s.AgentRequests = c.snap.AgentRequests // their askers still wait
 	c.commit([]session.Delta{{Type: session.DeltaSnapshot, Snapshot: &s}}, session.Stamp(time.Now()))
 	c.resuming, c.sent, c.recap, c.quoted = false, nil, "", ""
 	// While an earlier fork or rewind has not reported its new id, Resume
@@ -1016,7 +1017,7 @@ func upTo(s session.Snapshot, n int) session.Snapshot {
 		end = len(s.Content)
 	}
 	s.Content, s.Turns = slices.Clone(s.Content[:end]), slices.Clone(s.Turns[:n])
-	s.PendingApprovals, s.PendingUserInputs, s.PlanApproval = nil, nil, nil
+	s.PendingApprovals, s.PendingUserInputs, s.PlanApproval, s.AgentRequests = nil, nil, nil, nil
 	return s
 }
 
@@ -1030,6 +1031,7 @@ func (d *Daemon) dropChat(id string) {
 		title = d.st.Chats[i].Title
 	}
 	d.st.Chats = slices.DeleteFunc(d.st.Chats, func(s model.Chat) bool { return s.ID == id })
+	d.closeAsks(id)
 	d.dropPane(id) // its activity, attention and resume, as a pane's
 	if c != nil {
 		done := make(chan struct{})
@@ -1172,6 +1174,7 @@ func (c *chat) open() {
 			}
 		}
 	}
+	c.setAsks(nil) // their askers' connections ended with the last daemon
 	c.cut = c.reconcile("pitwall restarted during this turn", "Expired: pitwall restarted before anyone answered")
 }
 
@@ -2764,7 +2767,7 @@ func (d *Daemon) chatChanged(c *chat) {
 	s := model.Chat{
 		ID: c.id, WorkspaceID: c.cfg.Workspace, Provider: c.cfg.Provider,
 		Model: cmp.Or(value(c.snap.Model), c.cfg.Model), Effort: cmp.Or(value(c.snap.Effort), c.cfg.Effort), Mode: c.cfg.Mode,
-		State: c.snap.SessionState, Pending: len(c.snap.PendingApprovals) + len(c.snap.PendingUserInputs),
+		State: c.snap.SessionState, Pending: len(c.snap.PendingApprovals) + len(c.snap.PendingUserInputs) + len(c.snap.AgentRequests),
 		Queued: len(c.cfg.Queue), QueueHeld: queueHeld(c.snap.QueuePaused, c.snap.QueueReason), Turns: len(c.snap.Turns), Seq: c.seq,
 		UpdatedAt: c.sum.UpdatedAt, Title: c.sum.Title, RecentPrompt: c.cfg.RecentPrompt, Pinned: c.cfg.Pinned,
 		Terminal: c.term, HandoffRecap: d.warmHandoff(c),
@@ -2952,6 +2955,9 @@ func chatState(s session.Snapshot, resumed bool) (state model.AgentState, detail
 		}
 		fallthrough
 	case session.StateRunning:
+		if len(s.AgentRequests) > 0 {
+			return model.StateAwaitingInput, s.AgentRequests[0].Title, true
+		}
 		if resumed {
 			return model.StateWorking, model.ResumedDetail, true
 		}

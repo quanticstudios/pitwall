@@ -134,6 +134,29 @@ func TestCheckEnv(t *testing.T) {
 	}
 }
 
+// TestCheckRequest: the command pitwall request gives a secret to is
+// checked as if it ran alone.
+func TestCheckRequest(t *testing.T) {
+	for _, c := range []struct{ cmd, want string }{
+		{"pitwall request secret K --title 'a key' -- git push origin", "git push origin"},
+		{"cd x && K=1 /usr/bin/pitwall request secret K --title k -- env -u X git push", "git push"},
+		{"env pitwall request secret K --title k -- gh pr merge 3", "gh pr merge 3"},
+		{"pitwall request secret K --title k -- ./deploy", ""},
+		{"pitwall request link --title 'git push'", ""},
+		{"pitwall ls -- git push", ""},
+	} {
+		if got := Check(nil, input(t, c.cmd)); got != c.want {
+			t.Errorf("%q: Check = %q, want %q", c.cmd, got, c.want)
+		}
+	}
+	if got := CheckSecrets(input(t, "pitwall request secret K --title k -- printenv")); got == "" {
+		t.Error("printenv under pitwall request passes the secrets rule")
+	}
+	if got := CheckSecrets(input(t, "pitwall request secret K --title k -- ./deploy")); got != "" {
+		t.Errorf("a plain command: %q", got)
+	}
+}
+
 // TestCheckEnvLong: a long run of env is checked once, not once per env.
 func TestCheckEnvLong(t *testing.T) {
 	if got := Check(nil, input(t, strings.Repeat("env ", 1<<16)+"git push")); got != "git push" {

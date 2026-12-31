@@ -358,6 +358,22 @@ and for a dashboard `progress` and `status`. Show a dashboard in the
 background with `--id build`, change it with `pitwall form --id build
 --update`, and end it with `--close`.
 
+In a chat (not a terminal pane), `pitwall request` asks the person at
+their web client. Never ask for a password, key or token in your reply:
+ask for it like this, with the one command that needs it.
+
+```sh
+pitwall request secret DEPLOY_KEY --title "The staging deploy key" --text "deploy.sh needs it" -- ./deploy.sh staging
+pitwall request link --title "Which preview should I check?"
+pitwall request handoff --title "Finish the iOS build" --agent codex --text "<brief>"
+pitwall request feedback --title "Is this release note right?" --text "<draft>"
+```
+
+The command gets the secret in `$DEPLOY_KEY`; with `--file` that is the
+path of a private file. You never see the value, so don't try to print or
+store it. It exits with the command's code, or 125 when the command did not
+run. The other three print the answer as JSON and exit 1 when declined.
+
 ## Scripts without the CLI
 
 Use the commands above yourself. When a program you write has to drive
