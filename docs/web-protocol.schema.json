@@ -241,6 +241,12 @@
           "$ref": "#/$defs/unsubscribeFleet"
         },
         {
+          "$ref": "#/$defs/readFleetMessages"
+        },
+        {
+          "$ref": "#/$defs/fleetSignOff"
+        },
+        {
           "$ref": "#/$defs/fleetSet"
         },
         {
@@ -254,6 +260,21 @@
         },
         {
           "$ref": "#/$defs/fleetFix"
+        },
+        {
+          "$ref": "#/$defs/readWorkerQuestion"
+        },
+        {
+          "$ref": "#/$defs/answerWorker"
+        },
+        {
+          "$ref": "#/$defs/queueStart"
+        },
+        {
+          "$ref": "#/$defs/queueMove"
+        },
+        {
+          "$ref": "#/$defs/respawnAs"
         },
         {
           "$ref": "#/$defs/gitFiles"
@@ -1790,6 +1811,17 @@
                 "$ref": "#/$defs/fileChange"
               }
             },
+            "workerQuestion": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/workerQuestion"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "readWorkerQuestion: what the worker asks, null for nothing."
+            },
             "session": {
               "$ref": "#/$defs/tabSession",
               "description": "listTabs and queueList: the session."
@@ -1853,6 +1885,17 @@
             "reply": {
               "type": "string",
               "description": "promptPane with wait: the reply of the turn the prompt started."
+            },
+            "messages": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/fleetMessage"
+              },
+              "description": "readFleetMessages: the tab's newest messages, oldest first."
+            },
+            "more": {
+              "type": "boolean",
+              "description": "readFleetMessages: true when the tab has older messages than these."
             },
             "problems": {
               "type": "array",
@@ -6050,7 +6093,7 @@
       "additionalProperties": false
     },
     "queueList": {
-      "description": "What pitwall queue ls does: the session's queued tasks, first to start first.",
+      "description": "What pitwall queue ls does: the session's queued tasks, first to start first. On WebSocket it needs fleet.act.",
       "type": "object",
       "required": [
         "type",
@@ -6071,7 +6114,7 @@
       "additionalProperties": false
     },
     "queueDrop": {
-      "description": "What pitwall queue rm does: take a task off the queue.",
+      "description": "What pitwall queue rm does: take a task off the queue. On WebSocket it needs fleet.act.",
       "type": "object",
       "required": [
         "type",
@@ -6235,6 +6278,166 @@
       },
       "additionalProperties": false
     },
+    "readFleetMessages": {
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab"
+      ],
+      "properties": {
+        "type": {
+          "const": "readFleetMessages"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker: a tab address, or @ and a tab id, whose tab may have closed. An orchestrator's tab gives its whole fleet's messages."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "50 when omitted."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetMessage": {
+      "description": "One message to or from a fleet tab. It keeps its id while state goes from queued to delivered or dropped.",
+      "type": "object",
+      "required": [
+        "id",
+        "at",
+        "from",
+        "to",
+        "kind",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Orders messages with the same at."
+        },
+        "from": {
+          "$ref": "#/$defs/fleetActor"
+        },
+        "to": {
+          "$ref": "#/$defs/fleetActor"
+        },
+        "kind": {
+          "enum": [
+            "send",
+            "prompt",
+            "answer",
+            "form",
+            "nudge",
+            "ci",
+            "escalation",
+            "broadcast"
+          ],
+          "description": "ci is a failed check pitwall sent back to the worker."
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "delivered",
+            "dropped"
+          ]
+        },
+        "excerpt": {
+          "type": "string",
+          "description": "The text, redacted, up to 240 characters. A longer one ends with an ellipsis."
+        },
+        "broadcast": {
+          "type": "string",
+          "description": "Shared by the copies of one broadcast."
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetActor": {
+      "description": "Who sent or got a fleet message, as of when it was sent.",
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "unknown",
+            "pane",
+            "orchestrator",
+            "you",
+            "pitwall"
+          ]
+        },
+        "workspace": {
+          "type": "string",
+          "description": "The tab's id, a lane's Workspace."
+        },
+        "pane": {
+          "type": "string"
+        },
+        "orchestrator": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fleetSignOff": {
+      "description": "Answers the design a lane's SignOff shows. Needs fleet.act.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab",
+        "openedAt",
+        "decision"
+      ],
+      "properties": {
+        "type": {
+          "const": "fleetSignOff"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker: a tab address, or @ and the lane's Workspace."
+        },
+        "openedAt": {
+          "type": "string",
+          "description": "The SignOff's OpenedAt, as it came."
+        },
+        "decision": {
+          "enum": [
+            "build",
+            "send-back"
+          ],
+          "description": "build starts the next stage; send-back asks the designer for changes."
+        },
+        "note": {
+          "type": "string",
+          "description": "A comment for the agent that goes on, up to 8 KiB."
+        }
+      },
+      "additionalProperties": false
+    },
     "fleetSet": {
       "type": "object",
       "required": [
@@ -6312,6 +6515,260 @@
         },
         "clear": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "readWorkerQuestion": {
+      "description": "What a worker in a plain tab asks now. Needs fleet.act.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab"
+      ],
+      "properties": {
+        "type": {
+          "const": "readWorkerQuestion"
+        },
+        "id": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker's tab id, as readFleet gives it, with or without @."
+        }
+      },
+      "additionalProperties": false
+    },
+    "answerWorker": {
+      "description": "Answer a question readWorkerQuestion gave, with one of option, text and action. Needs fleet.act.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab",
+        "question"
+      ],
+      "properties": {
+        "type": {
+          "const": "answerWorker"
+        },
+        "id": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker's tab id, as readFleet gives it, with or without @."
+        },
+        "question": {
+          "type": "string",
+          "description": "The id of the question the user saw. stale when the worker no longer asks it."
+        },
+        "option": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "An index into its options, from 0."
+        },
+        "text": {
+          "type": "string",
+          "description": "A typed answer, when the question's text is true."
+        },
+        "action": {
+          "enum": [
+            "submit",
+            "back",
+            "next"
+          ],
+          "description": "Send a multi question's ticked options, or move between its steps, when the question's field of that name is true."
+        }
+      },
+      "additionalProperties": false
+    },
+    "queueStart": {
+      "description": "The window's Start now: start a queued task whatever the queue's limit. Needs fleet.act.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "task"
+      ],
+      "properties": {
+        "type": {
+          "const": "queueStart"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string",
+          "description": "The session: its id, exact name or a unique prefix of its name. Needed for a number while more than one session is open."
+        },
+        "task": {
+          "type": "string",
+          "description": "A task id from queueList, or its number there, 3 or #3. Use the id: numbers move as tasks start."
+        }
+      },
+      "additionalProperties": false
+    },
+    "queueMove": {
+      "description": "Move a queued task ahead of another of its session, or to the end. Needs fleet.act.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "task"
+      ],
+      "properties": {
+        "type": {
+          "const": "queueMove"
+        },
+        "id": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string",
+          "description": "The session: its id, exact name or a unique prefix of its name. Needed for a number while more than one session is open."
+        },
+        "task": {
+          "type": "string",
+          "description": "A task id from queueList, or its number there, 3 or #3. Use the id: numbers move as tasks start."
+        },
+        "before": {
+          "type": "string",
+          "description": "The task it goes ahead of, addressed as task is; left out for the end."
+        }
+      },
+      "additionalProperties": false
+    },
+    "respawnAs": {
+      "description": "The window's Respawn as: start a preset in place of a worker's agent. Needs fleet.act.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "tab",
+        "pane",
+        "preset"
+      ],
+      "properties": {
+        "type": {
+          "const": "respawnAs"
+        },
+        "id": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string",
+          "description": "The worker's tab id, as readFleet gives it, with or without @."
+        },
+        "pane": {
+          "type": "string",
+          "description": "The agent's pane id, with or without @: conflict when that agent is gone."
+        },
+        "preset": {
+          "type": "string",
+          "description": "An [[agents.preset]] name, as getConfig lists them."
+        }
+      },
+      "additionalProperties": false
+    },
+    "workerQuestion": {
+      "description": "What a worker in a plain tab asks, with secrets redacted.",
+      "type": "object",
+      "required": [
+        "id",
+        "tab",
+        "pane",
+        "kind",
+        "prompt",
+        "options",
+        "multi",
+        "text",
+        "submit",
+        "back",
+        "next"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Names this question as it is now, for answerWorker. It changes when anything about the question does."
+        },
+        "tab": {
+          "type": "string"
+        },
+        "pane": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "approval",
+            "question",
+            "form"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "description": "What an approval would run."
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "selected": {
+                "type": "boolean",
+                "description": "Ticked, in a multi question."
+              },
+              "disabled": {
+                "type": "boolean",
+                "description": "Answer it in the worker's tab; note says why."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "multi": {
+          "type": "boolean",
+          "description": "An option ticks a box; submit sends them."
+        },
+        "text": {
+          "type": "boolean",
+          "description": "It takes a typed answer."
+        },
+        "submit": {
+          "type": "boolean"
+        },
+        "back": {
+          "type": "boolean"
+        },
+        "next": {
+          "type": "boolean"
+        },
+        "index": {
+          "type": "integer",
+          "description": "Which of total questions this is, from 1.",
+          "minimum": 1
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "note": {
+          "type": "string",
+          "description": "Why some or all of it can only be answered in the worker's tab."
         }
       },
       "additionalProperties": false

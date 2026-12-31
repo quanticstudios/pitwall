@@ -17,6 +17,10 @@ const webUsage = `usage:
   pitwall web token --grant git.write
                                add a second token to web.json that may also commit, push and open
                                pull requests; --revoke git.write takes it away
+  pitwall web token --grant fleet.act
+                               add another token to web.json that may also answer workers, start,
+                               move and remove queued tasks, and respawn a worker as another
+                               preset; --revoke fleet.act takes it away
 Turn the web listener on with [web] enabled = true in config.toml; see
 docs/web-protocol.md.
 `
@@ -36,6 +40,17 @@ func runWeb(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "New git.write token in %s as gitWriteToken. A web client that connects with it may commit, push and open pull requests.\n", web.Path())
 		} else {
 			fmt.Fprintf(stdout, "No git.write token in %s now. Connections already open keep it until they close.\n", web.Path())
+		}
+		return 0
+	case len(args) == 3 && args[0] == "token" && (args[1] == "--grant" || args[1] == "--revoke") && args[2] == web.FleetScope:
+		if _, err := web.GrantFleet(web.Path(), args[1] == "--grant"); err != nil {
+			fmt.Fprintln(stderr, "pitwall:", err)
+			return 1
+		}
+		if args[1] == "--grant" {
+			fmt.Fprintf(stdout, "New fleet.act token in %s as fleetActToken. A web client that connects with it may answer workers, change the queue and respawn workers.\n", web.Path())
+		} else {
+			fmt.Fprintf(stdout, "No fleet.act token in %s now. Connections already open keep it until they close.\n", web.Path())
 		}
 		return 0
 	default:

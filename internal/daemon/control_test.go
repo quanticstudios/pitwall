@@ -202,17 +202,23 @@ func TestControlReadFlood(t *testing.T) {
 }
 
 // noControl checks that a connection that said a valid hello was offered
-// no control command and gets unsupported for each.
+// no control command and gets unsupported for each, or refused for the
+// ones a fleet.act token may send.
 func noControl(t *testing.T, listener string, c *wsClient, welcome map[string]any) {
 	t.Helper()
-	for _, typ := range controlCommands {
+	fleetActs := []string{"readWorkerQuestion", "answerWorker", "queueList", "queueStart", "queueMove", "queueDrop", "respawnAs"}
+	for _, typ := range append(slices.Clone(fleetActs), controlCommands...) {
 		if typ == "hostCheck" {
 			continue
+		}
+		want := "unsupported"
+		if slices.Contains(fleetActs, typ) {
+			want = "refused"
 		}
 		if slices.Contains(welcome["capabilities"].([]any), any(typ)) {
 			t.Errorf("%s: welcome lists %s", listener, typ)
 		}
-		if r := c.call(map[string]any{"type": typ, "pane": "@p1", "until": "exit"}); r["code"] != "unsupported" {
+		if r := c.call(map[string]any{"type": typ, "pane": "@p1", "until": "exit"}); r["code"] != want {
 			t.Errorf("%s: %s answered %v", listener, typ, r)
 		}
 	}
@@ -242,6 +248,18 @@ func TestNoControlOnListeners(t *testing.T) {
 	noControl(t, "[web]", c, welcome)
 	if !slices.Contains(welcome["capabilities"].([]any), any("hostCheck")) {
 		t.Fatalf("[web]: capabilities %v lack hostCheck", welcome["capabilities"])
+	}
+	// A grant counts from the next hello, with no restart.
+	wf, err = web.GrantFleet(webPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, welcome = dialWebToken(t, strings.TrimSuffix(strings.TrimPrefix(wf.URL, "ws://"), "/ws"), wf.FleetAct)
+	if welcome == nil || !slices.Contains(welcome["capabilities"].([]any), any(web.FleetScope)) {
+		t.Fatalf("[web]: the granted token's welcome %v", welcome)
+	}
+	if r := c.call(map[string]any{"type": "queueList"}); r["ok"] != true {
+		t.Fatalf("[web]: queueList with the granted token: %v", r)
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

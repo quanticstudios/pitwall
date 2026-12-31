@@ -19,6 +19,10 @@ import (
 // GitScope is the capability a connection with git writes is welcomed with.
 const GitScope = "git.write"
 
+// FleetScope is the capability a connection that may act on the fleet is
+// welcomed with (fleet_act.go).
+const FleetScope = "fleet.act"
+
 // RichChecks is the capability a client sends in its hello to get each
 // list entry's checks with their detail (docs/web-protocol.md, prChecks).
 const RichChecks = "richChecks"
@@ -67,11 +71,17 @@ type GitRequest struct {
 }
 
 // gitWrite reports whether token is web.json's git.write token.
-func (s *Server) gitWrite(token string) bool {
-	if s.GitWrite == nil || token == "" {
+func (s *Server) gitWrite(token string) bool { return granted(s.GitWrite, token) }
+
+// fleetAct reports whether token is web.json's fleet.act token.
+func (s *Server) fleetAct(token string) bool { return granted(s.FleetAct, token) }
+
+// granted reports whether token is the scope's token that read returns.
+func granted(read func() (string, error), token string) bool {
+	if read == nil || token == "" {
 		return false
 	}
-	want, err := s.GitWrite()
+	want, err := read()
 	return err == nil && tokenRe.MatchString(want) && subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
 }
 

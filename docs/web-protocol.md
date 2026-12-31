@@ -57,6 +57,7 @@ with mode 0600:
 | `token` | 64 hex digits, 32 bytes from `crypto/rand` |
 | `pid` | the daemon's process id, so a client can tell a stale file |
 | `gitWriteToken` | only after `pitwall web token --grant git.write`: a second token that may also commit, push and open pull requests ([Git](#git)) |
+| `fleetActToken` | only after `pitwall web token --grant fleet.act`: a token that may also answer workers, change the queue and respawn workers ([Acting on the fleet](#fleet-act)) |
 
 The token stays the same across daemon restarts. `pitwall web token
 --rotate` writes a new one; the daemon checks every `hello` against the
@@ -115,7 +116,7 @@ The server answers with `welcome`:
 ```
 
 `capabilities` lists the command types and optional features this
-server accepts, and `git.write` when the connection has it. A command
+server accepts, and `git.write` or `fleet.act` when the connection has it. A command
 whose ticket has not landed (say `fork` before ENG-2691) is left out, and a
 client hides what the list lacks. `deltaVersion` is the `version` every
 delta carries (aide's `SESSION_DELTA_VERSION`).
@@ -169,7 +170,8 @@ before.
 
 - The socket serves [control](#control), [fleet](#fleet),
   [usage](#readusage) and the [diagnostics](#diagnostics). `welcome` lists the commands it accepts.
-  Neither TCP listener serves the control commands, except `hostCheck`.
+  Neither TCP listener serves the control commands, except `hostCheck` and,
+  with [`fleet.act`](#fleet-act), `queueList` and `queueDrop`.
 - A daemon from before the JSON socket closes the connection on the first
   line, so a client that reads EOF right after its `hello` has an older
   pitwall.
@@ -463,6 +465,7 @@ CLI only.
 | `listRefs`, `gitStatus`, `prChecks`, `refreshPR`; with `git.write`, `switchBranch`, `createBranch`, `gitStage`, `gitCommit`, `gitPush`, `gitPull`, `gitInit`, `createPR`, `editPR` | `internal/gitstat` and `gh`, see [Git](#git) | `refs`, `gitStatus`, `prChecks`, `head`, `url` |
 | `fsListDir`, `fsReadFile`, `fsSearchContent`; with `git.write`, `fsWriteFile` (Linux only) | `internal/workfs` in the chat's trusted repo top, see [Workspace files](#workspace-files) | `entries`, `text`, `matches`, `truncated`, `truncatedBy`, `skipped`, `untrackedSearched` |
 | `gitClone`, with `git.write`, on Linux | `internal/clone`, see [gitClone](#gitclone) | `path` |
+| `readWorkerQuestion`, `answerWorker`, `queueList`, `queueStart`, `queueMove`, `queueDrop`, `respawnAs`, all with `fleet.act` | the window's crew answers, Queued rows and Respawn as, see [Acting on the fleet](#fleet-act) | `workerQuestion`, `session`, `tasks` |
 | `setInbox` | live tab inbox and idle-settle preferences | none |
 | `moveSession` | `MoveSession` | none |
 | `moveGroup` | `MoveGroup` | none |
@@ -1351,8 +1354,32 @@ these values:
 | `Ring` | `null` for a lane on the base rail, else the pull request it lands in: `PR` is 0 while planned, `State` is `open`, `merged`, `closed` or empty, `CI` rolls the checks up to `fail`, `pending`, `pass` or empty, and `Under` is the ring it is stacked on |
 
 Clients track a running lane's elapsed time from its `Start`. Empty
-lists encode as `null`. The graph has no messages; read the fleet message
-journal over the phone's [Fleet API](phone.md#fleet-api).
+lists encode as `null`. The graph has no messages; read a worker's with
+[`readFleetMessages`](#readfleetmessages).
+
+A worker's lane also has these, and leaves out the ones that are empty:
+
+| Field | Values |
+| --- | --- |
+| `CISent` | How often pitwall sent the worker its failed checks (`[git] auto_send_failures`), over all its attempts |
+| `CISentAt` | When it last did, RFC 3339 |
+| `History` | Its newest 50 state changes, oldest first, each `{"State", "At"}`. `State` has the values of the lane's `State` |
+| `HistoryCut` | `true` when it had more |
+| `SignOff` | The design that waits for the user, until it is answered |
+
+`SignOff` has:
+
+| Field | Values |
+| --- | --- |
+| `Next` | The stage that builds the design |
+| `Summary` | The designer's report, up to 1,000 characters; `SummaryCut` is `true` when it was longer |
+| `Spec` | The design document's path in the worktree |
+| `Files` | Up to 8 image paths in the worktree; `FilesCut` is `true` when there may be more |
+| `Error` | Why the last hand-off to `Next` failed |
+| `OpenedAt` | RFC 3339 time that names this design in [`fleetSignOff`](#fleetsignoff) |
+
+`Summary`, `Spec`, `Files` and `Error` are redacted as logs are. The files'
+contents are not sent.
 
 `subscribeFleet` acknowledges the request, then sends a `fleet` snapshot
 for that session. It sends a replacement when the data changes.
@@ -1380,7 +1407,52 @@ stays quiet. Unsubscribe and subscribe to another session.
 {"type": "unsubscribeFleet", "id": "f3"}
 ```
 
+### readFleetMessages
+
+`readFleetMessages` reads the newest messages from or to one worker's `tab`:
+those with its orchestrator and other workers, the user's, and pitwall's own,
+such as failed checks. `limit` is 1 to 200, or 50 when omitted. The messages
+come oldest first, and `more` is `true` when the tab has older ones. `tab` may
+have closed when it is `@` and an id. The `fleet` frame never has messages, so
+read them again when a view that shows them opens or the frame changes.
+
+```json
+{"type": "readFleetMessages", "id": "f8", "tab": "@w2", "limit": 20}
+```
+
+```json
+{"type": "result", "id": "f8", "ok": true, "data": {"messages": [{"id": "5f0c", "at": "2026-12-31T09:12:00Z", "seq": 41, "from": {"kind": "pitwall"}, "to": {"kind": "pane", "workspace": "w2", "pane": "p7", "orchestrator": "w1"}, "kind": "ci", "state": "delivered", "excerpt": "These checks failed on pull request #7: test"}], "more": false}}
+```
+
+`excerpt` is redacted and has up to 240 characters. pitwall keeps the
+messages in a log of limited size, so the oldest go.
+
 Reads and subscriptions are available on WebSocket and on the local socket.
+
+### fleetSignOff
+
+`fleetSignOff` answers the design a lane's `SignOff` shows, as the form over
+the worker's tab does. `decision` is `build`, which starts the next stage, or
+`send-back`, which asks the designer for changes. `note` is a comment of up
+to 8 KiB: the designer gets it as a message, and the next stage in its first
+prompt. Without one, a design sent back gets "Please revise the design."
+
+```json
+{"type": "fleetSignOff", "id": "f9", "tab": "@w2", "openedAt": "2026-12-31T09:30:00.123456789Z", "decision": "send-back", "note": "Use 24px padding in the header."}
+```
+
+`openedAt` is the `OpenedAt` of the design the user saw, sent back as it
+came. An answer to a design that changed since, was answered, or is gone gets
+`conflict`. `ok` means that pitwall took the answer. The next stage starts
+after that, and if it cannot, `SignOff` is back with `Error` and the same
+`OpenedAt`.
+
+The command needs the `fleet.act` scope, else `refused`. A connection with it
+finds `fleet.act` and `fleetSignOff` in `welcome`'s `capabilities`. The plain
+token, the `gitWriteToken`, a browser session and a paired phone never have
+it, and neither does the local socket, where an agent could answer for the
+user.
+
 The following commands are available on the local socket.
 
 ### fleetSet, fleetChoose and fleetClear
@@ -1471,6 +1543,99 @@ an error the old agent still runs, or its tab is still closed.
 A task's `Outcome` counts its rounds in `Fixes` and keeps their `Rejected`
 approaches and its first prompt, `Task`. `Landed` is when the default branch
 got a commit for the ticket of a task no tab ran; such a task has no lane.
+
+<a id="fleet-act"></a>
+### Acting on the fleet
+
+These commands do what the window's crew panel, Queued rows and Respawn as
+do. The WebSocket serves them to a connection with the `fleet.act` scope:
+
+| Command | Plain token, `gitWriteToken`, browser session, paired phone | `fleetActToken` |
+| --- | --- | --- |
+| every command in this section | `refused` | yes |
+
+`pitwall web token --grant fleet.act` adds the `fleetActToken` to
+`web.json`. It also does everything the plain `token` does, but has no
+`git.write`: a client that needs both opens a connection with each token.
+`--revoke fleet.act` takes it away, `--rotate` replaces it along with the
+others, and connections already open keep what they had until they close. A
+connection with the scope finds `fleet.act` and these commands in
+`welcome`'s `capabilities`. The [local socket](#local-socket) has its own
+[`queueList` and `queueDrop`](#control) and serves none of the others.
+
+`readWorkerQuestion` reads what the worker in `tab` asks now. `tab` is a tab
+id from [`readFleet`](#fleet), with or without `@`.
+
+```json
+{"type": "readWorkerQuestion", "id": "w1", "tab": "5d0e8a2c9b1f7a34"}
+```
+
+```json
+{"type": "result", "id": "w1", "ok": true, "data": {"workerQuestion": {"id": "9c1be2a4470d3f58a6e01b7c2d94f3e8", "tab": "5d0e8a2c9b1f7a34", "pane": "p9a3", "kind": "question", "prompt": "Which color?", "options": [{"label": "Red", "description": "A warm color"}, {"label": "Blue", "description": "A cool color"}], "multi": false, "text": true, "submit": false, "back": false, "next": false}}}
+```
+
+`workerQuestion` is `null` when it asks nothing. That includes a worker
+whose turn ended, with `BLOCKED` or without. `kind` is `approval` for a
+permission prompt, with the command it would run in `command`, `form` for a
+[`pitwall form`](cli.md) over the tab, and `question` for the rest. The text
+is an agent's: secrets are redacted, and a client treats it as data. An
+option with `disabled` true, and a question with no options and `text`
+false, can only be answered in the tab, and `note` says why. A form with
+fields is one of those, the designer sign-off included.
+
+`answerWorker` answers it. `question` is the `id` of the question the user
+saw, with one of:
+
+- `option`, an index into its `options`, from 0. In a `multi` question it
+  ticks or clears that option.
+- `text`, a typed answer, when the question's `text` is true.
+- `action`, `submit`, `back` or `next`, when the field of that name is true.
+
+```json
+{"type": "answerWorker", "id": "w2", "tab": "5d0e8a2c9b1f7a34", "question": "9c1be2a4470d3f58a6e01b7c2d94f3e8", "option": 1}
+```
+
+The `id` changes with anything about the question: its text, its options, a
+ticked box, the step, or the time the agent asked. pitwall reads the
+question again before it types, and answers `stale` when the `id` is not the
+current one or was answered already. Read the question again then, and after
+each answer to a question of several steps. `conflict` means the tab did not
+take the answer, for example because the user has a draft there, or that the
+question stayed on screen after it was sent. pitwall never sends a second
+answer to the same `id`, whose keys could reach the agent's next question:
+the question then reads with every option `disabled`. A worker
+that is a [chat](#commands) answers `unsupported`: use `resolveApproval` and
+`resolveInput`. A tab that is no worker answers `conflict`, and a worker on
+another host `not-found`.
+
+`queueList` and `queueDrop` are the [control](#control) commands of the same
+name, with secrets in a `title` redacted. `queueStart` is the window's Start
+now: it starts the task whatever `[agents] max_running` says, and answers
+once its tab is open. As in the window, a task that fails to start has left
+the queue. `queueMove` puts `task` ahead of `before`, a task of the same
+session, or last without it. Tasks start in the queue's order.
+
+```json
+{"type": "queueStart", "id": "w3", "task": "7b2e"}
+```
+
+```json
+{"type": "queueMove", "id": "w4", "task": "7b2e", "before": "91c0"}
+```
+
+The queue here is the session's queued tasks, which the window's Queued rows
+show. The tasks of a fleet plan that no worker took yet are not in it: their
+orchestrator starts those.
+
+`respawnAs` starts `preset`, an `[[agents.preset]]` name as
+[`getConfig`](#diagnostics) lists them, in place of the agent in `pane` of
+the worker's `tab`, on its worktree, branch and guard. A `pane` that no
+longer runs the worker's agent, an unknown preset and a failed start answer
+`conflict`, and the old agent keeps running.
+
+```json
+{"type": "respawnAs", "id": "w5", "tab": "5d0e8a2c9b1f7a34", "pane": "p9a3", "preset": "deep"}
+```
 
 <a id="pull-requests"></a>
 ## Pull requests
@@ -1681,7 +1846,7 @@ runs on the head.
 <a id="control"></a>
 ## Control
 
-On the [local socket](#local-socket) only (except `hostCheck`, which also runs over WebSocket), programs drive pitwall's tabs
+On the [local socket](#local-socket) only (except `hostCheck`, `queueList` and `queueDrop`, which also run over WebSocket), programs drive pitwall's tabs
 as its commands for agents do ([agent-skill.md](agent-skill.md)). Each
 command does what the CLI command in the table does, with the CLI's own
 code, and its result's `data` holds what that command prints.
@@ -2052,6 +2217,9 @@ the problem in `message`, as the CLI prints `#N` and then the problem.
 ```
 
 ### queueAdd, queueList and queueDrop
+
+Over WebSocket, `queueList` and `queueDrop` need the
+[`fleet.act`](#fleet-act) scope, and `queueAdd` is not served.
 
 `queueAdd` queues `cmd`, or a `preset`'s agent with `cmd` after it, to
 start in `dir` once the session's queue has room, as `pitwall queue add`
@@ -3248,6 +3416,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | Code | Means |
 | --- | --- |
 | `not-found` | no such chat, request, turn, session, tab or pane |
+| `stale` | an [`answerWorker`](#fleet-act) for a question that changed, was answered or is gone; nothing was typed |
 | `conflict` | someone answered first, the chat is archived, the tab is pinned, a tab has that name; a control command the daemon refused, with its words |
 | `busy` | the chat cannot take this now, for example `rewind` while a turn runs, or a queue change while the disk is full; 64 `waitPane` already pending; two `gitClone` already running |
 | `unsupported` | this provider cannot, or this server does not know the command |
@@ -3258,7 +3427,7 @@ person. The codes are the chat loop's ([errors](managed-sessions.md#driver)):
 | `ambiguous` | a [control](#control) address or session matches more than one |
 | `remote` | a control address names a tab on another host, or a request would act on a worker or lane there |
 | `timeout` | a `waitPane` or `promptPane` passed its `timeoutMs`, or the prompted turn never started; a `gitClone` passed its 10 minutes |
-| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies; a [`fleetFix`](#fleetfix) from a pane whose tab does not own the worker |
+| `refused` | the guard cannot cover a `newTab`, `worktreeNew`, `splitPane` or `tabNew`, nothing started; a [git write](#git), `mergePR` included, without the `git.write` scope, or one the guard denies; a command of [Acting on the fleet](#fleet-act) without the `fleet.act` scope; a [`fleetFix`](#fleetfix) from a pane whose tab does not own the worker; a [`fleetSignOff`](#fleetsignoff) without the `fleet.act` scope |
 | `canceled` | reserved for `cancelWorktreeSetup`, which pitwall answers `unsupported` |
 | `jev` | deprecated: this server never sends it |
 

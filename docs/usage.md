@@ -3607,9 +3607,9 @@ When `designer` ends its turn with `DONE`, pitwall opens a sign-off form over
 the tab through `pitwall form` with the designer's summary, design spec path
 and screenshots from the report or `design/`. Choose **Build it** to replace
 the designer pane with the next stage (`frontend`), cast through the roster
-with the spec path and designer's last report carried into its first prompt, or
-**Send back** with a note to keep the lane on `designer` and queue that note
-through `pitwall send`.
+with the spec path, the designer's last report and your note carried into its
+first prompt, or **Send back** with a note to keep the lane on `designer` and
+queue that note through `pitwall send`.
 
 All later hand-offs follow `hands_off_to` automatically on `DONE` (`frontend`
 to `reviewer`, `reviewer` to `qa`), casting `other_family` roles such as

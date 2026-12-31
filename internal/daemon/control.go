@@ -85,6 +85,15 @@ func (h ctlHub) FleetState() model.State {
 	return st
 }
 
+func (h ctlHub) FleetMessages(tab string, limit int) ([]model.FleetMessage, error) {
+	rows, err := h.d.NewestFleetMessages(time.Time{}, tab, limit)
+	return rows, ctlFail(err)
+}
+
+func (h ctlHub) SignOffFleet(ctx context.Context, m web.FleetSignOff) error {
+	return ctlFail(h.d.answerSignOff(ctx, m))
+}
+
 func (h ctlHub) PatchFleet(owner string, patch model.FleetPatch) error {
 	return ctlFail(h.d.patchFleetPlan(owner, patch))
 }

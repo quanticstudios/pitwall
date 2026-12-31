@@ -27,6 +27,7 @@ func TestRespawnAs(t *testing.T) {
 	key := prKey(d.st.LivePath(*w), w.Branch)
 	d.prs.sent[key] = []string{"h1", "h2", "h3"}
 	d.prs.red[key] = prRed{}
+	w.Lane.CISent, w.Lane.CISentAt = 3, now
 	d.mu.Unlock()
 
 	if err := d.handle(t.Context(), proto.RespawnAs{Workspace: "w", Pane: "wa", Preset: "Nope"}); err == nil {
@@ -51,6 +52,9 @@ func TestRespawnAs(t *testing.T) {
 	}
 	if st.Notice != "" {
 		t.Fatalf("notice %q after a respawn that worked", st.Notice)
+	}
+	if l.CISent != 3 || !l.CISentAt.Equal(now) {
+		t.Fatalf("the respawn lost the worker's CI send-backs: %d at %v", l.CISent, l.CISentAt)
 	}
 	if _, ok := d.prs.sent[key]; ok {
 		t.Fatal("the replacement inherited the exhausted retry count")

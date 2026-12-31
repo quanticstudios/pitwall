@@ -102,10 +102,21 @@ func TestExtractDesignSpecAndImages(t *testing.T) {
 		t.Fatalf("cleanReportPath allowed outside path %q -> %q", absOutside, got)
 	}
 
-	imgs := ExtractDesignImages(report, dir)
+	imgs, more := ExtractDesignImages(report, dir)
 	want := []string{"design/empty.png", "design/inside.png", "design/extra.webp"}
-	if !slices.Equal(imgs, want) {
-		t.Fatalf("ExtractDesignImages = %v, want %v", imgs, want)
+	if !slices.Equal(imgs, want) || more {
+		t.Fatalf("ExtractDesignImages = %v, more %v, want %v", imgs, more, want)
+	}
+	many := t.TempDir()
+	os.Mkdir(filepath.Join(many, "design"), 0o755)
+	for i := range maxSignOffImages + 1 {
+		if got, more := ExtractDesignImages("", many); len(got) != i || more {
+			t.Fatalf("%d images: got %d, more %v", i, len(got), more)
+		}
+		os.WriteFile(filepath.Join(many, "design", string(rune('a'+i))+".png"), []byte("png"), 0o644)
+	}
+	if got, more := ExtractDesignImages("", many); len(got) != maxSignOffImages || !more {
+		t.Fatalf("%d images: got %d, more %v", maxSignOffImages+1, len(got), more)
 	}
 
 	summary := "**Status.** Summary with <angle> & quotes.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |"

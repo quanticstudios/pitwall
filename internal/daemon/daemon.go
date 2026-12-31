@@ -329,7 +329,13 @@ type Daemon struct {
 
 	// pressMu holds one button's keys at a time: two buttons' keys
 	// interleaved would pick what neither meant.
-	pressMu         sync.Mutex
+	pressMu sync.Mutex
+	// workerAnswers holds one web answer to a worker at a time
+	// (web_fleet_act.go).
+	workerAnswers struct {
+		sync.Mutex
+		last map[string]string // tab: the question last answered; guarded by mu
+	}
 	tabStarts       map[string]chan struct{} // in-flight client-chosen ids; guarded by mu
 	worktreeDeletes map[string]bool          // guarded by mu
 	worktreeJobs    sync.WaitGroup
@@ -359,6 +365,7 @@ type Daemon struct {
 	formOwner      map[string]*client                                       // form id: the connection of its pitwall form, see forms.go
 	formCallbacks  map[string]func(context.Context, proto.FormAnswer) error // daemon-owned forms, see forms.go
 	stageAdvancing map[string]bool                                          // workspace id: stage hand-off in flight, see fleet_stages.go
+	signOffTaken   map[string]bool                                          // workspace id: an answer took its sign-off form and is not through, see takeFormLocked
 	closing        bool
 	frozen         bool // see Freeze
 	savePending    bool

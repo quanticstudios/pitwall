@@ -37,6 +37,8 @@ type Server struct {
 	// GitWrite is the token that also carries the git.write scope (git.go),
 	// read on every hello; nil or "" grants it to no one.
 	GitWrite func() (string, error)
+	// FleetAct is GitWrite for the fleet.act scope (fleet_act.go).
+	FleetAct func() (string, error)
 	Version  string // pitwall's, for welcome
 	// Client, when set, is the bundle Handler serves at /, and hello also
 	// takes the tokens its sessions were given.
@@ -254,8 +256,9 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 		return "", closeErr{4000, "expected hello"}
 	}
 	c.gitWrite = !c.lines && s.gitWrite(h.Token)
+	c.fleetAct = !c.lines && s.fleetAct(h.Token)
 	c.richChecks = slices.Contains(h.Capabilities, RichChecks)
-	if !c.lines && !c.gitWrite && !s.check(h.Token) { // the socket's folder is its check
+	if !c.lines && !c.gitWrite && !c.fleetAct && !s.check(h.Token) { // the socket's folder is its check
 		return "", closeErr{4001, "bad token: read web.json again"}
 	}
 	if h.Protocol != Protocol {
@@ -278,10 +281,11 @@ func (s *Server) hello(c *conn, pongWait time.Duration) (string, error) {
 	}
 	caps = append(caps, s.worktreeWriteCapabilities(c)...)
 	caps = append(caps, s.handoffCapabilities(c)...)
+	caps = append(caps, s.fleetCapabilities(c)...)
 	err = s.send(c, map[string]any{
 		"type": "welcome", "protocol": Protocol, "deltaVersion": DeltaVersion,
 		"server":       map[string]string{"name": "pitwall", "version": s.Version},
-		"capabilities": s.withFiles(c, s.withGit(c, caps)),
+		"capabilities": s.withFleet(c, s.withFiles(c, s.withGit(c, caps))),
 	})
 	return h.Client.Name, err
 }
@@ -367,7 +371,7 @@ func (s *Server) serve(c *conn) error {
 		case f.ID == "":
 			c.reply(map[string]any{"type": "error", "code": "invalid", "message": "frame has no id"})
 		case s.Chats != nil && (s.command(c, f.Type, f.ID, msg) || s.sidebarCommand(c, f.Type, f.ID, msg) || s.gitDiffCommand(c, f.Type, f.ID, msg) || s.chatCommand(c, f.Type, f.ID, msg) || s.extraChatCommand(c, f.Type, f.ID, msg) || s.searchCommand(c, f.Type, f.ID, msg) || s.forgeCommand(c, f.Type, f.ID, msg) || s.gitCommand(c, f.Type, f.ID, msg) || s.worktreeCommand(c, f.Type, f.ID, msg) || s.cloneCommand(c, f.Type, f.ID, msg) || s.workspaceCommand(c, f.Type, f.ID, msg)):
-		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), s.diag(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
+		case s.usage(c, f.Type, f.ID, msg), s.fleet(c, f.Type, f.ID, msg), s.diag(c, f.Type, f.ID, msg), !c.lines && s.webHostCheck(c, f.Type, f.ID, msg), !c.lines && s.fleetActCommand(c, f.Type, f.ID, msg), c.lines && s.control(c, f.Type, f.ID, msg):
 		default:
 			c.reply(result(f.ID, "unsupported", fmt.Sprintf("pitwall does not serve %q yet", f.Type)))
 		}

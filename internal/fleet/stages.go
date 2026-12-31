@@ -261,19 +261,23 @@ func ExtractDesignSpec(report, workDir, ticket string) string {
 
 // ExtractDesignImages collects screenshot image paths mentioned in report plus
 // any image files under <workDir>/design/, deduplicated and capped. Every path
-// must resolve inside workDir after filepath.EvalSymlinks.
-func ExtractDesignImages(report, workDir string) []string {
+// must resolve inside workDir after filepath.EvalSymlinks. more is set when
+// the cap left an image out, or design/ holds too much to look through.
+func ExtractDesignImages(report, workDir string) (out []string, more bool) {
 	if workDir == "" {
-		return nil
+		return nil, false
 	}
 	realRoot, err := filepath.EvalSymlinks(workDir)
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	var out []string
 	seen := map[string]bool{}
 	add := func(p string) {
-		if p == "" || seen[p] || len(out) >= maxSignOffImages {
+		if p == "" || seen[p] {
+			return
+		}
+		if len(out) >= maxSignOffImages {
+			more = true
 			return
 		}
 		seen[p] = true
@@ -287,11 +291,14 @@ func ExtractDesignImages(report, workDir string) []string {
 			add(rel)
 		}
 	}
-	if len(out) < maxSignOffImages {
+	if !more {
 		designDir := filepath.Join(workDir, "design")
 		visited := 0
 		_ = filepath.WalkDir(designDir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || len(out) >= maxSignOffImages || visited >= maxDesignWalk {
+			if visited >= maxDesignWalk {
+				more = true
+			}
+			if err != nil || more {
 				return filepath.SkipDir
 			}
 			visited++
@@ -311,7 +318,7 @@ func ExtractDesignImages(report, workDir string) []string {
 			return nil
 		})
 	}
-	return out
+	return out, more
 }
 
 func resolveWorktreeImage(cand, workDir, realRoot string) string {
@@ -460,7 +467,7 @@ func BuildSignOffFormSpecWithError(ticket, summary, specPath string, images []st
 		escapeXMLAttr(&b, img)
 		b.WriteString("\"/>\n")
 	}
-	b.WriteString(`  <input id="note" label="Note for designer" placeholder="What to change if sending back" lines="3"/>` + "\n")
+	b.WriteString(`  <input id="note" label="Note for the agent" placeholder="What to change, or what to know while building" lines="3"/>` + "\n")
 	b.WriteString(`  <button id="build">Build it</button>` + "\n")
 	b.WriteString(`  <button id="send-back">Send back</button>` + "\n")
 	b.WriteString("</form>")

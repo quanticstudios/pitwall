@@ -378,3 +378,17 @@ func TestDeleteBranchCancelOnClose(t *testing.T) {
 		t.Fatalf("the request's context ended with %v, want cancelled when the connection closed", err)
 	}
 }
+
+// TestRotateFleetAct: Rotate replaces a fleet.act token too, and adds none.
+func TestRotateFleetAct(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "web.json")
+	if f, _ := Rotate(path); f.FleetAct != "" {
+		t.Fatalf("rotate granted fleet.act: %+v", f)
+	}
+	if err := write(path, File{Token: goodToken, FleetAct: gitToken}); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := Rotate(path); f.FleetAct == gitToken || !tokenRe.MatchString(f.FleetAct) {
+		t.Fatalf("rotate kept the fleet.act token: %+v", f)
+	}
+}

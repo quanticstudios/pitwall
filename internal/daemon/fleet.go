@@ -518,6 +518,7 @@ func (d *Daemon) respawn(ctx context.Context, s config.Settings, e escalation, p
 			Start:       now, OrigStart: cmp.Or(l.OrigStart, l.Start), AttemptStart: now,
 			Timebox: timebox, Nudge: nudge, Escalated: escalated, EscalatedAt: escalatedAt,
 			Stages: stages, StageIndex: stageIdx, SignOff: signOff, Local: l.Local || local,
+			CISent: l.CISent, CISentAt: l.CISentAt,
 		}
 		if e.fix != nil {
 			out := d.fleetOutcome(*w)

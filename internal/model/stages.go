@@ -49,14 +49,16 @@ func (l Lane) HoldReason() string {
 // hand-off succeeds or the designer is sent back, so Cancel, failed builds,
 // and daemon restarts never lose it.
 type StageSignOff struct {
-	NextAgent string    `json:",omitempty"`
-	Spec      string    `json:",omitempty"`
-	Summary   string    `json:",omitempty"`
-	Report    string    `json:",omitempty"`
-	Images    []string  `json:",omitempty"`
-	Error     string    `json:",omitempty"`
-	Dismissed bool      `json:",omitempty"`
-	OpenedAt  time.Time `json:",omitzero"`
+	NextAgent string   `json:",omitempty"`
+	Spec      string   `json:",omitempty"`
+	Summary   string   `json:",omitempty"`
+	Report    string   `json:",omitempty"`
+	Images    []string `json:",omitempty"`
+	// MoreImages is set when the design has more images than Images lists.
+	MoreImages bool      `json:",omitempty"`
+	Error      string    `json:",omitempty"`
+	Dismissed  bool      `json:",omitempty"`
+	OpenedAt   time.Time `json:",omitzero"`
 }
 
 // StageAdvance records an in-flight stage hand-off on the lane so a daemon
@@ -68,6 +70,7 @@ type StageAdvance struct {
 	Report      string `json:",omitempty"`
 	SignedOff   bool   `json:",omitempty"`
 	Fix         bool   `json:",omitempty"`
+	Note        string `json:",omitempty"` // the user's comment with the sign-off
 }
 
 // CurrentStage returns the active stage's agent name, "done" once all stages
