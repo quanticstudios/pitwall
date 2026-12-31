@@ -57,8 +57,7 @@ const (
 	maxSignOffNote       = 8 << 10
 )
 
-// fleetCapabilities are the fleet commands c may send past fleetReads, and
-// the scope it has.
+// fleetCapabilities are the fleet commands c may send past fleetReads.
 func (s *Server) fleetCapabilities(c *conn) (out []string) {
 	if _, ok := s.Fleet.(fleetMessenger); ok {
 		out = append(out, "readFleetMessages")
