@@ -1,0 +1,122 @@
+{
+  "Motion": {
+    "domain": "architecture",
+    "secondary": "implementation",
+    "kind": "decide",
+    "objective": "Choose a worker design that passes the restart test.",
+    "proposal": null,
+    "hasProposal": false,
+    "criteria": [
+      {
+        "label": "Exactly one receipt on restart",
+        "kind": "hard",
+        "sourceSpan": "A retry after a committed write must produce exactly one receipt in the supplied restart test.",
+        "check": "Run the restart fixture on each candidate snapshot."
+      },
+      {
+        "label": "Simpler rollout",
+        "kind": "preference",
+        "sourceSpan": "Prefer the simpler rollout.",
+        "check": "Compare deployment steps."
+      }
+    ],
+    "complexity": 2,
+    "consequence": 2,
+    "uncertainty": 1,
+    "evidenceNeeded": true,
+    "testable": true,
+    "missingInputs": []
+  },
+  "Submission": {
+    "summary": "Design A may write a second receipt after the restart.",
+    "proposal": null,
+    "claims": [
+      {
+        "text": "A commits the receipt before acknowledging the job.",
+        "basis": "given",
+        "evidenceIds": ["E2"],
+        "criterionIds": ["K1"]
+      }
+    ],
+    "objections": [
+      {
+        "target": "A's retry behavior",
+        "consequence": "A crash between commit and acknowledgement may duplicate a receipt.",
+        "check": "Stop the worker after commit, restart it and count receipts.",
+        "criterionIds": ["K1"],
+        "evidenceIds": ["E2"],
+        "severity": "blocking"
+      }
+    ],
+    "assumptions": ["The job can be delivered again."],
+    "checks": ["Run the same restart fixture on both candidates."],
+    "reversal": "Withdraw the objection if A passes the specified restart test."
+  },
+  "Docket": {
+    "issues": [
+      {
+        "question": "Does design A produce exactly one receipt in the restart fixture?",
+        "proposalIds": ["P7", "P2"],
+        "submissionIds": ["S1", "S2", "S4"],
+        "objectionIds": ["O3"],
+        "criterionIds": ["K1"],
+        "support": "Design A claims retry safety.",
+        "counter": "The committed receipt could be written again.",
+        "evidenceIds": ["E2"],
+        "impact": "Failure excludes A even if rollout is easier.",
+        "check": "Run the restart fixture on both versions.",
+        "severity": "blocking",
+        "type": "constraint"
+      }
+    ],
+    "dispositions": [],
+    "commonGround": [],
+    "uniqueFindings": [
+      {"submissionId":"S4","finding":"The post-commit gap needs testing.","evidenceIds":["E2"]}
+    ],
+    "missingCoverage": []
+  },
+  "Verification": {
+    "issueId": "D2",
+    "finding": "contradicts",
+    "claimChecked": "A emits exactly one receipt in the specified test.",
+    "observation": "The recorded run produced two receipts.",
+    "evidenceIds": ["E12"],
+    "limits": ["Only the supplied restart scenario was exercised."],
+    "nextCheck": null
+  },
+  "Reply": {
+    "issueId": "D2",
+    "position": "concede",
+    "strongestOtherPoint": "The fixture produced two receipts.",
+    "response": "The current A snapshot fails the specified check.",
+    "newClaims": [],
+    "evidenceIds": ["E12"],
+    "concession": "A is ineligible in its current form.",
+    "remainingGap": null,
+    "revision": null
+  },
+  "Ruling": {
+    "verdict": "select",
+    "selectedIds": ["P2"],
+    "answer": "Choose design B. It produced one receipt in the restart test. Design A produced two.",
+    "rationale": "B is the only submitted version that passed the required check.",
+    "alternatives": [
+      {"proposalId":"P7","reason":"The tested version failed the restart requirement."}
+    ],
+    "criteria": [
+      {"criterionId":"K1","status":"met","reason":"B produced one receipt.","evidenceIds":["E13"]},
+      {"criterionId":"K2","status":"tradeoff","reason":"A has the simpler rollout.","evidenceIds":["E2"]}
+    ],
+    "disputes": [
+      {"issueId":"D2","resolution":"upheld","reason":"The objection to A was confirmed.","evidenceIds":["E12"]}
+    ],
+    "dissent": "B requires additional rollout work.",
+    "reversal": "Reconsider A if a revised version passes the same test and remains easier to deploy.",
+    "uncertainties": ["This fixture covers only the specified restart sequence."],
+    "evidenceIds": ["E2","E12","E13"],
+    "nextStep": "Review the extra rollout steps for B.",
+    "question": null,
+    "closeCall": false
+  }
+}
