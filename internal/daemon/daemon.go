@@ -41,6 +41,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/proto"
 	"github.com/quanticstudios/pitwall/internal/remote"
 	"github.com/quanticstudios/pitwall/internal/session"
+	"github.com/quanticstudios/pitwall/internal/session/acp"
 	"github.com/quanticstudios/pitwall/internal/session/eventlog"
 	"github.com/quanticstudios/pitwall/internal/skills"
 	"github.com/quanticstudios/pitwall/internal/skillshare"
@@ -116,14 +117,20 @@ type Options struct {
 	// leaves the active rules alone without reading a cache or using the network.
 	UpdateScreenPatterns func(ctx context.Context)
 	// Profiles reads account profiles for new tabs; nil has none.
-	Profiles  func() map[string]config.Profile
-	StartPane func(pane.Config) (Pane, error)
-	NewVT     vt.NewFunc
-	Derive    func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
-	SessionID func(provider model.Provider, payload []byte) string
-	RepoRoot  func(ctx context.Context, path string) (string, bool)
-	Branch    func(ctx context.Context, path string) (branch string, inRepo bool)
-	Stats     func(ctx context.Context, worktree string) (model.BranchStats, error)
+	Profiles func() map[string]config.Profile
+	// Accounts is the folder that holds the sign-in folders pitwall makes
+	// for accounts (accounts.go); "" serves no account commands.
+	Accounts string
+	// AcpRegistry reads the public list of ACP agents, when a client asks;
+	// nil does not serve it.
+	AcpRegistry func(context.Context) ([]acp.RegistryAgent, time.Time, error)
+	StartPane   func(pane.Config) (Pane, error)
+	NewVT       vt.NewFunc
+	Derive      func(prev *model.Activity, provider model.Provider, payload []byte, now time.Time) (model.Activity, bool)
+	SessionID   func(provider model.Provider, payload []byte) string
+	RepoRoot    func(ctx context.Context, path string) (string, bool)
+	Branch      func(ctx context.Context, path string) (branch string, inRepo bool)
+	Stats       func(ctx context.Context, worktree string) (model.BranchStats, error)
 	// StatsFrom is Stats against branch onto (gitstat.StatsFrom), for a
 	// stacked worker; nil uses Stats.
 	StatsFrom func(ctx context.Context, worktree, onto string) (model.BranchStats, error)
@@ -326,6 +333,8 @@ type Daemon struct {
 	home     workfs.Guard
 	homeErr  error
 	accounts accountSet
+	// accountsMu makes addAccount and removeAccount take turns.
+	accountsMu sync.Mutex
 
 	// pressMu holds one button's keys at a time: two buttons' keys
 	// interleaved would pick what neither meant.
@@ -615,6 +624,8 @@ func Defaults() Options {
 		Trees:            filepath.Join(config.StateDir(), "worktree-records.json"),
 		AutomationChecks: AutomationChecksPath(),
 		Clones:           filepath.Join(config.StateDir(), "clones"),
+		Accounts:         filepath.Join(config.StateDir(), "accounts"),
+		AcpRegistry:      (&acp.Registry{}).List,
 		Monitor:          sectorReader(),
 		LoadSample:       loadSample,
 		loadSampler:      ls,

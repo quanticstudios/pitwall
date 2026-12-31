@@ -17,7 +17,7 @@ const RequestsScope = "agent.requests"
 const FilesScope = "ignored.files"
 
 // Scopes are the scopes --grant takes, git.write first.
-var Scopes = []string{GitScope, RequestsScope, FilesScope}
+var Scopes = []string{GitScope, RequestsScope, FilesScope, AccountsScope}
 
 // GrantScope gives web.json a new token for scope; on, false, takes it
 // away. The daemon reads it on every hello, as it does Token.

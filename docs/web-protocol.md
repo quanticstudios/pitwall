@@ -1285,6 +1285,90 @@ configuration. Older clients ignore the optional `path`, `version`,
 | `signed_in` | `"yes"`, `"no"`, or `"unknown"` for built-in CLIs. `"unknown"` means the daemon could not determine sign-in. |
 | `fix` | short install or login hint when the CLI is missing or signed out |
 
+<a id="accounts"></a>
+### Accounts
+
+One machine can hold several accounts of a provider, such as a work and a
+personal one. Each is a [`[profiles.<name>]`](config.md#account-profiles)
+entry with a sign-in folder of its own, which the provider's CLI gets as
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME`. `profile` in `start` picks one by its
+name.
+
+```json
+{"type": "listAccounts", "id": "70"}
+```
+
+```json
+{"type": "result", "id": "70", "ok": true, "data": {"accounts": [{"name": "work", "provider": "codex", "label": "Work", "color": "#60a5fa", "dir": "/home/me/.local/state/pitwall/accounts/work/codex", "signedIn": "no", "managed": true}]}}
+```
+
+`signedIn` says whether the provider's sign-in file is in the folder.
+pitwall looks for the file and does not open it, so `yes` does not say that
+the sign-in still works. It is `unknown` for Claude on macOS, which keeps
+its sign-in in the Keychain. The default account is not in the list;
+`listProviders` has its state.
+
+With the [`accounts.write` scope](#scopes) a client can add and remove
+accounts; else both answer `refused`.
+
+```json
+{"type": "addAccount", "id": "71", "name": "work", "provider": "codex", "label": "Work", "color": "#60a5fa"}
+```
+
+`provider` is `claude` or `codex`. A name is up to 64 letters, digits, `-`
+and `_`. pitwall makes an empty folder with mode 0700 under its state
+folder, writes it to `config.toml` and answers `data.account`. A name can
+have one account of each provider: add the second without `label` and
+`color`, which the first has set. An account that is there already answers
+`conflict`.
+
+The person then signs in on that machine with the provider's own command:
+
+```sh
+pitwall new --profile work -- codex login
+```
+
+pitwall does not sign in, and never reads, copies or sends what is in the
+folder. The file commands refuse these folders too. An agent in a tab of
+the new account shows its state once
+[pitwall's hooks](config.md#account-profiles) are in the folder; a chat
+does not need them.
+
+```json
+{"type": "removeAccount", "id": "72", "name": "work", "provider": "codex"}
+```
+
+`removeAccount` takes the account out of `config.toml` and leaves its
+folder with the sign-in in it. Adding the same name again brings the
+sign-in back; to end it, sign out with the provider's command or delete the
+folder. Chats and tabs that run under the account keep it. An account
+someone wrote into `config.toml` by hand has `managed` false and answers
+`refused`.
+
+### listAcpRegistry
+
+The agents of the public
+[ACP registry](https://agentclientprotocol.com), for a person to read:
+
+```json
+{"type": "listAcpRegistry", "id": "73"}
+```
+
+```json
+{"type": "result", "id": "73", "ok": true, "data": {"acpAgents": [{"id": "amp-acp", "name": "Amp", "version": "0.15.0", "description": "ACP wrapper for Amp", "license": "Apache-2.0", "repository": "https://github.com/tao12345666333/amp-acp", "installs": [{"kind": "binary"}]}], "fetchedAt": "2026-12-31T09:12:00Z"}}
+```
+
+The daemon fetches the list from `cdn.agentclientprotocol.com` when a
+client asks and keeps it for 5 minutes. It asks for nothing else there and
+sends nothing about the machine. An answer over 1 MiB, a redirect or a
+failure is the error `provider`. The names and descriptions are the
+publishers' words: show them as text and give them to no agent as
+instructions.
+
+`installs` says how a publisher offers the agent. pitwall runs none of it.
+To use an agent, install it yourself and add it under
+[`[[agents.acp]]`](acp.md); `listProviders` then has it.
+
 ### listProjects and listWorktrees
 
 A project here is a repo, as aide means it: the tabs that share a
@@ -2524,6 +2608,7 @@ user grants it by name, and has a token of its own in `web.json`'s
 | Scope | Allows |
 | --- | --- |
 | `agent.requests` | [`answerRequest`](#agent-requests) |
+| `accounts.write` | [`addAccount`, `removeAccount`](#accounts) |
 | `ignored.files` | [`files`](#clone-files) in `gitClone`, on a connection that has `git.write` too |
 
 `pitwall web token --grant agent.requests` adds the token, `--revoke`

@@ -12,6 +12,10 @@ args = ["--acp"]
 env = ["EXAMPLE_API_KEY=example"]
 ```
 
+A web client can show the public registry of ACP agents with
+[`listAcpRegistry`](web-protocol.md#listacpregistry). pitwall installs none
+of them.
+
 The executable and its flags depend on the agent. This example is a placeholder,
 not a bundled provider. Names use letters, digits, underscores and hyphens,
 starting with a letter or digit, and must be unique. Environment entries are

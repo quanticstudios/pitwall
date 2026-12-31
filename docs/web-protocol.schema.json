@@ -31,6 +31,18 @@
           "$ref": "#/$defs/listProviders"
         },
         {
+          "$ref": "#/$defs/listAccounts"
+        },
+        {
+          "$ref": "#/$defs/addAccount"
+        },
+        {
+          "$ref": "#/$defs/removeAccount"
+        },
+        {
+          "$ref": "#/$defs/listAcpRegistry"
+        },
+        {
           "$ref": "#/$defs/subscribe"
         },
         {
@@ -1360,6 +1372,209 @@
       },
       "additionalProperties": false
     },
+    "listAccounts": {
+      "description": "The named accounts of config.toml, one entry for each provider an account has a sign-in folder for.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listAccounts"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "addAccount": {
+      "description": "Make an empty sign-in folder and name it in config.toml. Needs the accounts.write scope. The person signs in with the provider's own command.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "name",
+        "provider"
+      ],
+      "properties": {
+        "type": {
+          "const": "addAccount"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "description": "Up to 64 letters, digits, - and _, starting with a letter or digit."
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "label": {
+          "type": "string",
+          "description": "One line of at most 100 bytes; the name when absent."
+        },
+        "color": {
+          "type": "string",
+          "description": "#rrggbb or #rrggbbaa."
+        }
+      },
+      "additionalProperties": false
+    },
+    "removeAccount": {
+      "description": "Take an account addAccount made out of config.toml. Its folder stays. Needs the accounts.write scope.",
+      "type": "object",
+      "required": [
+        "type",
+        "id",
+        "name",
+        "provider"
+      ],
+      "properties": {
+        "type": {
+          "const": "removeAccount"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "listAcpRegistry": {
+      "description": "The public ACP registry's agents, for a person to read. The daemon fetches it when asked and keeps it for 5 minutes. pitwall installs none of them.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "const": "listAcpRegistry"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "account": {
+      "description": "One named account of one provider.",
+      "type": "object",
+      "required": [
+        "name",
+        "provider",
+        "label",
+        "dir",
+        "signedIn",
+        "managed"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "What start's profile takes."
+        },
+        "provider": {
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "color": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string",
+          "description": "The sign-in folder on the daemon's machine."
+        },
+        "signedIn": {
+          "enum": [
+            "yes",
+            "no",
+            "unknown"
+          ],
+          "description": "Whether the provider's sign-in file is in dir. pitwall does not open it, so yes does not say the sign-in still works. unknown for claude on macOS, which uses the Keychain."
+        },
+        "managed": {
+          "type": "boolean",
+          "description": "True when addAccount made dir, so removeAccount takes the account."
+        }
+      }
+    },
+    "acpAgent": {
+      "description": "One agent of the ACP registry. Its text is the publisher's: show it as text.",
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "version",
+        "description",
+        "installs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "license": {
+          "type": "string"
+        },
+        "website": {
+          "type": "string",
+          "description": "An https URL."
+        },
+        "repository": {
+          "type": "string",
+          "description": "An https URL."
+        },
+        "installs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "npx",
+                  "uvx",
+                  "binary"
+                ]
+              },
+              "package": {
+                "type": "string",
+                "description": "npx and uvx: the package."
+              }
+            }
+          }
+        }
+      }
+    },
     "listProjects": {
       "description": "The repos of the open tabs.",
       "type": "object",
@@ -2135,6 +2350,28 @@
                 },
                 "additionalProperties": false
               }
+            },
+            "accounts": {
+              "description": "listAccounts",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/account"
+              }
+            },
+            "account": {
+              "description": "addAccount: the new account.",
+              "$ref": "#/$defs/account"
+            },
+            "acpAgents": {
+              "description": "listAcpRegistry, by name.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/acpAgent"
+              }
+            },
+            "fetchedAt": {
+              "description": "listAcpRegistry: when the daemon read the registry, RFC 3339.",
+              "type": "string"
             },
             "matches": {
               "type": "array",

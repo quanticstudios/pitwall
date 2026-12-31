@@ -25,6 +25,9 @@ const webUsage = `usage:
   pitwall web token --grant ignored.files
                                add a token that, with git.write's, may add files to a repo it clones;
                                --revoke takes it away
+  pitwall web token --grant accounts.write
+                               add a token that may add and remove named accounts;
+                               --revoke takes it away
   pitwall web token --grant agent.requests
                                add a token that may answer what a chat's agent asks for with
                                pitwall request, secrets included; --revoke takes it away
