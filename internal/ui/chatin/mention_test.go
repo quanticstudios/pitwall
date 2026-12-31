@@ -277,7 +277,7 @@ func TestSlashChipSpans(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var c Composer
 			c.slash.picks = tc.picks
-			got := c.chipSpans(Env{Snap: &tc.snap}, tc.text)
+			got := c.slash.chipSpans(tc.snap.Provider, tc.snap.Commands, singleLeadingSkill(&tc.snap), tc.text)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("chipSpans(%q) = %+v, want %+v", tc.text, got, tc.want)
 			}

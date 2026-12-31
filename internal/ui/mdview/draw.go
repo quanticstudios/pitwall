@@ -1,6 +1,7 @@
 package mdview
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"math"
@@ -47,6 +48,12 @@ type Doc struct {
 	// CodeFill, when set, puts inline code on a pill of that color, as
 	// the chat's paragraphs draw it.
 	CodeFill color.NRGBA
+	// Surface is what the text sits on, which a /skill chip tints; zero is
+	// the theme's Surface.
+	Surface color.NRGBA
+	// Hug makes paragraphs, and Layout, as wide as their text, for a
+	// bubble around them.
+	Hug bool
 	// Leading is the line height as a multiple of a text's size; zero
 	// keeps the reader's, 1.4 times the font's own line height.
 	Leading float32
@@ -186,12 +193,13 @@ func (d *Doc) lineHeight(size unit.Sp) (unit.Sp, float32) {
 func (d *Doc) Layout(gtx gl.Context, th *theme.Theme) gl.Dimensions {
 	d.prep(gtx, th)
 	body := gtx.Sp(d.size(th))
-	y := 0
+	y, wide := 0, 0
 	shown := d.shown()
 	for k, i := range shown {
 		t := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 		dims := d.Block(gtx, th, i)
 		t.Pop()
+		wide = max(wide, dims.Size.X)
 		next := -1
 		if k+1 < len(shown) {
 			next = shown[k+1]
@@ -200,7 +208,10 @@ func (d *Doc) Layout(gtx gl.Context, th *theme.Theme) gl.Dimensions {
 		d.bars(gtx, th, i, next, image.Pt(0, y), dims.Size.Y, dims.Size.Y+g)
 		y += dims.Size.Y + g
 	}
-	return gl.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y)}
+	if !d.Hug {
+		wide = gtx.Constraints.Max.X
+	}
+	return gl.Dimensions{Size: image.Pt(wide, y)}
 }
 
 // shown is the blocks that show, in order: those in no closed fold.
@@ -328,7 +339,10 @@ func (d *Doc) Block(gtx gl.Context, th *theme.Theme, i int) gl.Dimensions {
 	case Images:
 		dims = d.images(gtx, th, i, b)
 	}
-	if b.Kind != Table { // a table is as wide as it shows
+	switch {
+	case b.Kind == Table: // a table is as wide as it shows
+	case d.Hug && b.Kind == Para:
+	default:
 		dims.Size.X = w
 	}
 	return dims
@@ -452,6 +466,11 @@ func (d *Doc) rich(th *theme.Theme, spans []Span, size unit.Sp, c color.NRGBA, h
 			// no-break spaces are the pill's sides
 			ss.Content = "\u00a0" + ss.Content + "\u00a0"
 			ss.Background, ss.Radius, ss.PadY = d.CodeFill, theme.RadiusControl, theme.Space2XS
+		}
+		if s.Skill {
+			ss.Content = "\u00a0" + NoBreak(ss.Content) + "\u00a0"
+			ss.Background, ss.Color = th.Chip(th.Purple, cmp.Or(d.Surface, th.Surface))
+			ss.Radius, ss.PadY = theme.RadiusControl, theme.Space2XS
 		}
 		if s.Link != "" {
 			ss.Color, ss.Interactive = link, true
