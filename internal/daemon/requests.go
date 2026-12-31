@@ -24,9 +24,10 @@ import (
 const maxAsks = 8
 
 type agentAsk struct {
-	chat  string
-	req   session.AgentRequest
-	owner *client
+	chat    string
+	agentID string               // the agent's own ID, only for its RequestAnswer
+	req     session.AgentRequest // ID is the daemon's, so an answer never reaches a later request
+	owner   *client
 }
 
 // webScopes is each scope granted in web.json and its token.
@@ -46,10 +47,11 @@ func (d *Daemon) openRequest(c *client, m proto.OpenRequest) error {
 	d.mu.Lock()
 	ch, open := d.chats[m.Chat], 0
 	for _, a := range d.asks {
-		if a.chat == m.Chat {
-			open++
+		if a.chat != m.Chat {
+			continue
 		}
-		if a.req.ID == m.Request.ID {
+		open++
+		if a.agentID == m.Request.ID {
 			ch = nil
 		}
 	}
@@ -60,8 +62,9 @@ func (d *Daemon) openRequest(c *client, m proto.OpenRequest) error {
 		}
 		return errors.New("a request needs a managed chat and an id of its own; in a terminal pane ask in your reply, or with pitwall form")
 	}
-	m.Request.CreatedAt = session.Stamp(time.Now())
-	d.asks = append(d.asks, agentAsk{m.Chat, m.Request, c})
+	agentID := m.Request.ID
+	m.Request.ID, m.Request.CreatedAt = newID(), session.Stamp(time.Now())
+	d.asks = append(d.asks, agentAsk{m.Chat, agentID, m.Request, c})
 	d.mu.Unlock()
 	d.syncAsks(ch)
 	return nil
@@ -111,7 +114,7 @@ func (h chatHub) AnswerRequest(sessionID, requestID string, a session.AgentAnswe
 		d.mu.Unlock()
 		return invalid("%v", err)
 	}
-	out := proto.RequestAnswer{ID: requestID, Answer: a}
+	out := proto.RequestAnswer{ID: ask.agentID, Answer: a}
 	if a.Secret != "" && ask.req.Delivery == "file" {
 		path, err := writeSecret(secretsDir(sessionID), a.Secret)
 		if err != nil {
@@ -156,7 +159,7 @@ func (d *Daemon) dropAsks(c *client) {
 func (d *Daemon) closeAsks(id string) {
 	d.asks = slices.DeleteFunc(d.asks, func(a agentAsk) bool {
 		if a.chat == id {
-			a.owner.queue(proto.RequestAnswer{ID: a.req.ID, Closed: true})
+			a.owner.queue(proto.RequestAnswer{ID: a.agentID, Closed: true})
 		}
 		return a.chat == id
 	})

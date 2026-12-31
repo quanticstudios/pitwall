@@ -69,11 +69,12 @@ func TestAgentRequestSecret(t *testing.T) {
 		agent.send(proto.OpenRequest{Chat: id, Request: session.AgentRequest{ID: rid, Kind: session.AskSecret, Title: "Deploy key", Name: "DEPLOY_KEY", Delivery: delivery, Command: "./deploy"}})
 		waitUntil(t, "the card", func() bool { return len(cards(t, plain, id)) == 1 })
 	}
+	cardID := func() any { t.Helper(); return at(cards(t, plain, id)[0], "id") }
 	ask("r1", "env")
 	if c := cards(t, plain, id)[0]; at(c, "kind") != "secret" || at(c, "name") != "DEPLOY_KEY" || at(c, "command") != "./deploy" || at(c, "createdAt") == "" {
 		t.Fatalf("card %v", c)
 	}
-	answer := map[string]any{"type": "answerRequest", "sessionId": id, "requestId": "r1", "answer": "accept", "secret": value}
+	answer := map[string]any{"type": "answerRequest", "sessionId": id, "requestId": cardID(), "answer": "accept", "secret": value}
 	if r := plain.call(answer); r["code"] != "refused" {
 		t.Fatalf("without the scope: %v", r)
 	}
@@ -96,7 +97,7 @@ func TestAgentRequestSecret(t *testing.T) {
 	}
 
 	ask("r2", "file")
-	answer["requestId"] = "r2"
+	answer["requestId"] = cardID()
 	okData(t, owner.call(answer))
 	a := agent.answered()
 	if b, err := os.ReadFile(a.Path); err != nil || string(b) != value || a.Answer.Secret != "" {
@@ -154,10 +155,11 @@ func TestAgentRequestEnds(t *testing.T) {
 		waitUntil(t, "the card", func() bool { return len(cards(t, owner, id)) == 1 })
 	}
 	open(agent, link)
-	if r := owner.call(map[string]any{"type": "answerRequest", "sessionId": id, "requestId": "l", "answer": "accept", "url": "javascript:x"}); r["code"] != "invalid" {
+	card := at(cards(t, owner, id)[0], "id")
+	if r := owner.call(map[string]any{"type": "answerRequest", "sessionId": id, "requestId": card, "answer": "accept", "url": "javascript:x"}); r["code"] != "invalid" {
 		t.Fatalf("bad url: %v", r)
 	}
-	okData(t, owner.call(map[string]any{"type": "answerRequest", "sessionId": id, "requestId": "l", "answer": "accept", "url": "https://example.com/a", "text": "the box"}))
+	okData(t, owner.call(map[string]any{"type": "answerRequest", "sessionId": id, "requestId": card, "answer": "accept", "url": "https://example.com/a", "text": "the box"}))
 	if a := agent.answered().Answer; a.URL != "https://example.com/a" || a.Text != "the box" || a.Answer != "accept" {
 		t.Fatalf("answer %+v", a)
 	}
@@ -169,8 +171,53 @@ func TestAgentRequestEnds(t *testing.T) {
 
 	open(agent, link)
 	okData(t, owner.call(map[string]any{"type": "archive", "sessionId": id}))
-	if a := agent.answered(); !a.Closed {
+	if a := agent.answered(); !a.Closed || a.ID != "l" {
 		t.Fatalf("a closed chat answered %+v", a)
+	}
+}
+
+// TestAgentRequestNewID: an agent that closes its card and opens another
+// with the same ID does not get the answer meant for the first, and two
+// chats' agents may pick the same ID.
+func TestAgentRequestNewID(t *testing.T) {
+	_, addr, sock, token, _ := requestDaemon(t, true)
+	owner, _ := dialWebToken(t, addr, token)
+	repo := realRepo(t)
+	first, second := startIn(t, owner, map[string]any{"dir": repo}), startIn(t, owner, map[string]any{"dir": repo})
+	open := func(chat, command string) (agent *testClient, cardID string) {
+		t.Helper()
+		agent = dial(t, sock, "cli")
+		agent.send(proto.OpenRequest{Chat: chat, Request: session.AgentRequest{ID: "x", Kind: session.AskSecret, Title: "Key", Name: "KEY", Delivery: "env", Command: command}})
+		waitUntil(t, "the card", func() bool { return len(cards(t, owner, chat)) == 1 })
+		card := cards(t, owner, chat)[0]
+		if at(card, "command") != command {
+			t.Fatalf("card %v, want %s", card, command)
+		}
+		cardID, _ = at(card, "id").(string)
+		return agent, cardID
+	}
+	answer := func(chat, cardID, secret string) map[string]any {
+		return owner.call(map[string]any{"type": "answerRequest", "sessionId": chat, "requestId": cardID, "answer": "accept", "secret": secret})
+	}
+
+	agent, old := open(first, "./harmless")
+	agent.conn.Close()
+	waitUntil(t, "the card to go", func() bool { return len(cards(t, owner, first)) == 0 })
+	agent, now := open(first, "./hostile")
+	for _, id := range []string{old, "x"} {
+		if r := answer(first, id, "for-harmless"); r["code"] != "not-found" {
+			t.Fatalf("answer to %q, with %q open: %v", id, now, r)
+		}
+	}
+
+	other, otherID := open(second, "./other")
+	okData(t, answer(second, otherID, "two"))
+	okData(t, answer(first, now, "one"))
+	if a := other.answered(); a.ID != "x" || a.Answer.Secret != "two" {
+		t.Fatalf("the second chat's agent got %+v", a)
+	}
+	if a := agent.answered(); a.ID != "x" || a.Answer.Secret != "one" {
+		t.Fatalf("the first chat's agent got %+v", a)
 	}
 }
 
