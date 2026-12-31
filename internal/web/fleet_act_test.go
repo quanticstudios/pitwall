@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/quanticstudios/pitwall/internal/model"
@@ -16,7 +17,20 @@ const actToken = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba98765432
 // fakeActor is a fleet with one tab and two queued tasks that keeps what
 // it was asked to do.
 type fakeActor struct {
+	mu  sync.Mutex
 	did []any
+}
+
+func (f *fakeActor) add(v any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.did = append(f.did, v)
+}
+
+func (f *fakeActor) all() []any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.did)
 }
 
 func (f *fakeActor) FleetState() model.State { return f.State() }
@@ -37,15 +51,15 @@ func (f *fakeActor) WorkerQuestion(tab string) (*WorkerQuestion, error) {
 	return &WorkerQuestion{ID: "q1", Tab: "w", Pane: "p", Kind: "question", Prompt: "Which?", Options: []WorkerOption{{Label: "One"}}}, nil
 }
 func (f *fakeActor) AnswerWorker(a WorkerAnswer) error {
-	f.did = append(f.did, a)
+	f.add(a)
 	return nil
 }
 func (f *fakeActor) MoveTask(id, before string) error {
-	f.did = append(f.did, [2]string{id, before})
+	f.add([2]string{id, before})
 	return nil
 }
 func (f *fakeActor) Act(_ context.Context, req any) error {
-	f.did = append(f.did, req)
+	f.add(req)
 	return nil
 }
 
@@ -85,8 +99,8 @@ func TestFleetActScope(t *testing.T) {
 			}
 		}
 	}
-	if len(f.did) != 0 {
-		t.Fatalf("a refused command ran: %v", f.did)
+	if did := f.all(); len(did) != 0 {
+		t.Fatalf("a refused command ran: %v", did)
 	}
 
 	c, _ := dial(t, hs, "", "")
@@ -122,8 +136,8 @@ func TestFleetActScope(t *testing.T) {
 		proto.DropTask{ID: "t1"},
 		proto.RespawnAs{Workspace: "w", Pane: "p", Preset: "Deep"},
 	}
-	if !reflect.DeepEqual(f.did, want) {
-		t.Fatalf("did %+v, want %+v", f.did, want)
+	if did := f.all(); !reflect.DeepEqual(did, want) {
+		t.Fatalf("did %+v, want %+v", did, want)
 	}
 	for i, frame := range []map[string]any{
 		{"type": "answerWorker", "tab": "w", "question": "q1"},
