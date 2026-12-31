@@ -176,7 +176,7 @@ func (f *fold) part(gtx C, x float32, w layout.Widget) D {
 	m := op.Record(gtx.Ops)
 	d := w(gtx)
 	call := m.Stop()
-	d.Size.Y = f.from + int(float32(d.Size.Y-f.from)*x+0.5)
+	d.Size.Y = max(f.from+int(float32(d.Size.Y-f.from)*x+0.5), 1) // why: a list skips first rows of no height, which then grow above its top
 	f.h = d.Size.Y
 	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)

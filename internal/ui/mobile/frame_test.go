@@ -18,6 +18,7 @@ import (
 
 	"github.com/quanticstudios/pitwall/internal/phone"
 	"github.com/quanticstudios/pitwall/internal/remote"
+	"github.com/quanticstudios/pitwall/internal/ui/anim"
 )
 
 // BenchmarkFrame lays out a whole frame of a busy list, as the app does for
@@ -185,4 +186,70 @@ func TestFoldShots(t *testing.T) {
 	draw(4000, "")
 	draw(4045, "fold-4")
 	draw(5000, "fold-5")
+}
+
+// What opens at the top of a list longer than the screen opens in sight.
+func TestTopRowsOpenInSight(t *testing.T) {
+	a, _, frame := workersApp()
+	var tabs []remote.Tab
+	for i := range 40 {
+		t := remote.Tab{ID: fmt.Sprint("t", i), Repo: "api", Icon: remote.NoIcon}
+		t.Pane, t.Tab, t.Session, t.Agent, t.State = "p-"+t.ID, fmt.Sprint("Task ", i), "demo", "claude", "working"
+		tabs = append(tabs, t)
+	}
+	settle := func() {
+		for range 40 {
+			frame(16 * time.Millisecond)
+		}
+	}
+	a.fleet.Set("l", tabs)
+	a.refresh()
+	settle()
+	a.list.searchBtn.Click()
+	settle()
+	if p := a.list.tabsList.Position; p.First != 0 || p.Offset != 0 {
+		t.Errorf("Tabs' search box opened over the top: %+v", p)
+	}
+	a.list.feed = true
+	settle()
+	tabs[20].State, tabs[20].Answer, tabs[20].Detail = "pending-approval", true, "go test ./..."
+	a.fleet.Set("l", tabs)
+	a.refresh()
+	settle()
+	if p := a.triage.list.Position; p.First != 0 || p.Offset != 0 {
+		t.Errorf("a new request opened over the top: %+v", p)
+	}
+	// The same tab asks again: the card changes in place.
+	tabs[20].Detail, tabs[20].At = "git push", 7
+	a.fleet.Set("l", tabs)
+	a.refresh()
+	for range 3 {
+		frame(16 * time.Millisecond)
+		if x := a.triage.cards[phone.NS("l", "p-t20")].gone.To(); x != 0 {
+			t.Errorf("the card folds to %v for a request in its place", x)
+		}
+		if c := a.triage.cards[phone.NS("l", "p-t20")]; c.gone != (anim.Spring{}) {
+			t.Error("the card opened its place again")
+		}
+	}
+}
+
+// The more menu is gone on the way back from Machines.
+func TestMenuShutBehindMachines(t *testing.T) {
+	a, _, frame := workersApp()
+	frame(0)
+	a.list.menu = "more"
+	frame(0)
+	frame(time.Second)
+	a.list.moreMachines.Click()
+	frame(0)
+	frame(time.Second)
+	if !a.machines {
+		t.Fatal("Machines did not open")
+	}
+	a.machines = false
+	frame(0)
+	if x := a.list.morePop; x != (anim.Spring{}) {
+		t.Errorf("the menu is still on its way out: %+v", x)
+	}
 }

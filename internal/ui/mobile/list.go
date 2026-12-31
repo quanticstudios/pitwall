@@ -1492,6 +1492,7 @@ func (a *App) moreMenu(gtx C) {
 	}
 	if l.moreMachines.Clicked(gtx) {
 		a.machines, l.menu = true, ""
+		l.morePop.Rest(0) // why: the list draws again only on the way back
 		a.mach = machinesView{}
 		return
 	}
@@ -1508,6 +1509,7 @@ func (a *App) moreMenu(gtx C) {
 	}
 	if l.moreAdd.Clicked(gtx) {
 		a.adding, l.menu = true, ""
+		l.morePop.Rest(0)
 		return
 	}
 	var rows []layout.Widget

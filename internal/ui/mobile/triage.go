@@ -264,7 +264,8 @@ func (a *App) feedItems(gtx C) (out []triageItem, hidden int) {
 			case c.gone.To() == 0 || moving:
 				it = c.item
 			case !c.answered || it.Group != needsYou || requestKey(it.Tab) != c.request:
-				delete(v.cards, key) // why: the tab's row must not inherit the card's fold
+				c = new(triageCard) // why: the tab's row must not inherit the card's fold
+				v.cards[key] = c
 			case c.calling || a.dock.busy[requestRow(it).key()]:
 				hidden++
 				continue
@@ -784,7 +785,7 @@ func foldRow(gtx C, k float32, w layout.Widget) D {
 	m := op.Record(gtx.Ops)
 	d := w(gtx)
 	call := m.Stop()
-	d.Size.Y, d.Baseline = int(float32(d.Size.Y)*max(k, 0)), 0
+	d.Size.Y, d.Baseline = max(int(float32(d.Size.Y)*max(k, 0)), 1), 0 // why: as in fold.part
 	defer clip.Rect{Max: d.Size}.Push(gtx.Ops).Pop()
 	defer paint.PushOpacity(gtx.Ops, min(max(1.4*k-0.4, 0), 1)).Pop()
 	call.Add(gtx.Ops)
@@ -930,7 +931,7 @@ func (a *App) triageCard(gtx C, it triageItem) D {
 	c := v.card(it.key())
 	key := requestKey(t)
 	if c.request != "" && c.request != key {
-		c = new(triageCard)
+		c = &triageCard{asks: true} // it changes in place
 		v.cards[it.key()] = c
 	}
 	c.request = key
