@@ -260,3 +260,24 @@ func TestClosedWorkerKeepsItsEnd(t *testing.T) {
 		t.Error("the closed worker's ticket landed and its task did not")
 	}
 }
+
+// TestRestartedWorkerTakesItsTask: a worker started again on a planned task's
+// branch, without naming the task, runs it, unless the task is finished.
+func TestRestartedWorkerTakesItsTask(t *testing.T) {
+	d, _, lead := closedDaemon(t, t.TempDir())
+	must(t, d.setFleetPlan(lead, model.FleetPlan{Tasks: []model.FleetTask{
+		{ID: "t1", Branch: "me/eng-1", Workspace: "gone"}, {ID: "t2", Branch: "me/eng-2", Workspace: "done"},
+		{ID: "t3", Branch: "me/eng-3", Workspace: lead}, {ID: "t4"},
+	}}))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.st.Closed = []model.ClosedTab{
+		{Tab: model.Workspace{ID: "gone"}, End: model.WorkerEvent{State: model.LaneNeedsYou}},
+		{Tab: model.Workspace{ID: "done"}, End: model.WorkerEvent{State: model.LaneDone}},
+	}
+	for branch, want := range map[string]string{"me/eng-1": "t1", "me-eng-1": "t1", "me/eng-2": "", "me/eng-3": "", "other": "", "": ""} {
+		if got := d.fleetTaskOnBranch(lead, model.Workspace{Branch: branch}); got != want {
+			t.Errorf("branch %q takes task %q, want %q", branch, got, want)
+		}
+	}
+}

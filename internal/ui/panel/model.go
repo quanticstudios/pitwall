@@ -111,15 +111,18 @@ type tab struct {
 
 // tabsForCrew lists the top-level tabs: Crew whenever crew has drawable lanes.
 // Timeline sits in the header's overflow menu when Crew is shown.
-func tabsForCrew(items []crewItem) []tab {
+func tabsForCrew(items []crewItem, now time.Time) []tab {
 	if len(items) > 0 {
-		n := 0 // without the finished workers whose tabs closed
+		t := tab{view: ViewCrew, label: "Crew"}
+		n := 0 // only who is at work or needs you
 		for _, it := range items {
-			if it.Worker == nil || it.Worker.QueuedTask || !it.Worker.TabClosed {
+			if b := crew.BucketOf(it, now); b == crew.BucketNeedsYou || b == crew.BucketInFlight {
 				n++
 			}
 		}
-		t := tab{view: ViewCrew, label: "Crew", count: fmt.Sprint(n)}
+		if n > 0 {
+			t.count = fmt.Sprint(n)
+		}
 		t.live = slices.ContainsFunc(items, func(it crewItem) bool {
 			return it.State == model.LaneWorking || it.State == model.LaneCI || it.State == model.LaneNeedsYou
 		})

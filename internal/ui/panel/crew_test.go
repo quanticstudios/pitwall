@@ -341,10 +341,10 @@ func TestCrewCapsFinishedSubagentsAndBoundsAxis(t *testing.T) {
 	if len(subIDs) != 4 || !slices.Contains(subIDs, "r1") || !slices.Contains(subIDs, "rec4") || !slices.Contains(subIDs, "rec3") || !slices.Contains(subIDs, "rec2") || slices.Contains(subIDs, "rec1") || slices.Contains(subIDs, "old3") {
 		t.Fatalf("subagent lanes = %v, want r1 + latest 3 recent finished (rec2, rec3, rec4)", subIDs)
 	}
-	// Tab count must equal the exact number of drawn lanes (2 workers + 4 subagents = 6).
-	tabs := tabsForCrew(items)
-	if len(tabs) == 0 || tabs[0].view != ViewCrew || tabs[0].count != "6" || len(items) != 6 {
-		t.Fatalf("tabs = %+v, drawn items = %d, want Crew count 6", tabs, len(items))
+	// The tab counts who is at work, not the finished lanes drawn beside them.
+	tabs := tabsForCrew(items, now)
+	if len(tabs) == 0 || tabs[0].view != ViewCrew || tabs[0].count != "2" || len(items) != 6 {
+		t.Fatalf("tabs = %+v, drawn items = %d, want Crew count 2 over 6 lanes", tabs, len(items))
 	}
 	earliest := crewAxisEarliest(items, now)
 	span, _ := axisSpan(earliest, now)
@@ -536,7 +536,7 @@ func TestCrewHidesWhenOnlyStaleSubagents(t *testing.T) {
 	if in.HasCrew() {
 		t.Fatal("HasCrew = true for stale subagents only, want false")
 	}
-	tabs := tabsForCrew(items)
+	tabs := tabsForCrew(items, now)
 	if len(tabs) != 0 {
 		t.Fatalf("tabs = %+v, want none", tabs)
 	}
@@ -866,14 +866,14 @@ func TestCrewTriageRowAndTabCounts(t *testing.T) {
 		items := buildCrewItems(&in)
 		var p Panel
 		d := drawer{th: th, c: palette(th), p: &p, in: &in, crewItems: items}
-		tabs := tabsForCrew(items)
+		tabs := tabsForCrew(items, now)
 		return len(d.crew()), tabs[0].count, len(items)
 	}
 
 	// Only workers: In flight header + 1 row + Landed today header + 1 folded line = 4.
 	wRows, wCount, wLanes := countTriage(Input{Workers: workers})
-	if wRows != 4 || wCount != "2" || wLanes != 2 {
-		t.Fatalf("workers-only = (rows=%d, count=%q, lanes=%d), want (4, 2, 2)", wRows, wCount, wLanes)
+	if wRows != 4 || wCount != "1" || wLanes != 2 {
+		t.Fatalf("workers-only = (rows=%d, count=%q, lanes=%d), want (4, 1, 2)", wRows, wCount, wLanes)
 	}
 
 	// Only subagent: In flight header + 1 subagent row = 2.
@@ -884,8 +884,8 @@ func TestCrewTriageRowAndTabCounts(t *testing.T) {
 
 	// Both workers and subagent: In flight header + 1 worker + 1 subagent + Landed header + 1 folded line = 5.
 	bRows, bCount, bLanes := countTriage(Input{Workers: workers, Feed: feed})
-	if bRows != 5 || bCount != "3" || bLanes != 3 {
-		t.Fatalf("both sections = (rows=%d, count=%q, lanes=%d), want (5, 3, 3)", bRows, bCount, bLanes)
+	if bRows != 5 || bCount != "2" || bLanes != 3 {
+		t.Fatalf("both sections = (rows=%d, count=%q, lanes=%d), want (5, 2, 3)", bRows, bCount, bLanes)
 	}
 }
 
@@ -1665,6 +1665,7 @@ func TestCrewListExcludesQueuedWork(t *testing.T) {
 		return strings.Join(collectPanelSemantics(&r), " | ")
 	}
 
+	p.crewQueuedOpen = true
 	triage := render()
 	if !strings.Contains(triage, "Docs: phone pairing") || !strings.Contains(triage, "after ENG-3744 · 7m") || !strings.Contains(triage, "Docs writer · Sonnet high") {
 		t.Fatalf("Triage missing queued task details: %s", triage)
@@ -1714,7 +1715,7 @@ func TestStageSegmentBoundsMatchHitDetection(t *testing.T) {
 	}
 }
 
-// TestCrewQueueFolds: Triage shows five queued tasks and the rest on a click.
+// TestCrewQueueFolds: Triage shows the queue as one line and its tasks on a click.
 func TestCrewQueueFolds(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	in := Input{WorkspaceID: "tab-queue", Now: now}
@@ -1732,22 +1733,18 @@ func TestCrewQueueFolds(t *testing.T) {
 		return strings.Join(collectPanelSemantics(&r), " | ")
 	}
 	p.SetCrewMode(CrewTriage)
-	if s := render(); !strings.Contains(s, "Task 4") || strings.Contains(s, "Task 5") || !strings.Contains(s, "Show 4 more") {
+	if s := render(); strings.Contains(s, "Task 0") || !strings.Contains(s, "9 waiting to start") {
 		t.Fatalf("folded queue: %s", s)
 	}
 	p.crewQueuedBtn.Click()
 	render()
-	if s := render(); !strings.Contains(s, "Task 8") || !strings.Contains(s, "Show fewer") {
+	if s := render(); !strings.Contains(s, "Task 0") || !strings.Contains(s, "Task 8") {
 		t.Fatalf("open queue: %s", s)
-	}
-	in.Workers = in.Workers[:6]
-	if s := render(); !strings.Contains(s, "Task 5") || strings.Contains(s, "Show") {
-		t.Fatalf("a queue one over the limit folds: %s", s)
 	}
 }
 
-// TestClosedWorkersAreNotCounted: Crew's tab counts what is open or left to
-// do, and a crew of closed workers has no lane for the fleet view.
+// TestClosedWorkersAreNotCounted: Crew's tab counts neither closed workers nor
+// queued work, and a crew of closed workers has no lane for the fleet view.
 func TestClosedWorkersAreNotCounted(t *testing.T) {
 	now := time.Now()
 	in := Input{Now: now, Workers: []Worker{
@@ -1755,8 +1752,8 @@ func TestClosedWorkersAreNotCounted(t *testing.T) {
 		{Worker: model.Worker{ID: "blocked"}, QueuedTask: true, TabClosed: true, Ended: "blocked"},
 	}}
 	items := buildCrewItems(&in)
-	if got := tabsForCrew(items); len(got) != 1 || got[0].count != "1" || got[0].live {
-		t.Errorf("tab %+v, want a count of 1 and no live dot", got)
+	if got := tabsForCrew(items, now); len(got) != 1 || got[0].count != "" || got[0].live {
+		t.Errorf("tab %+v, want no count and no live dot", got)
 	}
 	if hasWorkerLane(items) {
 		t.Error("closed workers count as lanes of the fleet view")

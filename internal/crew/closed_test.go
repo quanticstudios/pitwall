@@ -73,6 +73,11 @@ func TestClosedWorkers(t *testing.T) {
 	}
 	got := map[TriageBucket]int{}
 	for _, g := range TriageGroups(items, now) {
+		if g.Bucket == BucketQueued {
+			if s := QueuedSummary(append(g.Items, Item{Worker: &Worker{QueuedTask: true}})); s != "1 waiting to start, 3 stopped early" {
+				t.Errorf("folded queue reads %q", s)
+			}
+		}
 		got[g.Bucket] = len(g.Items)
 	}
 	if len(got) != 2 || got[BucketQueued] != 3 || got[BucketLanded] != 2 {

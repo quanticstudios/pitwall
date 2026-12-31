@@ -18,7 +18,7 @@ import (
 
 func views(in *Input) string {
 	var out []string
-	for _, t := range tabsForCrew(buildCrewItems(in)) {
+	for _, t := range tabsForCrew(buildCrewItems(in), in.Now) {
 		out = append(out, string(t.view)+":"+t.count)
 	}
 	return strings.Join(out, " ")
@@ -45,9 +45,9 @@ func TestTabs(t *testing.T) {
 		{"shell without workers", Input{Pane: &model.Pane{}}, ""},
 		{"claude without workers or subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}}, ""},
 		{"claude with plan only", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: &flow.Feed{Plan: subs.Plan}}, ""},
-		{"claude with subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs}, "crew:2"},
-		{"tab with child workers", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers}, "crew:2"},
-		{"tab with child workers and subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers, Feed: subs}, "crew:4"},
+		{"claude with subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs}, "crew:1"},
+		{"tab with child workers", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers}, "crew:1"},
+		{"tab with child workers and subagents", Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Workers: workers, Feed: subs}, "crew:2"},
 		{"codex empty", Input{Pane: &model.Pane{Provider: model.ProviderCodex}, Feed: &flow.Feed{}}, ""},
 		{"pi", Input{Activity: &model.Activity{Provider: model.ProviderPi}, Feed: &flow.Feed{}}, ""},
 	} {
@@ -56,7 +56,7 @@ func TestTabs(t *testing.T) {
 		}
 	}
 	in := Input{Pane: &model.Pane{Provider: model.ProviderClaude}, Feed: subs}
-	if !tabsForCrew(buildCrewItems(&in))[0].live {
+	if !tabsForCrew(buildCrewItems(&in), in.Now)[0].live {
 		t.Error("Crew has no live dot while a subagent runs")
 	}
 	summary, active := planHeaderText(subs.Plan)
@@ -166,7 +166,7 @@ func TestNoCrewShowsTimelineWithoutEmptyTabBar(t *testing.T) {
 		gtx := layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Constraints{Max: image.Pt(432, 800)}, Now: now}
 		p.Layout(gtx, th, in)
 		d := &drawer{p: &p, th: th, c: palette(th), in: &in, crewItems: buildCrewItems(&in)}
-		tabs := append(tabsForCrew(d.crewItems), councilTabs(&in)...)
+		tabs := append(tabsForCrew(d.crewItems, now), councilTabs(&in)...)
 		return d.tabs(gtx, tabs, len(tabs) > 0 && in.agent() != "").Size.Y
 	}
 

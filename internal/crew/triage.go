@@ -672,6 +672,25 @@ func StageTooltip(w *Worker, idx int, now time.Time) string {
 	}
 }
 
+// QueuedSummary formats the single folded line for Queued, such as
+// "15 waiting to start, 1 stopped early".
+func QueuedSummary(items []Item) string {
+	stopped := 0
+	for _, it := range items {
+		if it.Worker != nil && it.Worker.Ended != "" {
+			stopped++
+		}
+	}
+	var parts []string
+	if n := len(items) - stopped; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d waiting to start", n))
+	}
+	if stopped > 0 {
+		parts = append(parts, fmt.Sprintf("%d stopped early", stopped))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // LandedSummary formats the single folded line for Landed today, such as
 // "2 landed today: #709, #707".
 func LandedSummary(items []Item) string {
