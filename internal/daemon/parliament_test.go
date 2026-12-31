@@ -63,6 +63,13 @@ func parlDaemon(t *testing.T, on bool) (*Daemon, *fakes, string) {
 	d.st.Workspaces[0].Path = dir
 	d.mu.Unlock()
 	claudeHook(t, d, "a", `{"hook_event_name":"SessionStart","source":"startup"}`)
+	t.Cleanup(func() { // a step still saving would write into a folder being removed
+		d.mu.Lock()
+		d.closing = true
+		d.mu.Unlock()
+		d.parl.step.Lock()
+		d.parl.step.Unlock()
+	})
 	return d, f, dir
 }
 
@@ -213,6 +220,29 @@ func TestParliament(t *testing.T) {
 	}
 	if _, err := os.Stat(parliamentFile("w")); err == nil || parlRun(d).Run != nil {
 		t.Error("the run is still there")
+	}
+}
+
+// A daemon that stops right as a run ends has saved the end: a run saved as
+// going on would take its last turn again.
+func TestParliamentSavedAtShutdown(t *testing.T) {
+	d, _, _ := parlDaemon(t, true)
+	if err := d.startCouncil(context.Background(), proto.CouncilStart{Pane: "a", Question: "Postgres or Redis?", Mode: model.ModeParliament}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{1, 2, 1, 1, 1} {
+		j := running(t, d, n)[0]
+		parlAnswer(t, d, j.Pane, parlReplies[j.Role])
+	}
+	parlEnd(t, d)
+	d.shutdown()
+	var s savedParliament
+	b, err := os.ReadFile(parliamentFile("w"))
+	if err == nil {
+		err = json.Unmarshal(b, &s)
+	}
+	if err != nil || s.Council.Sitting() {
+		t.Fatalf("saved %+v: %v", s.Council, err)
 	}
 }
 

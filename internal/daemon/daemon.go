@@ -1004,6 +1004,8 @@ func (d *Daemon) shutdown() {
 		log.Printf("save state: %q", err)
 	}
 	d.saveMu.Unlock()
+	d.parl.step.Lock() // a parliament's step under way saves its run first
+	d.parl.step.Unlock()
 
 	var wg sync.WaitGroup
 	for _, p := range panes {
