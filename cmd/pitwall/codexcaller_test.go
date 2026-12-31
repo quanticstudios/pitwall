@@ -146,3 +146,29 @@ func TestCouncilCaller(t *testing.T) {
 		}
 	}
 }
+
+// TestParliamentFlags: --parliament carries its flags to the daemon, and a
+// flag of the other mode, or a role nobody has, starts nothing.
+func TestParliamentFlags(t *testing.T) {
+	_, started := codexTabs(t)
+	t.Setenv("PITWALL_PANE", "split")
+	councilCommand([]string{"--parliament", "--depth", "deep", "--pin", "speaker=Opus", "--role", "researcher", "--follow-up", "--diff", "why?"}, io.Discard)
+	select {
+	case m := <-started:
+		if m.Mode != model.ModeParliament || m.Depth != "deep" || m.Pins["speaker"] != "Opus" || len(m.Roles) != 1 || m.Roles[0] != "researcher" || !m.FollowUp || !m.Context.Diff || m.Question != "why?" {
+			t.Errorf("sent %+v", m)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no parliament started")
+	}
+	for _, args := range [][]string{{"--depth", "deep", "why?"}, {"--parliament", "--rounds", "1", "why?"}, {"--parliament", "--stop"}, {"--parliament", "--pin", "king=Opus", "why?"}, {"--parliament", "--pin", "speaker", "why?"}} {
+		if err := councilCommand(args, io.Discard); err == nil {
+			t.Errorf("%q was taken", args)
+		}
+		select {
+		case m := <-started:
+			t.Errorf("%q started %+v", args, m)
+		default:
+		}
+	}
+}

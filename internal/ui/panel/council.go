@@ -29,6 +29,7 @@ import (
 	"github.com/quanticstudios/pitwall/internal/council"
 	"github.com/quanticstudios/pitwall/internal/flow"
 	"github.com/quanticstudios/pitwall/internal/model"
+	"github.com/quanticstudios/pitwall/internal/parliament"
 	"github.com/quanticstudios/pitwall/internal/ui/anim"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/mdview"
@@ -113,6 +114,10 @@ type Convene struct {
 	Rounds   int    // [council] rounds
 	Blocked  string // why no council can start here, "" when one can
 	Agent    string // the tab agent's name, "Claude"
+	// Parliament offers a parliament beside the council; Depth and MinDepth
+	// are [parliament]'s.
+	Parliament      bool
+	Depth, MinDepth string
 }
 
 // CouncilKind is what a CouncilAction asks for.
@@ -133,6 +138,10 @@ type CouncilAction struct {
 	Context  []string // the keys of the chips left on
 	Rounds   int
 	Pane     string
+	// Parliament convenes one, at Depth, going on from the last ruling with
+	// FollowUp.
+	Parliament, FollowUp bool
+	Depth                string
 }
 
 type councilDoc struct {
@@ -158,6 +167,11 @@ type councilUI struct {
 	wantKeys bool            // a press asked for tag's focus, not yet given
 	off      map[string]bool // context chips turned off, by key
 	rounds   int             // the pick, 0 for Convene.Rounds
+
+	parliament              bool   // Convene starts a parliament
+	depth                   string // the pick, "" for Convene.Depth
+	asCouncil, asParliament widget.Clickable
+	depths                  map[string]*widget.Clickable
 
 	ws    string                  // WorkspaceID whose state is loaded in councilSaved
 	saved map[string]councilSaved // per-tab open/docs/seen preserved across tab switches
@@ -260,6 +274,7 @@ func (p *Panel) ResetCouncil() {
 	cn.councilSaved = councilSaved{}
 	cn.q.SetText("")
 	cn.seeded, cn.pinned, cn.off, cn.rounds, cn.keys, cn.wantQ, cn.wantKeys = "\x00", false, nil, 0, false, false, false
+	cn.parliament, cn.depth = false, ""
 	cn.flashKey, cn.flashAt, cn.scrollTo = "", time.Time{}, ""
 }
 
@@ -324,7 +339,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		cn.q.SetCaret(n, n)
 		cn.seeded = cv.Question
 	}
-	for _, ch := range cv.Context {
+	for _, ch := range p.conveneChips(in) {
 		for clickOf(&cn.chips, ch.Key).Clicked(gtx) {
 			if cn.off == nil {
 				cn.off = map[string]bool{}
@@ -337,6 +352,17 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	}
 	for cn.rebut.Clicked(gtx) {
 		cn.rounds = 2
+	}
+	for cn.asCouncil.Clicked(gtx) {
+		cn.parliament = false
+	}
+	for cn.asParliament.Clicked(gtx) {
+		cn.parliament = true
+	}
+	for _, x := range parliamentDepths {
+		for clickOf(&cn.depths, x.key).Clicked(gtx) {
+			cn.depth = x.key
+		}
 	}
 	act := func(a CouncilAction) { cn.actions = append(cn.actions, a) }
 	for cn.settings.Clicked(gtx) {
@@ -372,13 +398,20 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	stage := p.councilStage(in)
 	if convene && stage == stageConvene && cv.Blocked == "" {
 		if q := strings.TrimSpace(cn.q.Text()); q != "" {
-			var ctx []string
-			for _, ch := range cv.Context {
-				if !cn.off[ch.Key] {
-					ctx = append(ctx, ch.Key)
+			a := CouncilAction{Kind: CouncilConvene, Question: q, Rounds: p.councilRounds(in)}
+			for _, ch := range p.conveneChips(in) {
+				switch {
+				case !cn.chipOn(ch.Key):
+				case ch.Key == followUpChip:
+					a.FollowUp = true
+				default:
+					a.Context = append(a.Context, ch.Key)
 				}
 			}
-			act(CouncilAction{Kind: CouncilConvene, Question: q, Context: ctx, Rounds: p.councilRounds(in)})
+			if p.parliamentOn(in) {
+				a.Parliament, a.Rounds, a.Depth = true, 0, cn.depth
+			}
+			act(a)
 			cn.showConvene, cn.pinned = false, false
 		}
 	}
@@ -442,6 +475,13 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 		cn.showConvene, cn.pinned = true, true
 		cn.q.SetText("")
 		cn.wantQ, cn.wantKeys = true, false
+		if asksYou(in.Council) { // the answer goes on from the ruling that asked
+			cn.parliament = true
+			if cn.off == nil {
+				cn.off = map[string]bool{}
+			}
+			cn.off[followUpChip] = true
+		}
 	}
 	for cn.askAgain.Clicked(gtx) {
 		cn.showConvene, cn.pinned = true, true
@@ -456,7 +496,7 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 	}
 	if v := in.Council; v != nil && v.Verdict != nil {
 		for cn.copyB.Clicked(gtx) {
-			gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(v.Handoff()))})
+			gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(councilHandoff(v)))})
 			cn.copied = gtx.Now
 		}
 		for cn.send.Clicked(gtx) {
@@ -494,6 +534,14 @@ func (p *Panel) councilUpdate(gtx layout.Context, in *Input) {
 			}
 		}
 	}
+}
+
+// councilHandoff is c's message for the tab's agent.
+func councilHandoff(c *Council) string {
+	if c.Run != nil {
+		return parliament.Handoff(c.Run)
+	}
+	return c.Handoff()
 }
 
 // councilFocus gives the Council tab the keyboard on a press on its
@@ -1129,6 +1177,9 @@ func CouncilNotice(c *Council, agent string, live map[string]string, calls map[s
 	if c == nil {
 		return "", false
 	}
+	if c.Run != nil {
+		return parliamentNotice(c, agent, now)
+	}
 	if c.Verdict != nil {
 		who := cmp.Or(agent, "agent")
 		rs := councilRoundsOf(c, nil)
@@ -1277,6 +1328,9 @@ func (d *drawer) council() []layout.Widget {
 	if d.p.councilStage(d.in) == stageConvene {
 		return d.convene()
 	}
+	if c := d.in.Council; c.Run != nil {
+		return d.parliamentView(c)
+	}
 	return d.boardView()
 }
 
@@ -1304,6 +1358,9 @@ func councilBlockedText(why string) string {
 func councilFootLeftLabel(c *Council) string {
 	if c.Sitting() {
 		return "Stop"
+	}
+	if asksYou(c) {
+		return "Answer it"
 	}
 	return "Close"
 }
@@ -1509,11 +1566,19 @@ func (d *drawer) convene() []layout.Widget {
 		area.Pop()
 		return layout.Dimensions{Size: size}
 	})
-	out := []layout.Widget{d.h3("Ask the council"), question}
-	if len(cv.Context) > 0 {
+	title := "Ask the council"
+	if d.p.parliamentOn(d.in) {
+		title = "Ask the parliament"
+	}
+	out := []layout.Widget{d.h3(title)}
+	if cv.Parliament {
+		out = append(out, d.parliamentPick())
+	}
+	out = append(out, question)
+	if chips := d.p.conveneChips(d.in); len(chips) > 0 {
 		out = append(out, stack(0, d.lbl("Context the seats get"), func(gtx layout.Context) layout.Dimensions {
 			var ws []layout.Widget
-			for _, ch := range cv.Context {
+			for _, ch := range chips {
 				ws = append(ws, d.contextChip(ch))
 			}
 			return wrapRow(gtx, gtx.Dp(6), ws...)
@@ -1527,6 +1592,9 @@ func (d *drawer) convene() []layout.Widget {
 		return clickable(gtx, &cn.settings, d.text(medium(th.UIFont), th.Sp(theme.Small), col, "Settings", 1))
 	}}
 	out = append(out, stack(0, d.lbl("Seats, with each one's weekly limit", settings), d.seatsCard(cv.Seats)))
+	if d.p.parliamentOn(d.in) {
+		return []layout.Widget{stack(14, append(out, d.depthPick())...)}
+	}
 	rounds := d.p.councilRounds(d.in)
 	out = append(out, stack(0, d.lbl("Rounds"), func(gtx layout.Context) layout.Dimensions {
 		gap := gtx.Dp(6)
@@ -1541,7 +1609,7 @@ func (d *drawer) convene() []layout.Widget {
 func (d *drawer) contextChip(ch CouncilChip) layout.Widget {
 	cn, th := &d.p.cn, d.th
 	btn := clickOf(&cn.chips, ch.Key)
-	on := !cn.off[ch.Key]
+	on := cn.chipOn(ch.Key)
 	return func(gtx layout.Context) layout.Dimensions {
 		fill, ring, fg, ic := th.SurfaceSecondary, theme.Transparent, d.c.fg, "check"
 		icCol := d.c.green
@@ -1803,6 +1871,9 @@ func splitParas(s string) []string {
 // the active 0-based step (-1 when stopped or failed), and the descriptive
 // line for the current phase.
 func councilStepInfo(c *Council, agent string, now time.Time) (labels []string, doneCount, active int, nowText string, emphasis bool) {
+	if c.Run != nil {
+		return parliamentStepInfo(c, agent, now)
+	}
 	if c.Rounds == 1 {
 		labels = []string{"Answers", "Verdict", "Queued"}
 	} else {
@@ -2223,6 +2294,15 @@ func (d *drawer) verdictCard(c *Council) layout.Widget {
 	chair := seatOf(c, chairName)
 	chairCol := sidebar.AgentColor(chair.Provider, d.c.fg)
 	vt := seatVerdictTurn(c)
+	title, by := "Verdict", chairName+", chair"
+	if c.Run != nil {
+		title, by, vt = "Ruling", parliament.Verdict(c.Run), nil
+		for i, j := range c.Run.Jobs { // seats follow the jobs
+			if j.Role == "speaker" && i < len(c.Seats) {
+				chair = c.Seats[i]
+			}
+		}
+	}
 
 	return d.card(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -2364,8 +2444,8 @@ func (d *drawer) verdictCard(c *Council) layout.Widget {
 					part{w: func(gtx layout.Context) layout.Dimensions {
 						return sidebar.AgentMark(gtx, chair.Provider, gtx.Dp(15), d.c.fg)
 					}},
-					part{gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, "Verdict", 1)},
-					part{gap: gtx.Dp(8), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, chairName+", chair", 1)},
+					part{gap: gtx.Dp(8), w: d.text(semibold(th.UIFont), th.Sp(theme.Body), d.c.fg, title, 1)},
+					part{gap: gtx.Dp(8), w: d.text(th.UIFont, th.Sp(theme.Small), d.c.quiet, by, 1)},
 					part{flex: true, gap: gtx.Dp(8), w: func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						return layout.E.Layout(gtx, right)

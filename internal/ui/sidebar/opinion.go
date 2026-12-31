@@ -112,7 +112,9 @@ func councilChip(gtx layout.Context, th *theme.Theme, t float64, c *model.Counci
 		}
 	}
 	text := "Council"
-	if c.Phase != model.CouncilChairing {
+	if c.Run != nil {
+		text = "Parliament"
+	} else if c.Phase != model.CouncilChairing {
 		text += fmt.Sprintf(" %d/%d", done, n)
 	}
 	return statePill(gtx, th, t, model.Activity{State: model.StateWorking}, text, th.Purple, base)

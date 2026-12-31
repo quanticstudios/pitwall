@@ -156,7 +156,9 @@ const usage = `usage:
                              answers read only, rebuts the others once, and
                              the chair's verdict goes to the tab's agent.
                              --stop closes the seats, --send sends a held
-                             verdict
+                             verdict. --parliament gives the seats roles
+                             instead: separate openings, an opposing case,
+                             checks and one ruling
   pitwall status [pane] [-- text]
                              show text under the tab's row, such as "CI
                              3/7"; no text or --clear clears it

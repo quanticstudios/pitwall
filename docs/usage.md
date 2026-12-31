@@ -1348,6 +1348,62 @@ percent at which a seat sits out.
 
 <img src="media/council-settings-dark.webp" alt="Settings, Council: three seats in order, the chair, rounds, send the verdict and sit out at 85 percent" width="640">
 
+### Parliament
+
+A parliament is the council's second mode. It takes the same `[council]`
+seats and gives each one a role instead of the same question. It is off
+until you turn it on, in Settings under Council or with `enabled = true`
+under `[parliament]` (see [config.md](config.md#parliament)). Then Convene
+offers Council and Parliament, and `pitwall council --parliament "question"`
+starts one. It needs seats on at least two different models. Two versions of
+one model, such as two Opus presets, count as one.
+
+A run goes through these steps:
+
+1. The Convenor reads the question and writes down what an answer must do.
+2. The openings: a Sponsor proposes, an Alternative proposes another way, the
+   Opposition argues against, and a Failure analyst looks for what breaks. A
+   deep run adds a Researcher and a Pragmatist. Nobody sees another opening.
+3. The Clerk lists what the openings disagree on, without their names.
+4. A Verifier checks a disputed fact, and pitwall reads the cited lines
+   itself. A citation that does not match its file counts for nothing.
+5. What is still open gets a short debate, one reply from each side a round.
+6. The Speaker rules: it chooses one option, combines options, rejects them
+   all, asks you a question or says there is no safe ruling. pitwall refuses
+   a ruling that breaks a required point or leaves a blocking objection
+   without an answer. It reads a close call a second time in another order.
+
+| Depth      | Openings | Fact checks | Debate rounds | Agent turns | Time   |
+| ---------- | -------- | ----------- | ------------- | ----------- | ------ |
+| `quick`    | 2        | 0           | 0             | at most 7   | 20 min |
+| `standard` | 4        | 1           | 1             | at most 12  | 40 min |
+| `deep`     | 6        | 2           | 2             | at most 18  | 60 min |
+
+`auto`, the default, picks one by how complex, costly and uncertain the
+question is. Every turn is a new read-only session of a seat's agent, so a
+run costs that many turns of your plans. pitwall does not know what a turn
+costs in money and caps only turns, rounds and time. No role counts votes.
+
+The Council tab shows each role's progress, and under it the question as
+read, the proposals, objections, disputes and evidence. Click a working role
+to see its session. The seat behind each role shows only once the run is
+over. The ruling comes with the strongest objection and what became of it,
+the options not chosen, and the limits of the run, such as a seat that took
+two roles. `[council] send_verdict` sends or holds the ruling as it does a
+verdict. A ruling that asks you something is always held: Answer it opens
+Convene with the last ruling picked, and `--follow-up` does the same.
+
+From the command line, `--depth` sets the depth, `--pin speaker=Opus` holds a
+seat to a role, and `--role researcher` asks for an opening the depth leaves
+out. `--stop`, `--send` and `--json` work as they do for a council.
+
+The roles keep their work apart because their instructions say so. Each one
+runs in the tab's folder with the agent's own read-only mode, and nothing
+stops it from reading other files there. pitwall cannot check web pages, so a
+web link stays unverified. The last run of each tab is kept in `parliament/`
+in the state directory. A run survives a daemon restart, and a turn the
+restart cut off starts again if turns are left.
+
 ### Picture in picture
 
 Picture in picture keeps one pane in view while you work in another tab.

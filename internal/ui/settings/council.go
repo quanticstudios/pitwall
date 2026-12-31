@@ -209,6 +209,71 @@ func (p *Page) council() []section {
 				control: p.councilSitOutStepper(c),
 				below:   p.problemsAt("council.sit_out_at")},
 		}},
+		{title: "Parliament", rows: p.parliamentRows()},
+	}
+}
+
+// parliamentRows are [parliament]'s settings. Its pins stay in config.toml.
+func (p *Page) parliamentRows() []row {
+	parl := p.s.Parliament
+	on := "false"
+	if parl.Enabled {
+		on = "true"
+	}
+	rows := []row{{label: "Parliament",
+		desc:    "Convene can also run a parliament. The seats take roles, one argues against, disputes are checked against the files, and a Speaker rules. It takes more agent turns than a council.",
+		extra:   "parliament enabled roles debate opposition speaker ruling",
+		control: p.parliamentDropdown("enabled", on, []parliamentOption{{"false", "Off", "Convene offers a council only. The default."}, {"true", "On", "Convene offers both."}})}}
+	if !parl.Enabled {
+		return rows
+	}
+	return append(rows,
+		row{label: "Depth",
+			desc:  "What Convene starts with. You can pick another one for each run.",
+			extra: "parliament depth turns auto quick standard deep",
+			control: p.parliamentDropdown("depth", parl.Depth, []parliamentOption{{"auto", "Auto", "By the question. The default."}, {"quick", "Quick", "At most 7 agent turns, 20 minutes."},
+				{"standard", "Standard", "At most 12 agent turns, 40 minutes."}, {"deep", "Deep", "At most 18 agent turns, an hour."}}),
+			below: p.problemsAt("parliament.depth")},
+		row{label: "Never less than",
+			desc:    "A floor under every run, whatever depth was picked.",
+			extra:   "parliament min_depth floor policy",
+			control: p.parliamentDropdown("min_depth", parl.MinDepth, []parliamentOption{{"quick", "Quick", "No floor. The default."}, {"standard", "Standard", ""}, {"deep", "Deep", ""}}),
+			below:   p.problemsAt("parliament.min_depth")})
+}
+
+type parliamentOption struct{ value, label, sub string }
+
+// parliamentDropdown picks [parliament] key; the first option is its default.
+func (p *Page) parliamentDropdown(key, cur string, opts []parliamentOption) gl.Widget {
+	id := "pick:parliament." + key
+	sel := max(0, slices.IndexFunc(opts, func(o parliamentOption) bool { return o.value == cur }))
+	return p.richDropdown(id, dropdownSpec{
+		triggerW:   260,
+		popW:       290,
+		alignRight: true,
+		trigger: func(gtx gl.Context, maxW int) gl.Dimensions {
+			gtx.Constraints.Max.X = maxW
+			return p.text(gtx, p.th.UIFont, p.th.Sp(theme.Body), p.th.Fg, opts[sel].label)
+		},
+		open: func(string) ([]kit.DropdownItem, int, func(int)) {
+			var items []kit.DropdownItem
+			for _, o := range opts {
+				items = append(items, kit.DropdownItem{Btn: p.btn(id + ":" + o.value), Label: o.label, Sub: o.sub})
+			}
+			return items, sel, func(i int) { p.pickParliament(key, cur, opts, i) }
+		},
+	})
+}
+
+func (p *Page) pickParliament(key, cur string, opts []parliamentOption, i int) {
+	switch v := opts[i].value; {
+	case v == cur:
+	case i == 0:
+		p.save("parliament", key, nil)
+	case key == "enabled":
+		p.saveValue("parliament", key, v)
+	default:
+		p.saveValue("parliament", key, config.Quote(v))
 	}
 }
 
