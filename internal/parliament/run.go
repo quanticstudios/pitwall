@@ -194,9 +194,7 @@ func Tick(p *model.Parliament, h Host) {
 			j.Due = earlier(h.Now.Add(jobTime), most) // why: the time it waits on the user is not the agent's
 			continue
 		}
-		id := j.ID
 		e.failed(j, "it took too long")
-		_ = id
 	}
 	e.drive()
 }
