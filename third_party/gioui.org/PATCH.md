@@ -47,11 +47,19 @@ Each change is marked `pitwall` in a comment:
   a snippet that shows more of the same text no longer restarts the input.
   Upstream restarts it whenever a keyboard asks for more text than it had,
   which drops the word it is composing.
+  Nor does Backspace or Enter (`atCaret`), which a keyboard sends as keys: a
+  restart after each dropped the next tap.
+- `app/os_android.go`, `onKeyEvent`: draws a frame after a key press, so the
+  editor has taken it before the next letter comes. Upstream put a letter
+  typed right after Enter on the line above it.
 - `app/window.go`, `updateState`, and `io/input/router.go`, `EditsPending`:
   while a command defers edits to the next frame, the editor's state stays
   what the input method made it. Upstream put back the state before the
   edits, and the next letter landed there. `app/ime_typing_test.go` types
   through both.
+- `widget/editor.go`, `TakeEdits`: applies the input method's waiting edits
+  before a caller changes the text or takes a key, such as a menu that puts
+  a pick in.
 - `widget/editor.go`: focus offers the input method the text round the caret
   at once, not an empty field until it asks.
 - `app/GioView.java`, `GioInputConnection`: reports the selection and the

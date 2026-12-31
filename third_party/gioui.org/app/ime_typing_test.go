@@ -152,3 +152,31 @@ func TestTypingKeepsTheComposingWord(t *testing.T) {
 		}
 	}
 }
+
+// TestBackspaceKeepsTheKeyboard: Backspace and Enter arrive as keys, and
+// only other changes of the text restart the keyboard.
+func TestBackspaceKeepsTheKeyboard(t *testing.T) {
+	state := func(text string, from, to int) (s editorState) {
+		s.Snippet = key.Snippet{Range: key.Range{Start: 5, End: 5 + utf8.RuneCountInString(text)}, Text: text}
+		s.Selection.Range = key.Range{Start: 5 + from, End: 5 + to}
+		return s
+	}
+	for _, c := range []struct {
+		name     string
+		old, new editorState
+		want     bool
+	}{
+		{"backspace", state("één twee", 3, 3), state("éé twee", 2, 2), true},
+		{"backspace over a selection", state("één twee", 1, 4), state("étwee", 1, 1), true},
+		{"enter", state("één twee", 3, 3), state("één\n twee", 4, 4), true},
+		{"the message was sent", state("één twee", 8, 8), state("", 0, 0), false},
+		{"another draft", state("één twee", 8, 8), state("iets", 4, 4), false},
+		{"a word put in", state("één twee", 3, 3), state("één @app twee", 8, 8), false},
+		{"a completion picked", state("/fl", 3, 3), state("/fleet ", 7, 7), false},
+		{"text changed elsewhere", state("één twee", 3, 3), state("één drie", 2, 2), false},
+	} {
+		if got := atCaret(c.old, c.new) || onlyWider(c.old, c.new); got != c.want {
+			t.Errorf("%s: kept %v, want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -3,6 +3,7 @@
 package app
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -23,11 +24,34 @@ func shouldCancelComposition(old, new editorState) bool {
 // onlyWider reports whether new shows the text of old and more of what is
 // round it, at the same UTF-16 positions.
 // pitwall: a keyboard that asked for more text must not lose the word it is
-// composing to the answer, which a restart of its input does.
+// composing to the answer, which a restart of its input does. A caret that
+// moved says the text grew instead, as by picking a completion.
 func onlyWider(old, new editorState) bool {
 	o, n := old.Snippet, new.Snippet
-	return o.Text != "" && n.Start <= o.Start && o.End <= n.End &&
+	return o.Text != "" && old.Selection.Range == new.Selection.Range && n.Start <= o.Start && o.End <= n.End &&
 		areSnippetsConsistent(o, n) && new.UTF16Index(o.Start) == old.UTF16Index(o.Start)
+}
+
+// atCaret reports whether the text changed as Backspace or Enter changes it:
+// some of it went from before the caret, or a new line went in there. pitwall:
+// a keyboard sends those two as keys, and restarting it after each drops the
+// next tap. A field emptied, as by sending a message, is still a restart.
+func atCaret(old, new editorState) bool {
+	caret := new.Selection.End
+	if old.Snippet.Start != new.Snippet.Start || new.Selection.Start != caret || old.Selection.Range == new.Selection.Range {
+		return false
+	}
+	was, is := []rune(old.Snippet.Text), []rune(new.Snippet.Text)
+	at := caret - new.Snippet.Start
+	if len(is) == 0 || at < 0 || at > len(is) {
+		return false
+	}
+	before, after := string(is[:at]), string(is[at:])
+	if len(is) > len(was) {
+		before = strings.TrimSuffix(before, "\n")
+	}
+	return len(before)+len(after) <= len(old.Snippet.Text) &&
+		strings.HasPrefix(old.Snippet.Text, before) && strings.HasSuffix(old.Snippet.Text, after)
 }
 
 // imeRange is the range currently owned by the IME. While composing, both
