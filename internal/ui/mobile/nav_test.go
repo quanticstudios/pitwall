@@ -323,3 +323,48 @@ func TestNavShots(t *testing.T) {
 		shot("close-300", 250*time.Millisecond)
 	}
 }
+
+// TestAChatOpensWithoutAHitch: its text waits for the slide to end, and a
+// chat opened again starts from what it showed, laid out already.
+func TestAChatOpensWithoutAHitch(t *testing.T) {
+	g := newNavRig(t)
+	text := func(seq int64, s string) flow.Entry { return flow.Entry{Seq: seq, Kind: flow.EntryUser, Text: s} }
+	send := func(name string, es ...flow.Entry) {
+		g.chatEvent("b", phone.Event{Name: name, Pane: g.chat.pane, Entries: phone.Entries{Entries: es}})
+	}
+	g.openChat(phone.NS("b", "race"))
+	send("reset", text(1, "One."), text(2, "Two."))
+	send("entries", text(3, "Three."))
+	if len(g.chat.data.Entries) != 0 {
+		t.Fatal("text landed before the slide began")
+	}
+	g.settle()
+	if n := len(g.chat.data.Entries); n != 3 {
+		t.Fatalf("%d entries after the slide, want 3", n)
+	}
+	first, second := g.chat.entryRows[1], g.chat.entryRows[2]
+	if first == nil || second == nil {
+		t.Fatal("no rows laid out")
+	}
+	g.chat.data.Pending = []*phone.Pending{{Text: "half sent"}}
+
+	g.closeChat()
+	g.settle()
+	g.openChat(phone.NS("b", "race"))
+	if len(g.chat.data.Entries) != 3 || len(g.chat.data.Pending) != 0 {
+		t.Fatalf("opened again with %d entries, %d pending", len(g.chat.data.Entries), len(g.chat.data.Pending))
+	}
+	g.settle()
+	send("reset", text(1, "One."), text(2, "Changed."), text(3, "Three."))
+	if g.chat.entryRows[1] != first || g.chat.entryRows[2] == second {
+		t.Error("the same text was laid out again, or changed text was not")
+	}
+
+	for i := range maxLogs + 2 {
+		g.chat.pane = fmt.Sprint("p", i)
+		g.keepLog()
+	}
+	if len(g.logs) != maxLogs {
+		t.Errorf("keeps %d chats, want %d", len(g.logs), maxLogs)
+	}
+}

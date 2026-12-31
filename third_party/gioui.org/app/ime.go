@@ -20,6 +20,16 @@ func shouldCancelComposition(old, new editorState) bool {
 	return old.Selection.Range != new.Selection.Range || !areSnippetsConsistent(old.Snippet, new.Snippet)
 }
 
+// onlyWider reports whether new shows the text of old and more of what is
+// round it, at the same UTF-16 positions.
+// pitwall: a keyboard that asked for more text must not lose the word it is
+// composing to the answer, which a restart of its input does.
+func onlyWider(old, new editorState) bool {
+	o, n := old.Snippet, new.Snippet
+	return o.Text != "" && n.Start <= o.Start && o.End <= n.End &&
+		areSnippetsConsistent(o, n) && new.UTF16Index(o.Start) == old.UTF16Index(o.Start)
+}
+
 // imeRange is the range currently owned by the IME. While composing, both
 // preedit updates and commits replace that range; otherwise they replace the
 // editor selection.

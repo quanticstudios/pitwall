@@ -210,11 +210,20 @@ func newChat(pane string) chatView {
 
 // reset starts the chat over with a "reset" event.
 func (c *chatView) reset(e phone.Entries) {
+	old := c.data.Entries
 	c.data.Reset(e)
 	c.feed = nil
 	c.gen++
 	c.rows = c.rows[:0]
-	c.entryRows = nil
+	// why: a chat opened again gets the text it already shows, and only
+	// what is new needs laying out. An entry that changed starts over.
+	same := make(map[int64]*entryRow, len(c.entryRows))
+	for _, x := range c.data.Entries {
+		if r := c.entryRows[x.Seq]; r != nil && slices.Contains(old, x) {
+			same[x.Seq] = r
+		}
+	}
+	c.entryRows = same
 	c.streamSeq = 0
 	c.toEnd()
 }
@@ -852,18 +861,11 @@ func (c *chatView) replyAt(gtx C, th *theme.Theme, r *entryRow, src string, size
 const replySize unit.Sp = 15.5
 
 // chatSheet draws the rounded Surface sheet under the chat header, with
-// 26dp top corners and a 1px SurfaceElevated top border, clipped so the
-// scrolling log respects the curves.
+// 26dp top corners and a 1px SurfaceElevated top border.
 func chatSheet(gtx C, th *theme.Theme, w layout.Widget) D {
-	sz := gtx.Constraints.Max
-	r := gtx.Dp(26)
-	outer := clip.RRect{Rect: image.Rectangle{Max: sz}, NW: r, NE: r}
-	paint.FillShape(gtx.Ops, th.SurfaceElevated, outer.Op(gtx.Ops))
-	innerRect := image.Rect(0, 1, sz.X, sz.Y)
-	inner := clip.RRect{Rect: innerRect, NW: max(0, r-1), NE: max(0, r-1)}
-	paint.FillShape(gtx.Ops, th.Surface, inner.Op(gtx.Ops))
-	defer inner.Push(gtx.Ops).Pop()
-	return w(gtx)
+	var d D
+	roundedSheet(gtx, th, image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(26), 1, func() { d = w(gtx) })
+	return d
 }
 
 // Lucide copy and reply paths for the reply action row.

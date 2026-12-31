@@ -58,6 +58,38 @@ func TestPathCacheAcrossFrames(t *testing.T) {
 	}
 }
 
+// TestPathCacheKeepsAMovedPath puts a path back in another slot than the one
+// it had, whose old key must not drop it.
+func TestPathCacheKeepsAMovedPath(t *testing.T) {
+	c := newOpCache()
+	a, b := opKey{pathHash: 1}, opKey{pathHash: 2}
+	c.put(a, opCacheValue{})
+	c.put(b, opCacheValue{})
+	c.frame()
+	c.frame() // neither was drawn: both slots are free
+	c.put(a, opCacheValue{})
+	c.frame()
+	if _, ok := c.get(a); !ok {
+		t.Fatal("a path drawn in the last frame left the cache")
+	}
+}
+
+// TestColorAtAFractionIsNoPath fills a clip at a fraction of a pixel, as
+// text is drawn.
+func TestColorAtAFractionIsNoPath(t *testing.T) {
+	var frame op.Ops
+	d := drawOps{pathCache: newOpCache()}
+	d.reset(image.Pt(300, 300))
+	defer clip.Rect(image.Rect(10, 10, 50, 50)).Push(&frame).Pop()
+	defer op.Affine(f32.AffineId().Offset(f32.Pt(0.5, 0.25))).Push(&frame).Pop()
+	paint.ColorOp{Color: color.NRGBA{A: 255}}.Add(&frame)
+	paint.PaintOp{}.Add(&frame)
+	d.collect(&frame, image.Pt(300, 300))
+	if len(d.imageOps) != 1 || d.imageOps[0].clip != image.Rect(10, 10, 50, 50) || len(d.pathOps) != 0 {
+		t.Fatalf("a color fill became %d images and %d paths", len(d.imageOps), len(d.pathOps))
+	}
+}
+
 type pathCacheDevice struct {
 	driver.Device
 	uploads int

@@ -137,7 +137,11 @@ func (r *opCache) frame() {
 			v.data.release()
 			r.cache[i].data.data = nil
 		}
-		delete(r.index, v.key)
+		// pitwall: a slot freed before can hold a key that lives in another
+		// slot by now; deleting that one built its path again every frame.
+		if r.index[v.key] == i+1 {
+			delete(r.index, v.key)
+		}
 		r.freelist = append(r.freelist, i)
 	}
 }

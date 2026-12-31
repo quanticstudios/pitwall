@@ -80,6 +80,38 @@ func Border(gtx layout.Context, rect image.Rectangle, r, w int, c color.NRGBA) {
 	paint.FillShape(gtx.Ops, c, clip.Outline{Path: p.End()}.Op())
 }
 
+// FillRound fills rect with c, corners r. It looks as clip.UniformRRect
+// does, but only the strips with the corners are a path, which the GPU
+// rasterizes over its whole area and then draws; the rest is one plain
+// rectangle. For whole pixels: under a scale the strips can show seams.
+func FillRound(gtx layout.Context, rect image.Rectangle, r int, c color.NRGBA) {
+	r = min(r, rect.Dy()/2)
+	strips(gtx, rect, r, func() { paint.FillShape(gtx.Ops, c, clip.UniformRRect(rect, r).Op(gtx.Ops)) })
+	paint.FillShape(gtx.Ops, c, clip.Rect{Min: image.Pt(rect.Min.X, rect.Min.Y+r), Max: image.Pt(rect.Max.X, rect.Max.Y-r)}.Op())
+}
+
+// EdgeRound is Border as FillRound draws: the band's sides are plain
+// rectangles.
+func EdgeRound(gtx layout.Context, rect image.Rectangle, r, w int, c color.NRGBA) {
+	r = max(min(r, rect.Dy()/2), w)
+	strips(gtx, rect, r, func() { Border(gtx, rect, r, w, c) })
+	y0, y1 := rect.Min.Y+r, rect.Max.Y-r
+	paint.FillShape(gtx.Ops, c, clip.Rect(image.Rect(rect.Min.X, y0, rect.Min.X+w, max(y0, y1))).Op())
+	paint.FillShape(gtx.Ops, c, clip.Rect(image.Rect(rect.Max.X-w, y0, rect.Max.X, max(y0, y1))).Op())
+}
+
+// strips draws w twice, clipped to the top and the bottom h pixels of rect.
+func strips(gtx layout.Context, rect image.Rectangle, h int, w func()) {
+	top, bottom := rect, rect
+	top.Max.Y = rect.Min.Y + h
+	bottom.Min.Y = max(rect.Max.Y-h, top.Max.Y)
+	for _, s := range [2]image.Rectangle{top, bottom} {
+		cl := clip.Rect(s).Push(gtx.Ops)
+		w()
+		cl.Pop()
+	}
+}
+
 // rrPath adds the outline of a rounded rectangle to p, clockwise, or
 // counterclockwise when rev, which cuts a hole under the non-zero rule.
 func rrPath(p *clip.Path, b image.Rectangle, r int, rev bool) {

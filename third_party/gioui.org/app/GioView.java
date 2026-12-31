@@ -52,7 +52,6 @@ import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.InputContentInfo;
-import android.view.inputmethod.SurroundingText;
 import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityEvent;
@@ -600,7 +599,16 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 
 		@Override public boolean endBatchEdit() {
 			batchDepth--;
+			edited();
 			return batchDepth > 0;
+		}
+
+		// pitwall: a keyboard waits to hear where its edits left the cursor and the
+		// composing word, once per batch. imm drops a report that changes nothing.
+		private void edited() {
+			if (batchDepth <= 0) {
+				updateSelection();
+			}
 		}
 
 		@Override public boolean clearMetaKeyStates(int states) {
@@ -616,28 +624,32 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		@Override public boolean commitText(CharSequence text, int cursor) {
+			beginBatchEdit();
 			setComposingText(text, cursor);
-			return finishComposingText();
+			finishComposingText();
+			endBatchEdit();
+			return true;
 		}
 
 		@Override public boolean deleteSurroundingText(int beforeChars, int afterChars) {
 			// translate before and after to runes.
-			int selStart = imeSelectionStart(nhandle);
-			int selEnd = imeSelectionEnd(nhandle);
+			int selStart = deleteStart();
+			int selEnd = deleteEnd();
 			int before = selStart - imeToRunes(nhandle, imeToUTF16(nhandle, selStart) - beforeChars);
-			int after = selEnd - imeToRunes(nhandle, imeToUTF16(nhandle, selEnd) - afterChars);
+			int after = imeToRunes(nhandle, imeToUTF16(nhandle, selEnd) + afterChars) - selEnd;
 			return deleteSurroundingTextInCodePoints(before, after);
 		}
 
 		@Override public boolean finishComposingText() {
 			imeSetComposingRegion(nhandle, -1, -1);
+			edited();
 			return true;
 		}
 
 		@Override public int getCursorCapsMode(int reqModes) {
 			Snippet snip = getSnippet();
 			int selStart = imeSelectionStart(nhandle);
-			int off = imeToUTF16(nhandle, selStart - snip.offset);
+			int off = imeToUTF16(nhandle, selStart) - imeToUTF16(nhandle, snip.offset);
 			if (off < 0 || off > snip.snippet.length()) {
 				return 0;
 			}
@@ -712,6 +724,7 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 			int compStart = imeToRunes(nhandle, startChars);
 			int compEnd = imeToRunes(nhandle, endChars);
 			imeSetComposingRegion(nhandle, compStart, compEnd);
+			edited();
 			return true;
 		}
 
@@ -736,6 +749,7 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 			Snippet snip = getSnippet();
 			cursor = imeToRunes(nhandle, imeToUTF16(nhandle, cursor) + relCursor);
 			imeSetSelection(nhandle, cursor, cursor);
+			edited();
 			return true;
 		}
 
@@ -743,6 +757,7 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 			int start = imeToRunes(nhandle, startChars);
 			int end = imeToRunes(nhandle, endChars);
 			imeSetSelection(nhandle, start, end);
+			edited();
 			return true;
 		}
 
@@ -791,24 +806,27 @@ public final class GioView extends SurfaceView implements Choreographer.FrameCal
 		}
 
 		/*@Override*/ public boolean deleteSurroundingTextInCodePoints(int before, int after) {
+			int start = deleteStart();
+			int end = deleteEnd();
 			if (after > 0) {
-				int selEnd = imeSelectionEnd(nhandle);
-				imeReplace(nhandle, selEnd, selEnd + after, "");
+				imeReplace(nhandle, end, end + after, "");
 			}
 			if (before > 0) {
-				int selStart = imeSelectionStart(nhandle);
-				imeReplace(nhandle, selStart - before, selStart, "");
+				imeReplace(nhandle, Math.max(0, start - before), start, "");
 			}
+			edited();
 			return true;
 		}
 
-		/*@Override*/ public SurroundingText getSurroundingText(int beforeChars, int afterChars, int flags) {
-			Snippet snip = getSnippet();
-			int selStart = imeSelectionStart(nhandle);
-			int selEnd = imeSelectionEnd(nhandle);
-			// Expanding in Java characters is ok.
-			imeSetSnippet(nhandle, selStart - beforeChars, selEnd + afterChars);
-			return new SurroundingText(snip.snippet, imeToUTF16(nhandle, selStart), imeToUTF16(nhandle, selEnd), imeToUTF16(nhandle, snip.offset));
+		// pitwall: deletes go round the composing word, as in BaseInputConnection.
+		private int deleteStart() {
+			int comp = imeComposingStart(nhandle);
+			int sel = imeSelectionStart(nhandle);
+			return comp == -1 ? sel : Math.min(comp, sel);
+		}
+
+		private int deleteEnd() {
+			return Math.max(imeComposingEnd(nhandle), imeSelectionEnd(nhandle));
 		}
 	}
 

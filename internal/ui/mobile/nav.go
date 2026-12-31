@@ -88,6 +88,12 @@ type edgeDrag struct {
 	trail    []fingerAt
 }
 
+// moving reports whether a slide to at is on its way or about to start.
+func (n *nav) moving(now time.Time, at place) bool {
+	_, moving := n.x.Eval(now)
+	return n.live != nil && (moving || n.edge.on || at != n.at)
+}
+
 // navLayout lays out the screen the state shows, and moves it in from the
 // one before.
 func (a *App) navLayout(gtx C) {

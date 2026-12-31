@@ -3,8 +3,10 @@ package mobile
 import (
 	"image"
 	"image/color"
+	"math"
 	"strconv"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -173,16 +175,12 @@ func shellCollapsible(gtx C, th *theme.Theme, s collapsibleShell) {
 	if y < full.Y {
 		r := gtx.Dp(sheetRadius)
 		sheet := image.Rect(0, y, full.X, full.Y)
-		paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.RRect{Rect: sheet, NW: r, NE: r}.Op(gtx.Ops))
-		sheet.Min.Y += max(gtx.Dp(1), 1)
-		cl := clip.RRect{Rect: sheet, NW: r, NE: r}.Push(gtx.Ops)
-		paint.Fill(gtx.Ops, th.Surface)
-		off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
-		bg := gtx
-		bg.Constraints = layout.Exact(image.Pt(full.X, full.Y-y))
-		s.body(bg, 0)
-		off.Pop()
-		cl.Pop()
+		roundedSheet(gtx, th, sheet, r, max(gtx.Dp(1), 1), func() {
+			defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
+			bg := gtx
+			bg.Constraints = layout.Exact(image.Pt(full.X, full.Y-y))
+			s.body(bg, 0)
+		})
 	}
 
 	if dock.Size.Y == 0 {
@@ -191,6 +189,54 @@ func shellCollapsible(gtx C, th *theme.Theme, s collapsibleShell) {
 	bottomFade(hg, th, 120)
 	defer op.Offset(image.Pt(0, full.Y-dock.Size.Y)).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
+}
+
+// roundedSheet draws w on the Surface sheet over Bg, under an edge line, with
+// top corners of radius r.
+// why: the corners go over w instead of clipping it. Text inside a rounded
+// clip as large as the screen costs the GPU a pass of its own, and the clip
+// itself another screen of pixels, on every frame.
+func roundedSheet(gtx C, th *theme.Theme, sheet image.Rectangle, r, line int, w func()) {
+	paint.FillShape(gtx.Ops, th.SurfaceElevated, clip.Rect{Min: sheet.Min, Max: image.Pt(sheet.Max.X, sheet.Min.Y+line)}.Op())
+	in := sheet
+	in.Min.Y += line
+	cl := clip.Rect(in).Push(gtx.Ops)
+	paint.Fill(gtx.Ops, th.Surface)
+	w()
+	cl.Pop()
+	for _, right := range []bool{false, true} {
+		corner(gtx, th.SurfaceElevated, sheet, r, line, right)
+		corner(gtx, th.Bg, sheet, r, 0, right)
+	}
+}
+
+// roundTop fills rect, its top corners round. why: only the strip with the
+// corners is a path, which the GPU draws twice.
+func roundTop(gtx C, col color.NRGBA, rect image.Rectangle, r int) {
+	top := rect
+	top.Max.Y = min(rect.Min.Y+r, rect.Max.Y)
+	paint.FillShape(gtx.Ops, col, clip.RRect{Rect: top, NW: r, NE: r}.Op(gtx.Ops))
+	rect.Min.Y = top.Max.Y
+	paint.FillShape(gtx.Ops, col, clip.Rect(rect).Op())
+}
+
+// corner fills what a round top corner of sheet leaves of its square, with
+// the arc down pixels lower.
+func corner(gtx C, col color.NRGBA, sheet image.Rectangle, r, down int, right bool) {
+	const iq = 1 - 4*(math.Sqrt2-1)/3
+	x, s := float32(sheet.Min.X), float32(1)
+	if right {
+		x, s = float32(sheet.Max.X), -1
+	}
+	y, d, n := float32(sheet.Min.Y), float32(down), float32(r)
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	p.MoveTo(f32.Pt(x, y))
+	p.LineTo(f32.Pt(x+s*n, y))
+	p.LineTo(f32.Pt(x+s*n, y+d))
+	p.CubeTo(f32.Pt(x+s*n*iq, y+d), f32.Pt(x, y+d+n*iq), f32.Pt(x, y+d+n))
+	p.Close()
+	paint.FillShape(gtx.Ops, col, clip.Outline{Path: p.End()}.Op())
 }
 
 // shellHeader draws the lead button, the title, what goes beside it and the

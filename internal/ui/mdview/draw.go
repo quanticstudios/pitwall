@@ -495,7 +495,7 @@ func (d *Doc) code(gtx gl.Context, th *theme.Theme, i int, s, lang string) gl.Di
 	call := m.Stop()
 	h := dl.Size.Y + 2*pad
 	rad := gtx.Dp(theme.RadiusPopover)
-	paint.FillShape(gtx.Ops, th.Surface, clip.UniformRRect(image.Rect(0, 0, w, h), rad).Op(gtx.Ops))
+	kit.FillRound(gtx, image.Rect(0, 0, w, h), rad, th.Surface)
 	extra := d.sideways(gtx, th, i, w, h, max(w, dl.Size.X+2*pad), rad, call)
 	frame(gtx, image.Pt(w, h), rad, th.BorderSubtle)
 	if d.Select {
@@ -708,9 +708,7 @@ func (d *Doc) table(gtx gl.Context, th *theme.Theme, i int, b *Block) gl.Dimensi
 // frame rings a box of size sz at the origin, corners rad: a crisp 1 px
 // line inside its edge.
 func frame(gtx gl.Context, sz image.Point, rad int, c color.NRGBA) {
-	rr := clip.UniformRRect(image.Rectangle{Max: sz}, rad)
-	defer rr.Push(gtx.Ops).Pop()
-	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 2}.Op())
+	kit.EdgeRound(gtx, image.Rectangle{Max: sz}, rad, 1, c)
 }
 
 // fitColumns shares w between columns of the natural widths: each gets

@@ -272,7 +272,9 @@ func (w *Window) updateState() {
 	oldState := w.imeState
 	newState := oldState
 	newState.EditorState = q.EditorState()
-	if newState != oldState {
+	// pitwall: with edits still on their way to the editor its state is
+	// behind w.imeState, and the next letter would land where it was.
+	if newState != oldState && !q.EditsPending() {
 		w.imeState = newState
 		w.driver.EditorStateChanged(oldState, newState)
 	}

@@ -1111,6 +1111,11 @@ loop:
 			if state.matType == materialTexture {
 				sz := state.image.src.Rect.Size()
 				dst = f32.Rectangle{Max: layout.FPt(sz)}
+			} else if state.matType == materialColor {
+				// pitwall: a color fills its clip whatever the transform. At a
+				// fraction of a pixel, as text often is, it became a path here,
+				// uploaded and rasterized again on every frame.
+				t = f32.AffineId()
 			}
 			clipData, bnd, partialTrans := d.boundsForTransformedRect(dst, t)
 			cl := viewport.Intersect(bnd.Add(off))

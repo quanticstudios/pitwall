@@ -411,6 +411,11 @@ func (e *Editor) processKey(gtx layout.Context) (EditorEvent, bool) {
 		case key.FocusEvent:
 			// Reset IME state.
 			e.ime.imeState = imeState{}
+			// pitwall: show the input method the text round the caret at
+			// once, not an empty field until it asks.
+			const context = 2000
+			start, end := e.Selection()
+			e.ime.start, e.ime.end = max(0, min(start, end)-context), min(e.text.Len(), max(start, end)+context)
 			e.ime.composition = key.Range{Start: -1, End: -1}
 			if ke.Focus && !e.ReadOnly {
 				gtx.Execute(key.SoftKeyboardCmd{Show: true})
