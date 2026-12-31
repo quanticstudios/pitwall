@@ -114,7 +114,7 @@ func (d *Daemon) startParliament(ctx context.Context, m proto.CouncilStart) erro
 	o := parliament.Options{ID: newID(), Question: question, Depth: cmp.Or(m.Depth, ps.Depth), MinDepth: ps.MinDepth, TimeLimit: ps.TimeLimit,
 		Notes: contextNotes(m.Context, sp.Transcript, d.st.Stats[w.ID].Base), Required: m.Roles, Pins: pins, Seats: seats, Seed: rand.Uint64()}
 	if m.FollowUp {
-		if w.Council == nil || w.Council.Run == nil || w.Council.Run.Ruling == nil {
+		if w.Council == nil || !w.Council.Run.Followable() {
 			return errors.New("this tab has no parliament's ruling to follow up on")
 		}
 		o.Prior = priorRun(w.Council.Run)
@@ -166,9 +166,12 @@ func contextNotes(c model.CouncilContext, transcript, base string) []string {
 	return out
 }
 
-// priorRun is what a follow-up takes from the run p. Checks stay behind:
-// they were of that run's options.
+// priorRun is what a follow-up takes from the run p, which is Followable.
+// Checks stay behind: they were of that run's options.
 func priorRun(p *model.Parliament) *model.ParliamentPrior {
+	if p.Ruling == nil {
+		return p.Prior
+	}
 	out := &model.ParliamentPrior{Question: p.Question, Verdict: p.Ruling.Verdict, Answer: p.Ruling.Answer}
 	for _, ev := range p.Evidence {
 		if ev.SubjectID == "" && ev.Kind != "user" && ev.Origin != "context" {

@@ -380,6 +380,10 @@ func (p *Parliament) Clone() *Parliament {
 	return out
 }
 
+// Followable reports whether a follow-up has a ruling to go on from: p's own,
+// or, when p gave none, the one p itself followed.
+func (p *Parliament) Followable() bool { return p != nil && (p.Ruling != nil || p.Prior != nil) }
+
 // Job is the job with id, nil for none.
 func (p *Parliament) Job(id string) *ParliamentJob {
 	i := slices.IndexFunc(p.Jobs, func(j ParliamentJob) bool { return j.ID == id })

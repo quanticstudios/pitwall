@@ -43,7 +43,7 @@ func (p *Panel) parliamentOn(in *Input) bool { return p.cn.parliament && in.Conv
 // conveneChips are the context chips Convene shows.
 func (p *Panel) conveneChips(in *Input) []CouncilChip {
 	out := in.Convene.Context
-	if c := in.Council; p.parliamentOn(in) && c != nil && c.Run != nil && c.Run.Ruling != nil {
+	if c := in.Council; p.parliamentOn(in) && c != nil && c.Run.Followable() {
 		out = append(out[:len(out):len(out)], CouncilChip{Key: followUpChip, Label: "The last ruling"})
 	}
 	return out

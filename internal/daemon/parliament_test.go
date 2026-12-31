@@ -236,6 +236,26 @@ func TestParliamentStopAndRestart(t *testing.T) {
 		t.Fatalf("stopped: %s, %s, %d panes", c.Phase, c.Run.State, left)
 	}
 
+	// A follow-up needs a ruling; a stopped follow-up passes on the one it had.
+	start.FollowUp = true
+	if err := d.startCouncil(context.Background(), start); err == nil {
+		t.Error("a follow-up on no ruling started")
+	}
+	d.mu.Lock()
+	d.workspace("w").Council.Run.Prior = &model.ParliamentPrior{Question: "Before?", Answer: "The row."}
+	d.mu.Unlock()
+	if err := d.startCouncil(context.Background(), start); err != nil {
+		t.Fatal(err)
+	}
+	if p := parlRun(d).Run.Prior; p == nil || p.Answer != "The row." {
+		t.Errorf("prior %+v", p)
+	}
+	running(t, d, 1)
+	if err := d.stopCouncil(proto.CouncilStop{WorkspaceID: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	start.FollowUp = false
+
 	if err := d.startCouncil(context.Background(), start); err != nil {
 		t.Fatal(err)
 	}
