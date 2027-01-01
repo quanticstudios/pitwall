@@ -452,7 +452,9 @@ The **Settings** screen lists each paired machine as a row with its name,
 its daemon's pitwall version (a daemon of v0.2.6 or older shows none), and
 its status dot, followed by **Add machine**, **Updates** (**Check daily**
 as an On/Off dropdown and **Check for updates**), and the app's own version
-under **App**. Tap a machine row to rename it in place or remove it. Remove
+under **App**. With more than one machine, drag a row by the grip on its
+right to reorder them; every list in the app follows that order. Tap a
+machine row to rename it in place or remove it. Remove
 asks for a second tap, forgets the token on the phone and unpairs the phone
 on the computer too. A machine that is offline then, or older than this
 change, keeps the pairing until you revoke it there with **Revoke** in
@@ -530,6 +532,12 @@ labels: **Needs you** (oldest first, as borderless cards with **Deny** /
 and stopped agents in red), **Working**, and **Done**. Use the top-right
 overflow menu to toggle **Waiting only**, or the search button to filter by
 tab name, branch, repo or machine.
+
+Agents lists the agents you opened, as the desktop's inbox does, not the
+workers they started. When an agent is done but its workers are not, its row
+sits under **Working** or **Stopped** and says so. A worker that waits on you
+still gets its own card, and a search finds every worker. **Tabs** and an
+agent's Crew list them all.
 
 Tap **Why?** for the request type, pane and last sync time. **Refresh**
 asks that machine for a fresh list. Swipe right on a Needs you card to allow
