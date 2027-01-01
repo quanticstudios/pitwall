@@ -24,6 +24,11 @@ Without that key or the Android SDK/NDK, tagging still succeeds and prints
 the retry command, `sh scripts/apk-release.sh vX.Y.Z`. Either release step
 takes `--dry-run`.
 
+## v0.6.19
+
+- Phone app: drag a machine by the grip in Settings to reorder your machines. Every list in the app follows that order.
+- Phone app: Agents lists the agents you opened, like the desktop's inbox, instead of every worker too. A worker that waits on you still gets its own card, and search finds them all.
+
 ## v0.6.18
 
 - Crew keeps a worker after its tab closes. One that finished stays in Landed today, and a planned one that closed too early goes back to Queued and says how it ended, such as `blocked, tab closed 3m`. Before, both vanished, even while other tasks waited for them. Workers closed before this update stay out.
