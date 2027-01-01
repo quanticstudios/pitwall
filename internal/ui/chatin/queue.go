@@ -131,9 +131,9 @@ func moveIndex(all, shown []session.QueuedInput, i, to int) (int, bool) {
 	return j, j >= 0
 }
 
-// dragTo is the index a row dragged from index from by dy px lands on,
+// DragTo is the index a row dragged from index from by dy px lands on,
 // among n rows rowH px tall: the nearest slot, kept in the list.
-func dragTo(from int, dy float32, rowH, n int) int {
+func DragTo(from int, dy float32, rowH, n int) int {
 	if rowH <= 0 || n == 0 {
 		return from
 	}
@@ -141,14 +141,14 @@ func dragTo(from int, dy float32, rowH, n int) int {
 	return min(max(to, 0), n-1)
 }
 
-// dragShift is how far row k of n, rowH px tall, draws from its slot
+// DragShift is how far row k of n, rowH px tall, draws from its slot
 // while row from is dragged dy px: the dragged row follows the pointer
 // and the rows it passed step aside.
-func dragShift(k, from int, dy float32, rowH, n int) int {
+func DragShift(k, from int, dy float32, rowH, n int) int {
 	if k == from {
 		return min(max(int(dy), -from*rowH), (n-1-from)*rowH)
 	}
-	to := dragTo(from, dy, rowH, n)
+	to := DragTo(from, dy, rowH, n)
 	switch {
 	case from < k && k <= to:
 		return -rowH
@@ -235,7 +235,7 @@ func (c *Composer) queueEvents(gtx layout.Context, env Env) {
 }
 
 // dragEvents runs the rows' grips: a press picks a row up, a drag moves
-// it, a release drops it where dragTo says.
+// it, a release drops it where DragTo says.
 func (c *Composer) dragEvents(gtx layout.Context, env Env, shown []session.QueuedInput) {
 	if c.q.drag != "" && !slices.ContainsFunc(shown, func(q session.QueuedInput) bool { return q.ID == c.q.drag }) {
 		c.q.drag = "" // the row went while held
@@ -275,7 +275,7 @@ func (c *Composer) drop(env Env, shown []session.QueuedInput, rowH int, now time
 	if from >= len(shown) {
 		return
 	}
-	c.move(env, shown, from, dragTo(from, c.q.dy, rowH, len(shown)), now)
+	c.move(env, shown, from, DragTo(from, c.q.dy, rowH, len(shown)), now)
 }
 
 // move asks the chat to put shown[i] at index to and shows it moved at once.
@@ -346,7 +346,7 @@ func (c *Composer) head(gtx layout.Context, th *theme.Theme, env Env) layout.Dim
 		slot := y + k*rowH
 		shift := 0
 		if c.q.drag != "" {
-			shift = dragShift(k, c.q.from, c.q.dy, rowH, n)
+			shift = DragShift(k, c.q.from, c.q.dy, rowH, n)
 		}
 		m := op.Record(gtx.Ops)
 		if q.ID == c.q.drag {
@@ -408,8 +408,8 @@ func (c *Composer) movable(env Env, q session.QueuedInput) bool {
 	return env.Queue && !strings.HasPrefix(q.ID, localID) && q.ID != c.qedit.id
 }
 
-// gripDots draws the six-dot drag handle centered in a size px square.
-func gripDots(gtx layout.Context, size int, col color.NRGBA) layout.Dimensions {
+// GripDots draws the six-dot drag handle centered in a size px square.
+func GripDots(gtx layout.Context, size int, col color.NRGBA) layout.Dimensions {
 	r := max(1, gtx.Dp(1.1))
 	cx, cy, dx, dy := size/2, size/2, gtx.Dp(2), gtx.Dp(4)
 	for _, x := range []int{cx - dx, cx + dx} {
@@ -601,7 +601,7 @@ func (c *Composer) queuedRow(gtx layout.Context, th *theme.Theme, env Env, q ses
 	row(tg, gtx.Dp(theme.SpaceS), h,
 		func(gtx layout.Context) layout.Dimensions {
 			if icon == "" {
-				return gripDots(gtx, gtx.Dp(14), ic)
+				return GripDots(gtx, gtx.Dp(14), ic)
 			}
 			return sidebar.Icon(gtx, icon, gtx.Dp(14), ic)
 		},

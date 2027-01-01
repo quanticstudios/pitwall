@@ -1,0 +1,2 @@
+- Phone app: drag a machine by the grip in Settings to reorder your machines. Every list in the app follows that order.
+- Phone app: Agents lists the agents you opened, like the desktop's inbox, instead of every worker too. A worker that waits on you still gets its own card, and search finds them all.

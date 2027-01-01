@@ -403,6 +403,22 @@ func (a *App) renameMachine(id, name string) {
 	a.links[id].m = ms[i]
 }
 
+// moveMachine puts machine from at index to. Every list follows the order.
+func (a *App) moveMachine(from, to int) {
+	if from == to {
+		return
+	}
+	ms := slices.Clone(a.fleet.Machines)
+	m := ms[from]
+	ms = slices.Insert(slices.Delete(ms, from, from+1), to, m)
+	if err := phone.SaveMachines(a.dir, ms); err != nil {
+		a.mach.note = sentence(err.Error())
+		return
+	}
+	a.fleet.Machines = ms
+	a.refresh()
+}
+
 // refresh takes the fleet's merged list and keeps the session shown.
 func (a *App) refresh() {
 	a.st = a.fleet.State()

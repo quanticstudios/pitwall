@@ -132,6 +132,7 @@ type triageItem struct {
 	Machine phone.Machine
 	Tab     remote.Tab
 	Group   int
+	Crew    string // what its workers do, when they alone put it in Group
 }
 
 func (it triageItem) key() string { return phone.NS(it.Machine.ID, it.Tab.Pane) }
@@ -207,6 +208,10 @@ func inFeed(t *remote.Tab) bool {
 	return model.IsAgent(model.Provider(t.Agent)) && t.Agent != string(model.ProviderTerminal) || len(phone.TabItems(*t)) > 0
 }
 
+// triageItems is the feed: the agents the user opened, as the desktop's
+// inbox lists them. A worker rides under its top tab's row, unless it
+// waits on the user, whose answer needs its own card, or a search may be
+// for it.
 func (a *App) triageItems() []triageItem {
 	if a.fleet == nil {
 		return nil
@@ -216,16 +221,71 @@ func (a *App) triageItems() []triageItem {
 		n += len(a.fleet.TabsOf(m.ID))
 	}
 	out := make([]triageItem, 0, n)
+	every := a.triage.searching && strings.TrimSpace(a.triage.search.Text()) != ""
 	for _, m := range a.fleet.Machines {
-		for _, t := range a.fleet.TabsOf(m.ID) {
+		tabs, from := a.fleet.TabsOf(m.ID), len(out)
+		tops, crews := map[string]bool{}, map[string]*crewLine{}
+		for i := range tabs {
+			if tabs[i].Parent == "" && inFeed(&tabs[i]) {
+				tops[tabs[i].ID] = true
+			}
+		}
+		for _, t := range tabs {
 			if !inFeed(&t) {
 				continue
 			}
-			out = append(out, triageItem{Machine: m, Tab: t, Group: a.group(m.ID, t)})
+			g := a.group(m.ID, t)
+			if tops[t.Parent] && g != needsYou && g != deferred {
+				c := crews[t.Parent]
+				if c == nil {
+					c = new(crewLine)
+					crews[t.Parent] = c
+				}
+				c.add(t, g)
+				if !every {
+					continue
+				}
+			}
+			out = append(out, triageItem{Machine: m, Tab: t, Group: g})
+		}
+		for i := range out[from:] {
+			it := &out[from+i]
+			if c := crews[it.Tab.ID]; c != nil && it.Group == done {
+				it.Group, it.Crew = c.says()
+			}
 		}
 	}
 	sortTriage(out)
 	return out
+}
+
+// crewLine sums up a tab's folded workers.
+type crewLine struct {
+	working int
+	stopped string // the first stopped one's name and why
+}
+
+func (c *crewLine) add(t remote.Tab, group int) {
+	switch {
+	case group == working:
+		c.working++
+	case group == blocked && c.stopped == "":
+		c.stopped = triageItemName(t) + ": " + strings.TrimPrefix(cardLine(t), "Stopped: ")
+	}
+}
+
+// says is the group the workers put their finished top tab in and the
+// line for it: work goes before a failure, as in the desktop's inbox.
+func (c *crewLine) says() (group int, line string) {
+	switch {
+	case c.working == 1:
+		return working, "1 worker working"
+	case c.working > 1:
+		return working, fmt.Sprintf("%d workers working", c.working)
+	case c.stopped != "":
+		return blocked, c.stopped
+	}
+	return done, ""
 }
 
 func sortTriage(items []triageItem) {
@@ -1170,6 +1230,9 @@ func (a *App) triageRow(gtx C, it triageItem) D {
 	line, lines := cardLine(t), 1
 	if it.Group == blocked {
 		line = strings.TrimPrefix(line, "Stopped: ") // the section says it
+	}
+	if it.Crew != "" {
+		line = it.Crew
 	}
 	if request.desktop() {
 		line = "On desktop · " + line

@@ -123,17 +123,17 @@ func TestQueueDrag(t *testing.T) {
 	}{
 		{0, 14, 0}, {0, 16, 1}, {0, 61, 2}, {0, 500, 2}, {2, -40, 1}, {2, -500, 0},
 	} {
-		if got := dragTo(c.from, c.dy, 30, 3); got != c.want {
+		if got := DragTo(c.from, c.dy, 30, 3); got != c.want {
 			t.Errorf("drag %d by %v: %d, want %d", c.from, c.dy, got, c.want)
 		}
 	}
 	// a dragged down two rows: b and c step up, a follows the pointer but stays in the list.
 	for k, want := range []int{60, -30, -30} {
-		if got := dragShift(k, 0, 60, 30, 3); got != want {
+		if got := DragShift(k, 0, 60, 30, 3); got != want {
 			t.Errorf("row %d shifts %d, want %d", k, got, want)
 		}
 	}
-	if got := dragShift(0, 0, 900, 30, 3); got != 60 {
+	if got := DragShift(0, 0, 900, 30, 3); got != 60 {
 		t.Errorf("held row past the end shifts %d, want 60", got)
 	}
 	h := newHarness(t)

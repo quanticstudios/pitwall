@@ -7,10 +7,12 @@ import (
 	"image"
 	"image/color"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/gesture"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
@@ -21,6 +23,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/quanticstudios/pitwall/internal/phone"
+	"github.com/quanticstudios/pitwall/internal/ui/chatin"
 	"github.com/quanticstudios/pitwall/internal/ui/kit"
 	"github.com/quanticstudios/pitwall/internal/ui/sidebar"
 	"github.com/quanticstudios/pitwall/internal/ui/theme"
@@ -45,7 +48,16 @@ type machinesView struct {
 	armed              string                       // the machine whose Remove asks for a second tap
 	note               string
 	list               layout.List
+
+	drags  map[string]*gesture.Drag // the rows' grips, by machine id
+	drag   string                   // the machine whose row is held, or ""
+	dragY0 float32                  // where the press landed
+	dragDY float32                  // how far the held row has moved
+	rowH   int                      // a row's height in px, from the last frame
 }
+
+// gripW is the width of a row's grip, at the row's right edge.
+const gripW = 48
 
 func (v *machinesView) editor(id, name string) *widget.Editor {
 	if v.names == nil {
@@ -136,6 +148,7 @@ func (a *App) machinesLayout(gtx C) {
 			}
 		}
 	}
+	a.machineDrags(gtx)
 	if leave {
 		gtx.Execute(key.FocusCmd{})
 		a.machines, a.mach = false, machinesView{}
@@ -152,13 +165,7 @@ func (a *App) machinesLayout(gtx C) {
 	ws := []layout.Widget{
 		func(gtx C) D { return shellSection(gtx, th, color.NRGBA{}, "Machines", "", th.Muted, true) },
 	}
-	for _, m := range a.fleet.Machines {
-		id := m.ID
-		ws = append(ws, func(gtx C) D { return a.machineRow(gtx, id) })
-		if v.expanded == id {
-			ws = append(ws, func(gtx C) D { return a.machineDetail(gtx, id) })
-		}
-	}
+	ws = append(ws, a.machineRows)
 	if v.note != "" {
 		note := v.note
 		ws = append(ws, func(gtx C) D {
@@ -210,8 +217,121 @@ func machineGlyph(name string) string {
 	return "server"
 }
 
+// machineDrags runs the rows' grips: a press picks a row up, a drag moves
+// it, and a release saves the order it shows.
+func (a *App) machineDrags(gtx C) {
+	v, ms := &a.mach, a.fleet.Machines
+	for id, d := range v.drags {
+		for {
+			e, ok := d.Update(gtx.Metric, gtx.Source, gesture.Vertical)
+			if !ok {
+				break
+			}
+			switch {
+			case e.Kind == pointer.Press:
+				v.drag, v.dragY0, v.dragDY = id, e.Position.Y, 0
+			case v.drag != id:
+			case e.Kind == pointer.Drag:
+				v.dragDY = e.Position.Y - v.dragY0
+			case e.Kind == pointer.Release:
+				v.drag = ""
+				if from := slices.IndexFunc(ms, func(m phone.Machine) bool { return m.ID == id }); from >= 0 {
+					a.moveMachine(from, chatin.DragTo(from, v.dragDY, v.rowH, len(ms)))
+				}
+			}
+		}
+		// A cancel names no finger, so Drag misses one that is not the first
+		// and would never start again.
+		if !d.Pressed() {
+			*d = gesture.Drag{}
+			if v.drag == id {
+				v.drag = ""
+			}
+		}
+	}
+	// The row may go while held, and an open one hides the grips.
+	if v.expanded != "" || !slices.ContainsFunc(ms, func(m phone.Machine) bool { return m.ID == v.drag }) {
+		v.drag = ""
+	}
+}
+
+// machineRows is every machine's row, the tapped one's detail under it.
+// With more than one, each row has a grip that drags it to another place.
+// One list item, so a row opening keeps the list's place.
+func (a *App) machineRows(gtx C) D {
+	v, ms := &a.mach, a.fleet.Machines
+	w := gtx.Constraints.Max.X
+	gtx.Constraints.Min.Y = 0
+	rows := make([]op.CallOp, len(ms))
+	v.rowH = 0
+	for i, m := range ms {
+		rec := op.Record(gtx.Ops)
+		d := a.machineRow(gtx, m.ID)
+		rows[i] = rec.Stop()
+		v.rowH = max(v.rowH, d.Size.Y)
+	}
+	from := slices.IndexFunc(ms, func(m phone.Machine) bool { return m.ID == v.drag })
+	y, held := 0, 0
+	for i, m := range ms {
+		at := y
+		if from >= 0 {
+			at += chatin.DragShift(i, from, v.dragDY, v.rowH, len(ms))
+		}
+		y += v.rowH
+		if i == from {
+			held = at
+			continue
+		}
+		o := op.Offset(image.Pt(0, at)).Push(gtx.Ops)
+		rows[i].Add(gtx.Ops)
+		o.Pop()
+		if v.expanded == m.ID {
+			o := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+			y += a.machineDetail(gtx, m.ID).Size.Y
+			o.Pop()
+		}
+	}
+	if from >= 0 {
+		o := op.Offset(image.Pt(0, held)).Push(gtx.Ops)
+		r := image.Rect(0, 0, w, v.rowH)
+		kit.Shadow(gtx, r, 0, kit.Raised)
+		paint.FillShape(gtx.Ops, a.th.SurfaceElevated, clip.Rect(r).Op())
+		rows[from].Add(gtx.Ops)
+		o.Pop()
+	}
+	if len(ms) < 2 || v.expanded != "" {
+		return D{Size: image.Pt(w, y)}
+	}
+	// The grips last, on top, at their rows' resting slots: a drag's
+	// positions then stay in one frame of reference while the row moves.
+	if v.drags == nil {
+		v.drags = map[string]*gesture.Drag{}
+	}
+	for i, m := range ms {
+		d := v.drags[m.ID]
+		if d == nil {
+			d = new(gesture.Drag)
+			v.drags[m.ID] = d
+		}
+		gw := gtx.Dp(gripW)
+		o := op.Offset(image.Pt(w-gw, i*v.rowH)).Push(gtx.Ops)
+		area := clip.Rect{Max: image.Pt(gw, v.rowH)}.Push(gtx.Ops)
+		semantic.LabelOp("Drag to reorder " + m.Name).Add(gtx.Ops)
+		d.Add(gtx.Ops)
+		cur := pointer.CursorGrab
+		if v.drag == m.ID {
+			cur = pointer.CursorGrabbing
+		}
+		cur.Add(gtx.Ops)
+		area.Pop()
+		o.Pop()
+	}
+	return D{Size: image.Pt(w, y)}
+}
+
 // machineRow is one paired machine row: icon tile, name over pitwall version
-// (or connection status), and status dot on the right.
+// (or connection status), and on the right its status dot and, when there
+// are others to move it past, its grip.
 func (a *App) machineRow(gtx C, id string) D {
 	v, th := &a.mach, a.th
 	l := a.links[id]
@@ -263,6 +383,18 @@ func (a *App) machineRow(gtx C, id string) D {
 					s := gtx.Dp(8)
 					paint.FillShape(gtx.Ops, linkColor(th, l), clip.Ellipse(image.Rect(0, 0, s, s)).Op(gtx.Ops))
 					return D{Size: image.Pt(s, s)}
+				}),
+				layout.Rigid(func(gtx C) D {
+					if len(a.fleet.Machines) < 2 {
+						return D{}
+					}
+					return layout.Inset{Left: 12}.Layout(gtx, func(gtx C) D {
+						s := gtx.Dp(16)
+						if v.expanded != "" {
+							return D{Size: image.Pt(s, s)} // no grip now, its space kept
+						}
+						return chatin.GripDots(gtx, s, th.Muted)
+					})
 				}),
 			)
 		})

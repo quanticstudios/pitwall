@@ -3,6 +3,7 @@
 package mobile
 
 import (
+	"fmt"
 	"image"
 	"slices"
 	"testing"
@@ -52,6 +53,55 @@ func TestTriageOrder(t *testing.T) {
 	tabs["b"][0].At++ // a new question
 	if got := a.triageItems(); got[0].Tab.Tab != "arke" || got[0].Group != needsYou {
 		t.Fatalf("a new question kept the card later: %v", names(got))
+	}
+}
+
+// TestTriageTopLevel: a worker has no row of its own while it works, stops
+// or is done, and moves its finished top tab along; one that waits on the
+// user, was put off, or may be what a search is for keeps its row.
+func TestTriageTopLevel(t *testing.T) {
+	a := demoFleetApp(Theme(), time.Date(2026, 11, 27, 9, 41, 0, 0, time.UTC))
+	tab := func(id, parent, state string) remote.Tab {
+		return remote.Tab{ID: id, Parent: parent, Item: remote.Item{Tab: id, Pane: "p-" + id, Agent: "claude", State: state}}
+	}
+	row := func(it triageItem) string { return fmt.Sprintf("%s/%d/%s", it.Tab.Tab, it.Group, it.Crew) }
+	a.fleet.Set("d", nil)
+	for _, c := range []struct {
+		name string
+		tabs []remote.Tab
+		want []string
+	}{
+		{"finished", []remote.Tab{tab("top", "", "completed"), tab("w1", "top", "completed")}, []string{"top/5/"}},
+		{"working", []remote.Tab{tab("top", "", "completed"), tab("w1", "top", "working"), tab("w2", "top", "working"), tab("w3", "top", "error")},
+			[]string{"top/4/2 workers working"}},
+		{"stopped", []remote.Tab{tab("top", "", "completed"), tab("w1", "top", "error")}, []string{"top/1/w1: Stopped"}},
+		{"its own state first", []remote.Tab{tab("top", "", "error"), tab("w1", "top", "working")}, []string{"top/1/"}},
+		{"waits on you", []remote.Tab{tab("top", "", "completed"), tab("w1", "top", "awaiting-input")}, []string{"w1/0/", "top/5/"}},
+		{"parent gone", []remote.Tab{tab("w1", "closed", "working")}, []string{"w1/4/"}},
+		{"parent a shell", []remote.Tab{{ID: "sh", Item: remote.Item{Tab: "sh", Pane: "p-sh", Agent: "terminal"}}, tab("w1", "sh", "working")}, []string{"w1/4/"}},
+	} {
+		a.fleet.Set("b", c.tabs)
+		var got []string
+		for _, it := range a.triageItems() {
+			got = append(got, row(it))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: rows = %q, want %q", c.name, got, c.want)
+		}
+	}
+
+	a.fleet.Set("b", []remote.Tab{tab("top", "", "completed"), tab("w1", "top", "awaiting-input"), tab("w2", "top", "completed")})
+	a.setLater(a.triageItems()[0], true)
+	if got := names(a.triageItems()); !slices.Equal(got, []string{"w1", "top"}) {
+		t.Errorf("with w1 later: %q", got)
+	}
+	a.triage.searching = true
+	if got := names(a.triageItems()); !slices.Equal(got, []string{"w1", "top"}) {
+		t.Errorf("an empty search: %q", got)
+	}
+	a.triage.search.SetText("w2")
+	if got := names(a.triageItems()); !slices.Equal(got, []string{"w1", "top", "w2"}) {
+		t.Errorf("a search: %q", got)
 	}
 }
 
