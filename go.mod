@@ -13,7 +13,7 @@ require (
 	github.com/charmbracelet/x/conpty v0.2.0
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/charmbracelet/x/vt v0.0.0-20261001101533-953920dd3285
-	github.com/creack/pty v1.1.25-0.20260601142114-9246436fffe8
+	github.com/creack/pty v1.1.25
 	github.com/dop251/goja v0.0.0-20261220122146-9812e7653544
 	github.com/go-text/typesetting v0.3.5
 	github.com/godbus/dbus/v5 v5.2.4
